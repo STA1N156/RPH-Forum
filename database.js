@@ -17,17 +17,21 @@ db.pragma('journal_mode = WAL');
 db.pragma('busy_timeout = 30000');
 db.pragma('foreign_keys = ON');
 
-function ensureCardDiscoverySchema() {
+const ensureCardDiscoverySchema = db.transaction(() => {
     db.exec(`
         CREATE TABLE IF NOT EXISTS card_discovery (
             card_id TEXT PRIMARY KEY REFERENCES character_cards(id) ON DELETE CASCADE,
             genre TEXT,
             adult_chars INTEGER,
-            effective_chars INTEGER
+            effective_chars INTEGER,
+            meat_excluded INTEGER DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_card_discovery_genre ON card_discovery(genre, card_id);
     `);
-}
+    if (!db.pragma('table_info(card_discovery)').some(column => column.name === 'meat_excluded')) {
+        db.exec('ALTER TABLE card_discovery ADD COLUMN meat_excluded INTEGER DEFAULT 0');
+    }
+}).immediate;
 
 function initDatabase() {
     db.exec(`

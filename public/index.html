@@ -813,13 +813,13 @@
                     <div class="card-cover relative flex-shrink-0">
                         <div v-if="!card._thumbnailReady" class="skeleton-block absolute inset-0" aria-hidden="true"></div>
                         <img v-lazy-card-image="sizedThumbnailUrl(card.thumbnail_url, 480) || defaultAvatar" :data-card-id="card.id" decoding="async" :class="{ 'blur-lg': isR18Card(card) && !r18Confirmed }" class="absolute inset-0 w-full h-full object-cover transition-opacity duration-300" @load="markCardThumbnailLoaded(card, $event)" @error="markCardThumbnailError(card, $event)" style="opacity: 0">
-                        <div v-if="isUiTemplateCard(card) || card.tags?.length || (isDiscoveryList && (card.discovery_genre || card.auto_meat))" :class="{ 'blur-sm select-none': isR18Card(card) && !r18Confirmed }" class="card-tags flex flex-nowrap sm:flex-wrap overflow-x-auto gap-1 no-scrollbar">
+                        <div v-if="isUiTemplateCard(card) || card.tags?.length || (isDiscoveryList && (card.discovery_genre || card.effective_auto_meat))" :class="{ 'blur-sm select-none': isR18Card(card) && !r18Confirmed }" class="card-tags flex flex-nowrap sm:flex-wrap overflow-x-auto gap-1 no-scrollbar">
                             <span v-if="isUiTemplateCard(card)"
                                   class="ui-badge leading-none flex-shrink-0 inline-flex items-center gap-1">
                                 {{ formatCardUiVariableBadge(card) }}
                             </span>
                             <span v-if="isDiscoveryList && card.discovery_genre && !card.tags?.includes(card.discovery_genre)" class="leading-none flex-shrink-0">{{ card.discovery_genre }}</span>
-                            <span v-if="isDiscoveryList && card.auto_meat && !card.tags?.includes('肉卡')" class="leading-none flex-shrink-0">肉卡</span>
+                            <span v-if="isDiscoveryList && card.effective_auto_meat && !card.tags?.includes('肉卡')" class="leading-none flex-shrink-0">肉卡</span>
                             <span v-for="tag in card.tags" :key="tag"
                                   class="leading-none flex-shrink-0">
                                 {{ tag }}
@@ -2233,7 +2233,7 @@
                 const shuffleDiscovery = () => { discoverySeed.value = (discoverySeed.value + 1 + newSeed()) % 2147483647; };
                 const blockRules = [
                     { tag: 'R18', detail: '作品已有 R18 分级，可能涉及性、暴力或黑暗内容。' },
-                    { tag: '肉卡', detail: '作者自标肉向，或世界书中肉向小节占有效正文的 70% 及以上。' }
+                    { tag: '肉卡', detail: '作者自标肉向，或肉向小节占世界书有效正文至少 70%。已排除复核确认的误报。' }
                 ];
                 const blockStorageKey = 'plaza-blocked-tags-v1';
                 const readBlocks = () => {

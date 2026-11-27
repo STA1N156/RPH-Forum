@@ -1664,16 +1664,19 @@ function syncCardTags(cardId, creatorNotes) {
     replaceCardTags(cardId, creatorNotes);
 }
 
-function syncCardDiscovery(id, data, name, description, notes) {
+function syncCardDiscovery(id, data, name, description, notes, meatExcluded = false) {
     const { genre, adult_chars, effective_chars } = computeCardDiscovery(data, name, description, notes);
-    db.prepare(`INSERT INTO card_discovery (card_id, genre, adult_chars, effective_chars)
-        VALUES (?, ?, ?, ?) ON CONFLICT(card_id) DO UPDATE SET
-        genre = excluded.genre, adult_chars = excluded.adult_chars, effective_chars = excluded.effective_chars`)
-        .run(id, genre || null, adult_chars ?? null, effective_chars ?? null);
+    db.prepare(`INSERT INTO card_discovery (card_id, genre, adult_chars, effective_chars, meat_excluded)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT(card_id) DO UPDATE SET
+        genre = excluded.genre, adult_chars = excluded.adult_chars, effective_chars = excluded.effective_chars,
+        meat_excluded = excluded.meat_excluded`)
+        .run(id, genre || null, adult_chars ?? null, effective_chars ?? null, meatExcluded ? 1 : 0);
 }
 
 const DISCOVERY_JOIN = 'LEFT JOIN card_discovery cd ON cd.card_id = cc.id';
 const AUTO_MEAT_SQL = 'CASE WHEN cd.effective_chars > 0 THEN cd.adult_chars * 10 >= cd.effective_chars * 7 END';
+
+const EFFECTIVE_AUTO_MEAT_SQL = `CASE WHEN cd.meat_excluded = 1 THEN 0 ELSE ${AUTO_MEAT_SQL} END`;
 
 function readDiscoveryFilter(query) {
     let blocked = [];
@@ -1691,7 +1694,7 @@ function readDiscoveryFilter(query) {
         params.push(genre);
     }
     if (tags.has('肉卡')) {
-        conditions.push(`COALESCE(${AUTO_MEAT_SQL}, 0) = 0`);
+        conditions.push(`COALESCE(${EFFECTIVE_AUTO_MEAT_SQL}, 0) = 0`);
         for (const explicitTag of ['纯肉卡', '肉向', '纯肉向', '纯肉', '全肉']) tags.add(explicitTag);
     }
     const tagList = [...tags].sort();
@@ -3894,7 +3897,8 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             );
         const selectColumns = idsOnly
             ? 'cc.id'
-            : `cc.id, cc.name, cc.description, cc.creator_notes, cd.genre AS discovery_genre, ${AUTO_MEAT_SQL} AS auto_meat,
+            : `cc.id, cc.name, cc.description, cc.creator_notes, cd.genre AS discovery_genre,
+                    ${AUTO_MEAT_SQL} AS auto_meat, ${EFFECTIVE_AUTO_MEAT_SQL} AS effective_auto_meat,
                     cc.downloads_count, cc.uploader_user_id, cc.created_at, cc.latest_rank_at, cc.updated_at,
                     cc.views_count, cc.is_featured, cc.review_status, cc.audience,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
@@ -5752,12 +5756,14 @@ app.put('/api/cards/:id', (req, res) => {
             fields.push('rejection_reason = NULL');
         }
         if (fields.length === 0) return res.status(400).json({ error: '无更新内容' });
-        detailPreviewDataSource = syncCardEditableFieldsIntoData(detailPreviewDataSource, {
+        const editableDataFields = {
             name: nextName,
             description: nextDescription || '',
             creator_notes: nextCreatorNotes || '',
             avatar_url: nextAvatarUrl || ''
-        });
+        };
+        detailPreviewDataSource = syncCardEditableFieldsIntoData(detailPreviewDataSource, editableDataFields);
+        let nextDataHash = null;
         if (detailPreviewDataSource) {
             if (!hasDataUpdate) {
                 fields.push('data = ?');
@@ -5772,7 +5778,8 @@ app.put('/api/cards/:id', (req, res) => {
                 if (dataFieldIndex >= 0) values[valueIndex] = detailPreviewDataSource;
             }
             fields.push('data_hash = ?');
-            values.push(hashCardData(parseStoredCardData(detailPreviewDataSource) || detailPreviewDataSource));
+            nextDataHash = hashCardData(parseStoredCardData(detailPreviewDataSource) || detailPreviewDataSource);
+            values.push(nextDataHash);
         }
         fields.push('detail_preview = ?');
         values.push(buildCardDetailPreviewJson(detailPreviewDataSource, {
@@ -5791,7 +5798,16 @@ app.put('/api/cards/:id', (req, res) => {
             db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ?`).run(...values);
             if (creator_notes !== undefined) syncCardTags(req.params.id, nextCreatorNotes || '');
             if (hasReviewContentUpdate || creator_notes !== undefined) {
-                syncCardDiscovery(req.params.id, detailPreviewDataSource, nextName, nextDescription, nextCreatorNotes);
+                let preserveExclusion = (nextName || '') === (card.name || '')
+                    && (nextDescription || '') === (card.description || '')
+                    && (nextCreatorNotes || '') === (card.creator_notes || '')
+                    && !!db.prepare('SELECT 1 FROM card_discovery WHERE card_id = ? AND meat_excluded = 1').get(card.id);
+                if (preserveExclusion && hasDataUpdate) {
+                    // The edit form can resend an identical card while changing only its cover or audience.
+                    const priorData = syncCardEditableFieldsIntoData(card.data, editableDataFields);
+                    preserveExclusion = nextDataHash === hashCardData(parseStoredCardData(priorData) || priorData);
+                }
+                syncCardDiscovery(req.params.id, detailPreviewDataSource, nextName, nextDescription, nextCreatorNotes, preserveExclusion);
             }
         });
         updateCard();
