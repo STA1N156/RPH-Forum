@@ -994,6 +994,24 @@
                                 </div>
                             </div>
 
+                            <form @submit.prevent="saveShowcase" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 space-y-4">
+                                <h3 class="text-lg font-bold text-gray-900">广场展示窗</h3>
+                                <p class="text-sm text-gray-500">在选择分区前展示。推荐位从上到下排列，留空的位置由近七天热门作品补齐。</p>
+                                <label v-for="(_, i) in showcaseForm.pins" :key="i" class="block text-sm font-medium">
+                                    推荐位 {{ i + 1 }}
+                                    <input v-model.trim="showcaseForm.pins[i]" placeholder="粘贴角色卡详情链接或 ID" class="w-full mt-1 px-3 py-2 border rounded-xl">
+                                </label>
+                                <label class="block text-sm font-medium">活动标题<input v-model.trim="showcaseForm.title" maxlength="80" placeholder="留空可关闭活动" class="w-full mt-1 px-3 py-2 border rounded-xl"></label>
+                                <template v-if="showcaseForm.title">
+                                    <label class="block text-sm font-medium">活动链接<input v-model.trim="showcaseForm.url" type="url" required class="w-full mt-1 px-3 py-2 border rounded-xl"></label>
+                                    <div class="flex gap-3 flex-wrap">
+                                        <label class="text-sm">开始日期（北京时间）<input type="date" v-model="showcaseForm.start" class="block border rounded-xl p-2"></label>
+                                        <label class="text-sm">结束日期（含当天）<input type="date" v-model="showcaseForm.end" class="block border rounded-xl p-2"></label>
+                                    </div>
+                                </template>
+                                <button :disabled="showcaseSaving" class="bg-blue-600 text-white px-6 py-2 rounded-xl">保存展示窗</button>
+                            </form>
+
                             <!-- Announcement Settings -->
                             <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
                                 <div class="flex items-start justify-between gap-4 mb-4">
@@ -1343,6 +1361,26 @@
                 });
                 const newApiSettingsSaving = ref(false);
                 const settingsSaving = ref(false);
+                const showcaseForm = reactive({ pins: ['', '', ''], title: '', url: '', start: '', end: '' });
+                const showcaseSaving = ref(false);
+                async function saveShowcase() {
+                    if (showcaseSaving.value) return;
+                    showcaseSaving.value = true;
+                    try {
+                        const pins = showcaseForm.pins.filter(Boolean).map(value => {
+                            const match = value.match(/\/card\/([^/?#]+)\/?(?:[?#].*)?$/);
+                            return match ? decodeURIComponent(match[1]) : value;
+                        });
+                        const activity = showcaseForm.title ? showcaseForm : { title: '', url: '', start: '', end: '' };
+                        const { title, url, start, end } = activity;
+                        const response = await fetch(API_BASE + '/api/admin/showcase', {
+                            method: 'PUT', headers: authHeaders(), body: JSON.stringify({ pins, title, url, start, end })
+                        });
+                        if (!response.ok) throw new Error((await response.json()).error);
+                        showToast('展示窗已保存', 'success');
+                    } catch (err) { showToast(err.message || '保存失败', 'error'); }
+                    finally { showcaseSaving.value = false; }
+                }
                 const announcementSaving = ref(false);
                 function authHeaders() {
                     return { 'Content-Type': 'application/json' };
@@ -1842,6 +1880,10 @@
                         if (settingsResp.ok) {
                             const data = await settingsResp.json();
                             Object.assign(siteSettings, data);
+                            if (data.plaza_showcase) {
+                                const config = JSON.parse(data.plaza_showcase);
+                                Object.assign(showcaseForm, config, { pins: [...config.pins, '', '', ''].slice(0, 3) });
+                            }
                         }
                         if (emailResp.ok) {
                             const data = await emailResp.json();
@@ -2178,7 +2220,7 @@
                     tipData, tipPage, tipStatusFilter, loadTips,
                     logData, logPage, logActionFilter, logSearch, loadLogs, getActionLabel, formatLogActor, formatLogTarget,
                     ipBanData, ipBanForm, ipBanSaving, loadIpBans, createIpBan, removeIpBan,
-                    siteSettings, announcementSaving, emailSettings, emailSettingsSaving, turnstileSettings, turnstileSettingsSaving, newApiSettings, newApiSettingsSaving,
+                    siteSettings, showcaseForm, showcaseSaving, saveShowcase, announcementSaving, emailSettings, emailSettingsSaving, turnstileSettings, turnstileSettingsSaving, newApiSettings, newApiSettingsSaving,
                     settingsSaving, loadSettings, saveSettings, pushAnnouncement, disableAnnouncement, saveEmailSettings, saveTurnstileSettings, saveNewApiSettings,
                     dataExporting, dataImporting, importResult, exportProgress, exportData, importData
                 };

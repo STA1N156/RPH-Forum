@@ -1592,6 +1592,10 @@ function getRankingPeriodModifier(sortMode) {
     return { daily: '-1 day', weekly: '-7 days', monthly: '-30 days' }[sortMode] || '';
 }
 
+function cardHeatOrderExpr(cardAlias) {
+    return `((IFNULL(${cardAlias}.views_count, 0) * ${VIEW_HEAT_WEIGHT}) + (IFNULL(${cardCommentHeatCountExpr(cardAlias)}, 0) * ${COMMENT_HEAT_WEIGHT}) + (IFNULL(${cardAlias}.downloads_count, 0) * ${DOWNLOAD_HEAT_WEIGHT}))`;
+}
+
 function cardPeriodHeatExpr(cardAlias, periodModifier) {
     const cutoff = `datetime('now', '${periodModifier}')`;
     return `(
@@ -3732,14 +3736,22 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
 
         const commentCountSql = cardCommentCountExpr('cc');
         const commentHeatCountSql = cardCommentHeatCountExpr('cc');
-        const heatExpr = `((IFNULL(cc.views_count, 0) * ${VIEW_HEAT_WEIGHT}) + (IFNULL(${commentHeatCountSql}, 0) * ${COMMENT_HEAT_WEIGHT}) + (IFNULL(cc.downloads_count, 0) * ${DOWNLOAD_HEAT_WEIGHT}))`;
+        const heatExpr = cardHeatOrderExpr('cc');
         const periodModifier = getRankingPeriodModifier(sortMode);
         const whereParts = [];
         const params = [];
         const joinParams = [];
         const orderParams = [];
         let joinClause = '';
-        let orderByClause = 'cc.created_at DESC';
+        const latestPublic = sortMode === 'latest' && zone === 'reviewed' && !mineOnly && !authorId;
+        // Signed-in viewers can also see pending or rejected entries. Keep them after public releases.
+        let latestOrder = 'cc.created_at DESC, cc.id DESC';
+        if (latestPublic) {
+            latestOrder = !req.user && !req.admin
+                ? 'COALESCE(cc.reviewed_at, cc.created_at) DESC, cc.id DESC'
+                : "CASE WHEN cc.review_status = 'approved' THEN 0 ELSE 1 END, CASE WHEN cc.review_status = 'approved' THEN COALESCE(cc.reviewed_at, cc.created_at) ELSE cc.created_at END DESC, cc.id DESC";
+        }
+        let orderByClause = latestOrder;
 
         if (authorId) {
             // Author pages list what everyone can see, whoever is looking.
@@ -3784,7 +3796,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             whereParts.push('cc.search_text LIKE ?');
             params.push(searchPattern);
             if (sortMode === 'latest') {
-                orderByClause = "CASE WHEN LOWER(COALESCE(cc.name, '')) LIKE ? THEN 0 ELSE 1 END, cc.created_at DESC";
+                orderByClause = `CASE WHEN LOWER(COALESCE(cc.name, '')) LIKE ? THEN 0 ELSE 1 END, ${latestOrder}`;
                 orderParams.push(searchPattern);
             }
         }
@@ -5388,6 +5400,22 @@ app.get('/api/cards/:id', optionalUserAuth, (req, res) => {
     }
 });
 
+const WEEKLY_CARD_LIMIT = 3;
+function cardSubmissionQuota(userId, now = Date.now()) {
+    // Monday 00:00 in UTC+8. Keep all persisted instants in UTC.
+    const local = new Date(now + 8 * 3600000);
+    local.setUTCHours(0, 0, 0, 0);
+    local.setUTCDate(local.getUTCDate() - (local.getUTCDay() + 6) % 7);
+    const start = local.getTime() - 8 * 3600000;
+    const { used } = db.prepare('SELECT COUNT(*) AS used FROM card_submissions WHERE user_id = ? AND submitted_at >= ? AND submitted_at < ?')
+        .get(userId, start / 1000, start / 1000 + 604800);
+    return { used, limit: WEEKLY_CARD_LIMIT, resets_at: new Date(start + 604800000).toISOString() };
+}
+
+app.get('/api/user/card-submission-quota', authenticateUser, (req, res) => {
+    res.set('Cache-Control', 'no-store').json(cardSubmissionQuota(req.user.id));
+});
+
 app.post('/api/cards', requireUserOrAdmin, (req, res) => {
     try {
         const { name, description, avatar_url, data, creator_notes } = req.body;
@@ -5444,7 +5472,13 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
         const reviewedAt = reviewStatus === 'approved' ? now : null;
         const uploaderIp = getRequestIp(req);
 
-        try {
+        const createCard = db.transaction(() => {
+            if (req.user) {
+                const quota = cardSubmissionQuota(req.user.id, Date.parse(now));
+                if (quota.used >= quota.limit) return quota;
+                db.prepare('INSERT INTO card_submissions (card_id, user_id, submitted_at) VALUES (?, ?, unixepoch(?))')
+                    .run(id, req.user.id, now);
+            }
             db.prepare(
                 `INSERT INTO character_cards
                  (id, name, description, avatar_url, data, detail_preview, has_ui_templates, ui_template_count, ui_template_variable_count,
@@ -5455,28 +5489,19 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
                 uiSummary.has_ui_templates, uiSummary.ui_template_count, uiSummary.ui_template_variable_count,
                 creator_notes || '', uploaderUserId, dataHash, reviewStatus, reviewedBy, reviewedAt, uploaderIp, now, now, now, audience
             );
-        } catch (insertErr) {
-            if (insertErr.message && insertErr.message.includes('UNIQUE constraint failed')) {
-                const conflict = db.prepare('SELECT name FROM character_cards WHERE data_hash = ?').get(dataHash);
-                return res.status(409).json({ error: `已存在完全相同的角色卡「${conflict?.name || '未知'}」，禁止重复上传` });
+            syncCardTags(id, creator_notes || '');
+            return null;
+        });
+        let fullQuota;
+        try {
+            fullQuota = createCard.immediate();
+        } catch (err) {
+            if (err.code === 'SQLITE_CONSTRAINT_UNIQUE' && dataHash) {
+                return res.status(409).json({ error: '已存在完全相同的角色卡，禁止重复上传' });
             }
-            // If FOREIGN KEY fails (user doesn't exist in DB), retry without uploader_user_id
-            if (insertErr.message && insertErr.message.includes('FOREIGN KEY')) {
-                db.prepare(
-                    `INSERT INTO character_cards
-                      (id, name, description, avatar_url, data, detail_preview, has_ui_templates, ui_template_count, ui_template_variable_count,
-                       creator_notes, uploader_user_id, data_hash, review_status, reviewed_by_admin_id, reviewed_at, uploader_ip_address, created_at, latest_rank_at, updated_at, audience)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-                ).run(
-                    id, name, description || '', safeAvatarUrl, dataStr, detailPreview,
-                    uiSummary.has_ui_templates, uiSummary.ui_template_count, uiSummary.ui_template_variable_count,
-                    creator_notes || '', null, dataHash, reviewStatus, reviewedBy, reviewedAt, uploaderIp, now, now, now, audience
-                );
-            } else {
-                throw insertErr;
-            }
+            throw err;
         }
-        syncCardTags(id, creator_notes || '');
+        if (fullQuota) return res.status(429).json({ error: '本周新卡名额已用完，仍可修改原卡并重新提交。', quota: fullQuota });
 
         const card = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(id);
         attachCardDetailPreview(card);
@@ -5504,7 +5529,7 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
 
         res.json([
             sanitizeCharacterCardForClient(card, { viewer: { admin: req.admin, user: req.user } }),
-            { pending_review: reviewStatus === 'pending' }
+            { pending_review: reviewStatus === 'pending', ...(req.user && { quota: cardSubmissionQuota(req.user.id) }) }
         ]);
     } catch (err) {
         console.error('Create card error:', err);
@@ -6884,6 +6909,10 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
             return res.status(400).json({ error: '无收益专区角色卡无需审核' });
         }
 
+        // A retried approval must not change the original approval time or send rewards again.
+        if (status === 'approved' && card.review_status === status) {
+            return res.json({ success: true, card: { id, review_status: status } });
+        }
         const now = new Date().toISOString();
         const reviewAndReward = db.transaction(() => {
             db.prepare(
@@ -7400,6 +7429,59 @@ app.get('/api/admin/newapi-redemptions', authenticateAdmin, (req, res) => {
         console.error('Admin New API redemptions error:', err);
         res.status(500).json({ error: '获取提现记录失败' });
     }
+});
+
+// Only cards suitable for a public, pre-audience landing page can appear here.
+const SHOWCASE_ELIGIBLE = `cc.review_status = 'approved' AND NOT EXISTS
+    (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = 'r18')`;
+
+app.put('/api/admin/showcase', authenticateAdmin, (req, res) => {
+    const { pins, title, url, start, end } = req.body;
+    if (!Array.isArray(pins) || pins.length > 3 || pins.some(id => typeof id !== 'string' || id.length > 100) ||
+        new Set(pins).size !== pins.length) return res.status(400).json({ error: '最多可选三张不同的推荐卡' });
+    const eligible = db.prepare(`SELECT 1 FROM character_card_catalog cc WHERE cc.id = ? AND ${SHOWCASE_ELIGIBLE}`);
+    if (pins.some(id => !eligible.get(id))) return res.status(400).json({ error: '请选择已过审且可在分区入口公开展示的卡片' });
+    if (![title, url, start, end].every(value => typeof value === 'string') || title.length > 80 || url.length > 1024) {
+        return res.status(400).json({ error: '请检查活动标题和链接' });
+    }
+    if (title || url || start || end) {
+        let link;
+        try { link = new URL(url); } catch {}
+        if (!title.trim() || !link || !['https:', 'http:'].includes(link.protocol)) {
+            return res.status(400).json({ error: '活动需要标题和完整的网页链接' });
+        }
+        const validDate = date => {
+            const parsed = new Date(date + 'T00:00:00Z');
+            return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === date;
+        };
+        if ((start && !validDate(start)) || (end && !validDate(end)) || (start && end && start > end)) {
+            return res.status(400).json({ error: '请检查活动起止日期' });
+        }
+    }
+    const config = { pins, title: title.trim(), url, start, end };
+    db.prepare('INSERT OR REPLACE INTO settings (key,value,updated_at) VALUES (?, ?, ?)').run('plaza_showcase', JSON.stringify(config), new Date().toISOString());
+    clearCardListCache('showcase-settings');
+    res.json({ success: true });
+});
+
+app.get('/api/showcase', async (req, res, next) => {
+    try {
+        const config = JSON.parse(getSettingValue('plaza_showcase') || '{}');
+        const pins = config.pins || [];
+        const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+        const active = config.title && (!config.start || today >= config.start) && (!config.end || today <= config.end);
+        const key = `showcase:${today}:${cardListCacheRevision}`;
+        const cached = getFreshCardListCache(key);
+        if (cached) return sendCardListCache(req, res, cached);
+        const pinOrder = pins.length ? 'CASE cc.id ' + pins.map((_, i) => `WHEN ? THEN ${i}`).join(' ') + ' ELSE 3 END, ' : '';
+        const rows = await sqliteReadPool.all(`SELECT cc.id, cc.name, cc.updated_at FROM character_card_catalog cc
+            WHERE ${SHOWCASE_ELIGIBLE}
+            ORDER BY ${pinOrder}${cardPeriodHeatExpr('cc', getRankingPeriodModifier('weekly'))} DESC,
+            ${cardHeatOrderExpr('cc')} DESC, cc.downloads_count DESC, cc.created_at DESC, cc.id DESC LIMIT 3`, pins);
+        const cards = rows.map(row => ({ ...row, source: pins.includes(row.id) ? 'manual' : 'weekly' }));
+        const activity = active ? { title: config.title, url: config.url, ends_at: config.end } : null;
+        return sendCardListCache(req, res, setCardListCache(key, { cards, activity }, cards.length));
+    } catch (err) { next(err); }
 });
 
 const PUBLIC_SETTINGS_KEYS = new Set([

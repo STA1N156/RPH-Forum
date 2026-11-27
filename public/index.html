@@ -238,7 +238,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261013-gate-all">
+    <link rel="stylesheet" href="/modern.css?v=20261128-showcase">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -371,6 +371,25 @@
 
         <!-- Audience gate: the first screen until an audience is chosen -->
         <main v-if="showAudienceGate" class="site-main audience-gate flex-1 w-full px-4">
+            <section v-if="showcase.cards.length || showcase.activity" class="plaza-showcase" aria-label="广场展示窗">
+                <template v-if="showcase.cards.length">
+                    <h2>广场推荐</h2>
+                    <div class="showcase-shelf">
+                        <button v-for="card in showcase.cards" :key="card.id" class="showcase-cover" @click="openCardFromLink(card.id)">
+                            <img :src="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
+                            <span class="showcase-caption">
+                                <small>{{ card.source === 'manual' ? '编辑推荐' : '近七天热门' }}</small>
+                                <strong>{{ card.name }}</strong>
+                            </span>
+                        </button>
+                    </div>
+                </template>
+                <a v-if="showcase.activity" :href="showcase.activity.url" target="_blank" rel="noopener noreferrer" class="showcase-activity">
+                    <small>广场活动</small><strong>{{ showcase.activity.title }}</strong>
+                    <span v-if="showcase.activity.ends_at">至 {{ showcase.activity.ends_at.slice(5).replace('-', '/') }}</span>
+                    <span aria-hidden="true">↗</span>
+                </a>
+            </section>
             <h1>选择分区</h1>
             <div class="audience-gate-list">
                 <button v-for="(option, index) in gateAudiences" :key="option.value" type="button" class="audience-gate-item" :data-audience="option.value" :style="{ '--i': index }" @click="pickAudience(option.value)">
@@ -537,13 +556,13 @@
                             <svg v-else-if="cardSort === 'following'" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
                             <svg v-else-if="['daily', 'weekly', 'monthly'].includes(cardSort)" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
                             <svg v-else class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.656 7.343A7.975 7.975 0 0120 13a7.975 7.975 0 01-2.343 5.657z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9.879 16.121A3 3 0 1012.015 11L11 14H9c0 .768.293 1.536.879 2.121z"/></svg>
-                            <span class="text-gray-700">{{ {latest: '最新上传', updated: '最近更新', following: '我关注的', featured: '精选', hot: '最热门', daily: '日排行', weekly: '周排行', monthly: '月排行'}[cardSort] }}</span>
+                            <span class="text-gray-700">{{ {latest: latestLabel, updated: '最近更新', following: '我关注的', featured: '精选', hot: '最热门', daily: '日排行', weekly: '周排行', monthly: '月排行'}[cardSort] }}</span>
                             <svg class="w-3 h-3 text-gray-400 transition-transform" :class="showSortDropdown ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
                         </button>
                         <div v-if="showSortDropdown" class="absolute top-full left-0 mt-1 bg-white rounded-xl shadow-lg border border-gray-100 py-1 z-30 min-w-[6rem]">
                             <button @click="cardSort = 'latest'; showSortDropdown = false" class="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all hover:bg-gray-50" :class="cardSort === 'latest' ? 'text-gray-900' : 'text-gray-500'">
                                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                                最新上传
+                                {{ latestLabel }}
                             </button>
                             <button @click="cardSort = 'updated'; showSortDropdown = false" class="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all hover:bg-gray-50" :class="cardSort === 'updated' ? 'text-gray-900' : 'text-gray-500'">
                                 <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v6h6M20 20v-6h-6"/><path stroke-linecap="round" stroke-linejoin="round" d="M5.64 16.36A8 8 0 0018.36 18M18.36 7.64A8 8 0 005.64 6"/></svg>
@@ -806,6 +825,7 @@
                             <div class="text-xs sm:text-sm text-gray-500 leading-relaxed break-words whitespace-pre-line overflow-hidden relative" :class="[card.creator_notes ? 'line-clamp-5 sm:line-clamp-6' : 'line-clamp-6 sm:line-clamp-[8]', { 'blur-sm select-none': isR18Card(card) && !r18Confirmed }]">{{ renderCardPreview(card.description || '暂无描述') }}</div>
                             <div v-if="card.review_status === 'rejected' && card.rejection_reason" class="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
                                 拒绝原因：{{ card.rejection_reason }}
+                                <button v-if="currentUser && !currentUser.is_moderator && currentUser.id === card.uploader_user_id" @click.stop="startEditCard(card)" class="resubmit-link">修改原卡并重提 · 不占名额</button>
                             </div>
                         </div>
 
@@ -1059,6 +1079,11 @@
                     </button>
                 </div>
                 <div class="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex flex-col h-full">
+                    <div v-if="contentSection !== 'uitemplates' && isLoggedIn" class="submission-quota" aria-live="polite">
+                        <div><strong>本周已发新卡</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
+                        <p>{{ quotaFull ? '本周名额已用完。' : '' }}周一 00:00（北京时间）重置。修改或重提原卡不占名额。</p>
+                        <button v-if="quotaError" type="button" @click="refreshQuota">重试</button>
+                    </div>
                     <div v-if="contentSection === 'uitemplates'" class="flex flex-col h-full">
                         <div v-if="!uploadingTemplate"
                              @click="$refs.templateFileInput.click()"
@@ -1108,6 +1133,9 @@
                         </div>
                     </div>
 
+                    <div v-else-if="quotaFull" class="quota-full-action">
+                        <button @click="showUploadModal = false; currentTab = 'mine'">查看我的作品</button>
+                    </div>
                     <div v-else-if="!uploadingCard"
                          @click="$refs.fileInput.click()"
                          class="upload-drop border-2 border-dashed p-8 sm:p-12 text-center cursor-pointer group relative overflow-hidden flex-1 flex flex-col items-center justify-center min-h-[300px]">
@@ -1244,7 +1272,7 @@
                     <div class="flex flex-col gap-2 mt-2">
                         <button @click="confirmEditCard" :disabled="isEditUploading" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-bold transition-all shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
                             <span v-if="isEditUploading" class="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
-                            {{ isEditUploading ? '保存中...' : '保存修改' }}
+                            {{ isEditUploading ? '保存中...' : editingCard.review_status === 'rejected' ? '修改并重新送审' : '保存修改' }}
                         </button>
                         <button @click="showEditModal = false" :disabled="isEditUploading" class="w-full text-gray-400 text-sm font-bold py-2 hover:text-gray-600 transition-colors">取消</button>
                     </div>
@@ -3438,6 +3466,19 @@
                 });
                 // The gate previews each audience with the covers of its weekly top three, public cards only.
                 // The server leaves R18 cards out, so the next ones move up and one request per audience is enough.
+                const showcase = ref({ cards: [], activity: null });
+                let showcaseRequest = 0;
+                const loadShowcase = async () => {
+                    const request = ++showcaseRequest;
+                    try {
+                        const response = await fetch(API_BASE + '/api/showcase');
+                        if (!response.ok) return;
+                        const data = await response.json();
+                        if (request === showcaseRequest) showcase.value = { activity: data.activity, cards: data.cards.map(card => ({
+                            ...card, thumbnail_url: sizedThumbnailUrl(buildCardAssetUrl(card.id, 'thumbnail', card.updated_at), 480)
+                        })) };
+                    } catch { /* The audience picker remains usable offline. */ }
+                };
                 const audiencePreviews = reactive({ all: [], general: [], male: [], female: [] });
                 let audiencePreviewsLoaded = false;
                 const loadAudienceCovers = async (audience) => {
@@ -4575,6 +4616,28 @@
                     reader.readAsText(file);
                 };
 
+                const latestLabel = computed(() => currentTab.value === 'all' && contentSection.value === 'all' ? '最新过审' : '最新上传');
+                const submissionQuota = ref(null);
+                const quotaError = ref(false);
+                const quotaFull = computed(() => isLoggedIn.value && submissionQuota.value && submissionQuota.value.used >= submissionQuota.value.limit);
+                let quotaRequest = 0;
+                let quotaTimer;
+                const refreshQuota = async () => {
+                    const request = ++quotaRequest;
+                    clearTimeout(quotaTimer);
+                    submissionQuota.value = null;
+                    quotaError.value = false;
+                    if (!showUploadModal.value || contentSection.value === 'uitemplates' || !isLoggedIn.value) return;
+                    try {
+                        const response = await fetch(API_BASE + '/api/user/card-submission-quota', { headers: userAuthHeaders(), cache: 'no-store' });
+                        if (!response.ok) throw new Error();
+                        const data = await response.json();
+                        if (request !== quotaRequest) return;
+                        submissionQuota.value = data;
+                        quotaTimer = setTimeout(refreshQuota, Math.max(1000, Date.parse(data.resets_at) - Date.now() + 250));
+                    } catch { if (request === quotaRequest) quotaError.value = true; }
+                };
+                watch([showUploadModal, contentSection, userToken], refreshQuota);
                 const handleUploadClick = () => {
                     if (!isLoggedIn.value && !isAdmin.value) {
                         showUserAuthModal.value = true;
@@ -4789,6 +4852,7 @@
                         });
                         if (!resp.ok) {
                             const errData = await resp.json().catch(() => null);
+                            if (errData?.quota) submissionQuota.value = errData.quota;
                             throw new Error(errData?.error || '上传失败');
                         }
                         const data = await resp.json();
@@ -4803,7 +4867,8 @@
                             currentUser.value = { ...currentUser.value, download_credits: creditInfo.new_credits };
                             showToast('发布成功！获得 3 次下载机会 🎉', 'success');
                         } else if (data?.some(d => d.pending_review)) {
-                            showToast('上传成功，已进入管理员审核队列', 'success', 4000);
+                            const quota = data.find(item => item.quota)?.quota;
+                            showToast(quota ? `已送审，本周已发新卡 ${quota.used}/${quota.limit}` : '已送审', 'success', 4000);
                         } else {
                             showToast('发布成功！感谢您的无私奉献！', 'success');
                         }
@@ -6122,6 +6187,7 @@
                         data: card.data,
                         full_data: card.data,
                         audience: card.audience || 'general',
+                        review_status: card.review_status,
                         reupload_replace: false
                     };
                     showEditModal.value = true;
@@ -6543,7 +6609,7 @@
                     if (contentSection.value === 'uitemplates') fetchUiTemplates({ page: 1 });
                     else fetchCards({ page: 1 });
                 });
-                watch(showAudienceGate, (shown) => { if (shown) loadAudiencePreviews(); }, { immediate: true });
+                watch(showAudienceGate, (shown) => { if (shown) { loadAudiencePreviews(); loadShowcase(); } }, { immediate: true });
                 watch([contentSection, cardAudience], ([section]) => {
                     clearTimeout(filterFetchTimer);
                     if (section === 'unreviewed' && cardSort.value === 'featured') {
@@ -6636,7 +6702,10 @@
                     fetchCards({ page: 1 });
                     trackVisit();
                     fetchVisits();
-                    announcementPollTimer = setInterval(loadPublicSettings, 30000);
+                    announcementPollTimer = setInterval(() => {
+                        loadPublicSettings();
+                        if (showAudienceGate.value && !document.hidden) loadShowcase();
+                    }, 30000);
                     window.addEventListener('resize', handleWindowResize);
                     window.addEventListener('focus', handleWindowFocus);
                     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -6667,6 +6736,7 @@
                     cardRequestController?.abort();
                     uiTemplatesRequestController?.abort();
                     cardTagsRequestController?.abort();
+                    clearTimeout(quotaTimer);
                     if (announcementPollTimer) {
                         clearInterval(announcementPollTimer);
                         announcementPollTimer = null;
@@ -6704,6 +6774,7 @@
                 return {
                     isDark, themeFollowsParent, toggleTheme,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
+                    showcase, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,

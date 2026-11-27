@@ -711,6 +711,7 @@ function initDatabase() {
             DROP TRIGGER IF EXISTS trg_card_catalog_insert;
             DROP TRIGGER IF EXISTS trg_card_catalog_update;
 
+            CREATE INDEX IF NOT EXISTS idx_card_catalog_review_approved ON character_card_catalog(review_status, COALESCE(reviewed_at, created_at) DESC, id DESC);
             CREATE INDEX IF NOT EXISTS idx_card_catalog_review_created
                 ON character_card_catalog(review_status, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_card_catalog_audience_created
@@ -793,6 +794,27 @@ function initDatabase() {
         console.warn('[DB] Failed to build card catalog:', e.message);
     }
 
+    // A submission survives deletion of its card. On upgrade, include this week's
+    // deleted submissions from the upload log and older installs' surviving cards.
+    db.transaction(() => {
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='card_submissions'").get()) return;
+        db.exec(`
+            CREATE TABLE card_submissions (
+                card_id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                submitted_at INTEGER NOT NULL
+            ) WITHOUT ROWID;
+            CREATE INDEX idx_card_submissions_user_time ON card_submissions(user_id, submitted_at);
+            INSERT OR IGNORE INTO card_submissions
+                SELECT target_id, user_id, unixepoch(created_at) FROM operation_logs
+                WHERE action = 'upload_pending' AND target_type = 'card' AND user_type = 'user'
+                  AND target_id IS NOT NULL AND user_id IS NOT NULL AND unixepoch(created_at) >= unixepoch('now', '-7 days');
+            INSERT OR IGNORE INTO card_submissions
+                SELECT id, uploader_user_id, unixepoch(created_at) FROM character_cards
+                WHERE uploader_user_id IS NOT NULL AND unixepoch(created_at) >= unixepoch('now', '-7 days');
+        `);
+    }).immediate();
+
     // Seed internal admin user. Login only checks ADMIN_PASSWORD.
     const adminUsername = 'admin';
     if (process.env.NODE_ENV === 'production' && (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD === '123456')) {
@@ -858,6 +880,7 @@ function cleanupLoginAttempts() {
 
 // Cleanup old logs periodically
 function cleanupOldLogs() {
+    db.prepare("DELETE FROM card_submissions WHERE submitted_at < unixepoch('now', '-8 days')").run();
     db.prepare("DELETE FROM operation_logs WHERE created_at < datetime('now', '-90 days')").run();
     db.prepare("DELETE FROM page_views WHERE created_at < datetime('now', '-30 days')").run();
     db.prepare("DELETE FROM account_view_limits WHERE last_view_at < datetime('now', '-30 days')").run();
