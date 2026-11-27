@@ -1556,16 +1556,31 @@ body.forum-shell {
 .plaza-showcase { margin-bottom: 24px; text-align: left; }
 .plaza-showcase ~ h1 { color: var(--c-text); font-size: 22px; font-weight: 700; text-align: left; }
 .showcase-heading { display: flex; align-items: center; justify-content: space-between; min-height: 32px; margin-bottom: 4px; }
-.showcase-heading h2 { color: var(--c-text); font-size: 18px; font-weight: 700; }
+.showcase-heading h2 { color: var(--c-text-2); font-size: 14px; font-weight: 550; letter-spacing: .04em; }
 .showcase-playback { display: grid; place-items: center; width: 32px; height: 32px; color: var(--c-text-3); border-radius: 50%; }
 .showcase-playback:hover { background: var(--c-raised); color: var(--c-text); }
-.showcase-window { overflow: hidden; }
+.showcase-window { container-type: inline-size; overflow: hidden; }
+.is-scrolling .showcase-window { mask-image: linear-gradient(90deg, transparent, #000 6px, #000 calc(100% - 12px), transparent); }
+.showcase-window:focus-within { mask-image: none; }
 .showcase-track { display: flex; width: max-content; }
 .showcase-reel { flex: none; display: flex; align-items: center; }
-.showcase-entry { flex: none; display: block; padding: 4px 10px 7px 0; }
-.showcase-entry img { display: block; width: 74px; height: 100px; border-radius: 7px; object-fit: cover; object-position: center 30%; box-shadow: 0 2px 4px #0002; }
-.showcase-entry:hover img { transform: translateY(-2px); }
-.showcase-entry:focus-visible, .showcase-playback:focus-visible { outline: 2px solid var(--c-text); outline-offset: -2px; }
+.showcase-entry { --poster-gap: 16px; flex: none; display: block; padding: 6px var(--poster-gap) 9px 0; }
+.showcase-poster {
+    display: block; position: relative; overflow: hidden; width: 96px; width: calc(13.25cqw - var(--poster-gap)); aspect-ratio: 3 / 4;
+    border-radius: 8px; background: var(--c-raised); box-shadow: 0 2px 5px #0002; transition: transform .18s ease-out;
+}
+.showcase-poster img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
+.showcase-caption {
+    position: absolute; inset: auto 0 0; padding: 20px 7px 6px; opacity: 0;
+    background: linear-gradient(transparent, rgb(0 0 0 / .82)); color: white; font-size: 12px; font-weight: 600; line-height: 1.4;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .16s ease-out;
+}
+.showcase-entry:focus-visible .showcase-poster { outline: 2px solid var(--c-text); outline-offset: 2px; }
+.showcase-playback:focus-visible { outline: 2px solid var(--c-text); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) {
+    .showcase-entry:is(:hover, :focus-visible) .showcase-poster { transform: translateY(-3px); }
+    .showcase-entry:is(:hover, :focus-visible) .showcase-caption { opacity: 1; }
+}
 .is-scrolling .showcase-track { animation: showcase-drift var(--reel-time) linear infinite; }
 @keyframes showcase-drift { to { transform: translateX(-50%); } }
 .showcase-strip.is-paused .showcase-track { animation-play-state: paused; }
@@ -1593,9 +1608,8 @@ body.forum-shell {
 @media (max-width: 640px) {
     .site-main.audience-gate:has(.plaza-showcase) { padding-top: 20px !important; }
     .plaza-showcase { margin-bottom: 20px; }
-    .showcase-heading h2 { font-size: 16px; }
-    .showcase-entry { padding-right: 8px; }
-    .showcase-entry img { width: 54px; height: 74px; }
+    .showcase-entry { --poster-gap: 12px; }
+    .showcase-poster { width: 68px; width: calc(22.22cqw - var(--poster-gap)); }
     .showcase-activity { gap: 8px; padding: 10px; }
     .plaza-showcase ~ .audience-gate-list { grid-template-columns: 1fr; --gate-row: 78px; gap: 8px; }
 }

@@ -238,7 +238,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261128-weekly-covers">
+    <link rel="stylesheet" href="/modern.css?v=20261128-poster-spacing">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -389,7 +389,10 @@
                             <div v-for="copy in (showcaseOverflows ? 2 : 1)" :key="copy" class="showcase-reel" :aria-hidden="copy === 2 ? 'true' : undefined">
                                 <a v-for="card in showcase.cards" :key="card.id" class="showcase-entry" :href="'/card/' + encodeURIComponent(card.id)"
                                    :aria-label="card.name" :tabindex="copy === 2 ? -1 : undefined" @click.exact.prevent="openCardFromLink(card.id)">
-                                    <img :src="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
+                                    <span class="showcase-poster">
+                                        <img :src="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
+                                        <span class="showcase-caption" aria-hidden="true">{{ card.name }}</span>
+                                    </span>
                                 </a>
                             </div>
                         </div>
