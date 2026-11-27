@@ -6,6 +6,10 @@ if (!isMainThread && workerData?.sqliteReadWorker) {
     const database = new Database(workerData.dbPath, { readonly: true, fileMustExist: true });
     database.pragma('query_only = ON');
     database.pragma('busy_timeout = 30000');
+    // A seed follows a browsing session, giving every page the same shuffle.
+    const { createHash } = require('node:crypto');
+    database.function('card_shuffle_key', { deterministic: true }, (id, seed) =>
+        createHash('sha256').update(seed + ':' + id).digest().readUIntBE(0, 6));
     database.function('comment_is_hidden', { deterministic: true }, (content, blockWordsJson) => {
         const text = String(content ?? '').normalize('NFKC').toLowerCase();
         if (!text) return 0;

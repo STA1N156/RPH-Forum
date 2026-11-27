@@ -19,6 +19,7 @@ try {
 }
 const { db, DB_PATH, initDatabase, cleanupLoginAttempts, cleanupOldLogs } = require('./database');
 const { SqliteReadPool } = require('./sqlite-read-pool');
+const { computeCardDiscovery } = require('./discovery-classifier');
 
 const app = express();
 let sqliteReadPool = null;
@@ -1661,6 +1662,45 @@ const replaceCardTags = db.transaction((cardId, creatorNotes) => {
 
 function syncCardTags(cardId, creatorNotes) {
     replaceCardTags(cardId, creatorNotes);
+}
+
+function syncCardDiscovery(id, data, name, description, notes) {
+    const { genre, adult_chars, effective_chars } = computeCardDiscovery(data, name, description, notes);
+    db.prepare(`INSERT INTO card_discovery (card_id, genre, adult_chars, effective_chars)
+        VALUES (?, ?, ?, ?) ON CONFLICT(card_id) DO UPDATE SET
+        genre = excluded.genre, adult_chars = excluded.adult_chars, effective_chars = excluded.effective_chars`)
+        .run(id, genre || null, adult_chars ?? null, effective_chars ?? null);
+}
+
+const DISCOVERY_JOIN = 'LEFT JOIN card_discovery cd ON cd.card_id = cc.id';
+const AUTO_MEAT_SQL = 'CASE WHEN cd.effective_chars > 0 THEN cd.adult_chars * 10 >= cd.effective_chars * 7 END';
+
+function readDiscoveryFilter(query) {
+    let blocked = [];
+    if (query.blocked !== undefined) {
+        if (typeof query.blocked !== 'string') return null;
+        try { blocked = JSON.parse(query.blocked); } catch { return null; }
+        if (!Array.isArray(blocked) || blocked.some(tag => typeof tag !== 'string')) return null;
+    }
+    const genre = String(query.genre || '').trim();
+    const tags = new Set(blocked.map(tag => tag.trim().replace(/^#/, '').toLowerCase()).filter(Boolean));
+    const conditions = [];
+    const params = [];
+    if (genre) {
+        conditions.push('cd.genre = ?');
+        params.push(genre);
+    }
+    if (tags.has('肉卡')) {
+        conditions.push(`COALESCE(${AUTO_MEAT_SQL}, 0) = 0`);
+        for (const explicitTag of ['纯肉卡', '肉向', '纯肉向', '纯肉', '全肉']) tags.add(explicitTag);
+    }
+    const tagList = [...tags].sort();
+    if (tagList.length) {
+        conditions.push(`NOT EXISTS (SELECT 1 FROM character_card_tags blocked_tag
+            WHERE blocked_tag.card_id = cc.id AND blocked_tag.tag_key IN (SELECT value FROM json_each(?)))`);
+        params.push(JSON.stringify(tagList));
+    }
+    return { conditions, params, cacheSuffix: JSON.stringify([genre, tagList]) };
 }
 
 function getCardListCacheKey(req, sortMode, zone, representation = 'full') {
@@ -3617,17 +3657,25 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
     try {
         let reviewedWhere = "review_status = 'approved'";
         const params = [];
-        if (req.admin || isModeratorUser(req.user)) {
-            reviewedWhere = "review_status != 'unreviewed'";
-        } else if (req.user) {
-            reviewedWhere = "review_status != 'unreviewed' AND (review_status = 'approved' OR uploader_user_id = ?)";
-            params.push(req.user.id);
+        if (req.query.sort !== 'random') {
+            if (req.admin || isModeratorUser(req.user)) {
+                reviewedWhere = "review_status != 'unreviewed'";
+            } else if (req.user) {
+                reviewedWhere = "review_status != 'unreviewed' AND (review_status = 'approved' OR uploader_user_id = ?)";
+                params.push(req.user.id);
+            }
         }
+        const discovery = readDiscoveryFilter(req.query);
+        if (!discovery) return res.status(400).json({ error: '屏蔽标签须为字符串数组' });
         const audience = parseCardAudience(req.query.audience);
-        const audienceWhere = audience ? ' AND audience = ?' : '';
-        const audienceParams = audience ? [audience] : [];
-        const reviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count FROM character_card_catalog WHERE ${reviewedWhere}${audienceWhere}`, [...params, ...audienceParams]);
-        const unreviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count FROM character_card_catalog WHERE review_status = 'unreviewed'${audienceWhere}`, audienceParams);
+        if (audience) {
+            discovery.conditions.push('cc.audience = ?');
+            discovery.params.push(audience);
+        }
+        const from = `FROM character_card_catalog cc ${DISCOVERY_JOIN}`;
+        const filtered = discovery.conditions.map(condition => ` AND ${condition}`).join('');
+        const reviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE ${reviewedWhere}${filtered}`, [...params, ...discovery.params]);
+        const unreviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE review_status = 'unreviewed'${filtered}`, discovery.params);
         let templateWhere = "review_status = 'approved'";
         const templateParams = [];
         if (req.admin || isModeratorUser(req.user)) {
@@ -3706,6 +3754,10 @@ app.get('/api/cards/tags', optionalUserAuth, async (req, res) => {
 app.get('/api/cards', optionalUserAuth, async (req, res) => {
     try {
         const sortMode = req.query.sort || 'latest';
+        const discovery = readDiscoveryFilter(req.query);
+        if (!discovery) return res.status(400).json({ error: '屏蔽标签须为字符串数组' });
+        const seed = req.query.seed === undefined ? Math.floor(Date.now() / 86400000) : Number(req.query.seed);
+        if (sortMode === 'random' && !Number.isSafeInteger(seed)) return res.status(400).json({ error: '随机种子须为整数' });
         const zone = req.query.zone === 'unreviewed' ? 'unreviewed' : 'reviewed';
         const idsOnly = req.query.ids_only === '1';
         const searchQuery = String(req.query.q || '').trim().toLowerCase().slice(0, 100);
@@ -3724,10 +3776,10 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             ? Math.min(requestedOffset, 1000000)
             : 0;
         markPerf(req, 'cards-start', { sortMode, zone, idsOnly, limit, offset, hasSearch: Boolean(searchQuery), hasTag: Boolean(tagFilter), mineOnly });
-        const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, tagFilter, mineOnly, audience, authorId, excludeR18])).digest('hex').slice(0, 12);
+        const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, tagFilter, mineOnly, audience, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
         const representation = `${idsOnly ? 'ids' : (limit ? `full-${limit}-${offset}` : 'full')}-${filterHash}`;
         // Follows change without touching the cache revision, so the "following" list is never cached.
-        const cacheKey = sortMode === 'following' ? null : getCardListCacheKey(req, sortMode, zone, representation);
+        const cacheKey = sortMode === 'following' || sortMode === 'random' ? null : getCardListCacheKey(req, sortMode, zone, representation);
         const cached = cacheKey && getFreshCardListCache(cacheKey);
         if (cached) {
             markPerf(req, 'cards-cache-hit', { bytes: cached.body.length, gzipBytes: cached.gzipBody?.length || 0 });
@@ -3738,11 +3790,11 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const commentHeatCountSql = cardCommentHeatCountExpr('cc');
         const heatExpr = cardHeatOrderExpr('cc');
         const periodModifier = getRankingPeriodModifier(sortMode);
-        const whereParts = [];
-        const params = [];
+        const whereParts = [...discovery.conditions];
+        const params = [...discovery.params];
         const joinParams = [];
         const orderParams = [];
-        let joinClause = '';
+        let joinClause = DISCOVERY_JOIN;
         const latestPublic = sortMode === 'latest' && zone === 'reviewed' && !mineOnly && !authorId;
         // Signed-in viewers can also see pending or rejected entries. Keep them after public releases.
         let latestOrder = 'cc.created_at DESC, cc.id DESC';
@@ -3802,11 +3854,15 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         }
 
         if (tagFilter) {
-            joinClause = 'JOIN character_card_tags filter_tag ON filter_tag.card_id = cc.id AND filter_tag.tag_key = ?';
+            joinClause += ' JOIN character_card_tags filter_tag ON filter_tag.card_id = cc.id AND filter_tag.tag_key = ?';
             joinParams.push(tagFilter);
         }
 
-        if (sortMode === 'featured') {
+        if (sortMode === 'random') {
+            if (zone === 'reviewed' && !mineOnly && !authorId) whereParts.push("cc.review_status = 'approved'");
+            orderByClause = 'card_shuffle_key(cc.id, ?) ASC, cc.id ASC';
+            orderParams.push(seed);
+        } else if (sortMode === 'featured') {
             whereParts.push('cc.is_featured = 1');
             orderByClause = 'cc.created_at DESC';
         } else if (sortMode === 'updated') {
@@ -3838,7 +3894,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             );
         const selectColumns = idsOnly
             ? 'cc.id'
-            : `cc.id, cc.name, cc.description, cc.creator_notes,
+            : `cc.id, cc.name, cc.description, cc.creator_notes, cd.genre AS discovery_genre, ${AUTO_MEAT_SQL} AS auto_meat,
                     cc.downloads_count, cc.uploader_user_id, cc.created_at, cc.latest_rank_at, cc.updated_at,
                     cc.views_count, cc.is_featured, cc.review_status, cc.audience,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
@@ -5490,6 +5546,7 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
                 creator_notes || '', uploaderUserId, dataHash, reviewStatus, reviewedBy, reviewedAt, uploaderIp, now, now, now, audience
             );
             syncCardTags(id, creator_notes || '');
+            syncCardDiscovery(id, sanitizedCardData, name, description, creator_notes);
             return null;
         });
         let fullQuota;
@@ -5732,9 +5789,12 @@ app.put('/api/cards/:id', (req, res) => {
         values.push(req.params.id);
         const updateCard = db.transaction(() => {
             db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+            if (creator_notes !== undefined) syncCardTags(req.params.id, nextCreatorNotes || '');
+            if (hasReviewContentUpdate || creator_notes !== undefined) {
+                syncCardDiscovery(req.params.id, detailPreviewDataSource, nextName, nextDescription, nextCreatorNotes);
+            }
         });
         updateCard();
-        syncCardTags(req.params.id, nextCreatorNotes || '');
         clearCardImageCaches(req.params.id);
         warmCardDownloadCache(req.params.id);
         clearCardListCache('card-edit');
@@ -7470,7 +7530,10 @@ app.get('/api/showcase', async (req, res, next) => {
         const pins = config.pins || [];
         const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
         const active = config.title && (!config.start || today >= config.start) && (!config.end || today <= config.end);
-        const key = `showcase:${today}:${cardListCacheRevision}`;
+        const discovery = readDiscoveryFilter(req.query);
+        if (!discovery) return res.status(400).json({ error: '屏蔽标签须为字符串数组' });
+        const filteredWhere = [SHOWCASE_ELIGIBLE, ...discovery.conditions].join(' AND ');
+        const key = `showcase:${today}:${cardListCacheRevision}:${discovery.cacheSuffix}`;
         const cached = getFreshCardListCache(key);
         if (cached) return sendCardListCache(req, res, cached);
         // Manual picks reserve places in the selection. Every selected card then
@@ -7482,12 +7545,12 @@ app.get('/api/showcase', async (req, res, next) => {
                 SELECT cc.id, cc.name, cc.updated_at, cc.created_at, cc.downloads_count,
                        ${manual} AS manual, ${cardPeriodHeatExpr('cc', getRankingPeriodModifier('weekly'))} AS weekly_heat,
                        ${cardHeatOrderExpr('cc')} AS total_heat
-                FROM character_card_catalog cc WHERE ${SHOWCASE_ELIGIBLE}
+                FROM character_card_catalog cc ${DISCOVERY_JOIN} WHERE ${filteredWhere}
             ), selection AS (
                 SELECT * FROM candidates WHERE weekly_heat > 0 OR manual
                 ORDER BY manual DESC, ${heatOrder} LIMIT 24
             )
-            SELECT id, name, updated_at FROM selection ORDER BY ${heatOrder}`, pins);
+            SELECT id, name, updated_at FROM selection ORDER BY ${heatOrder}`, [...pins, ...discovery.params]);
         const cards = rows.map(row => ({ ...row, source: pins.includes(row.id) ? 'manual' : 'weekly' }));
         const activity = active ? { title: config.title, url: config.url, ends_at: config.end } : null;
         return sendCardListCache(req, res, setCardListCache(key, { cards, activity }, cards.length));

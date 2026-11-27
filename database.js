@@ -17,6 +17,18 @@ db.pragma('journal_mode = WAL');
 db.pragma('busy_timeout = 30000');
 db.pragma('foreign_keys = ON');
 
+function ensureCardDiscoverySchema() {
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS card_discovery (
+            card_id TEXT PRIMARY KEY REFERENCES character_cards(id) ON DELETE CASCADE,
+            genre TEXT,
+            adult_chars INTEGER,
+            effective_chars INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_card_discovery_genre ON card_discovery(genre, card_id);
+    `);
+}
+
 function initDatabase() {
     db.exec(`
         CREATE TABLE IF NOT EXISTS admin_users (
@@ -326,6 +338,7 @@ function initDatabase() {
         CREATE INDEX IF NOT EXISTS idx_ui_template_downloads_user ON ui_template_downloads(user_id, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_ui_template_downloads_time ON ui_template_downloads(template_id, created_at DESC);
     `);
+    ensureCardDiscoverySchema();
 
     try {
         const backfilled = db.prepare("SELECT value FROM settings WHERE key = 'character_card_tags_backfilled'").get();
@@ -887,4 +900,4 @@ function cleanupOldLogs() {
     db.prepare("DELETE FROM content_view_events WHERE created_at < datetime('now', '-31 days')").run();
 }
 
-module.exports = { db, DB_PATH, initDatabase, cleanupLoginAttempts, cleanupOldLogs };
+module.exports = { db, DB_PATH, ensureCardDiscoverySchema, initDatabase, cleanupLoginAttempts, cleanupOldLogs };
