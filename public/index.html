@@ -238,7 +238,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261128-scoped-showcase">
+    <link rel="stylesheet" href="/modern.css?v=20261128-showcase-details">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -372,21 +372,18 @@
         <!-- Audience gate: the first screen until an audience is chosen -->
         <main v-if="showAudienceGate" class="site-main audience-gate flex-1 w-full px-4">
             <section v-if="showcase.cards.length || showcase.activity" class="plaza-showcase" aria-label="广场展示窗">
-                <div v-if="showcase.cards.length" class="showcase-strip" @keydown.esc="if (showcaseHelpOpen) { showcaseHelpOpen = false; $refs.showcaseHelpButton.focus(); }" :class="{ 'is-paused': showcasePaused, 'is-scrolling': showcaseOverflows }">
+                <div v-if="showcase.cards.length" class="showcase-strip" @keydown.esc="if (showcaseHelpOpen) { showcaseHelpOpen = false; $refs.showcaseHelpButton.focus(); }" :class="{ 'is-scrolling': showcaseOverflows }">
                     <header class="showcase-heading">
                         <div class="showcase-label">
-                            <h2>推荐</h2>
+                            <h2><button type="button" class="showcase-title-button" aria-haspopup="dialog"
+                                        @click="openShowcaseCatalog">推荐</button></h2>
                             <button ref="showcaseHelpButton" type="button" class="showcase-help-button"
                                     aria-label="推荐规则和卡片来源" aria-controls="showcase-help" :aria-expanded="showcaseHelpOpen"
                                     @click="showcaseHelpOpen = !showcaseHelpOpen"><span aria-hidden="true">?</span></button>
                         </div>
-                        <button v-if="showcaseOverflows" type="button" class="showcase-playback"
-                                :aria-label="showcasePaused ? '继续滚动推荐' : '暂停滚动推荐'" :title="showcasePaused ? '继续滚动' : '暂停滚动'"
-                                @click="showcasePaused = !showcasePaused">
-                            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                                <path v-if="showcasePaused" d="M4.5 2.8 13 8l-8.5 5.2z"/>
-                                <path v-else d="M4 3h2.5v10H4zm5.5 0H12v10H9.5z"/>
-                            </svg>
+                        <button type="button" class="showcase-details-button" aria-haspopup="dialog" aria-label="推荐详情"
+                                @click="openShowcaseCatalog">
+                            详情 <span aria-hidden="true">›</span>
                         </button>
                     </header>
                     <p v-show="showcaseHelpOpen" id="showcase-help" class="showcase-help">
@@ -406,6 +403,26 @@
                             </div>
                         </div>
                     </div>
+                    <dialog ref="showcaseDialog" @close="showcaseCatalogOpen = false" class="showcase-dialog" aria-labelledby="showcase-list-title"
+                            @click.self="$event.currentTarget.close()" @keydown.esc.stop>
+                        <div class="showcase-catalog" v-if="showcaseCatalogOpen">
+                            <header class="showcase-catalog-header">
+                                <h2 id="showcase-list-title">本期推荐</h2>
+                                <span>共 {{ showcase.cards.length }} 张</span>
+                                <button type="button" aria-label="关闭推荐详情" autofocus @click="$refs.showcaseDialog.close()">×</button>
+                            </header>
+                            <ul class="showcase-catalog-list">
+                                <li v-for="card in showcase.cards" :key="card.id">
+                                    <a :href="'/card/' + encodeURIComponent(card.id)"
+                                       @click.exact.prevent="$refs.showcaseDialog.close(); openCardFromLink(card.id)">
+                                        <img :src="card.thumbnail_url" alt="" loading="lazy" decoding="async" @error.once="$event.target.src = defaultAvatar">
+                                        <strong>{{ card.name }}</strong>
+                                        <small :class="{ 'is-manual': card.source === 'manual' }">{{ showcaseSourceLabel(card) }}</small>
+                                    </a>
+                                </li>
+                            </ul>
+                        </div>
+                    </dialog>
                 </div>
                 <a v-if="showcase.activity" :href="showcase.activity.url" target="_blank" rel="noopener noreferrer" class="showcase-activity">
                     <small>广场活动</small><strong>{{ showcase.activity.title }}</strong>
@@ -3490,7 +3507,13 @@
                 // The gate previews each audience with the covers of its weekly top three, public cards only.
                 // The server leaves R18 cards out, so the next ones move up and one request per audience is enough.
                 const showcase = ref({ cards: [], activity: null });
-                const showcasePaused = ref(false);
+                const showcaseDialog = ref(null);
+                const showcaseCatalogOpen = ref(false);
+                const openShowcaseCatalog = async () => {
+                    showcaseCatalogOpen.value = true;
+                    await nextTick();
+                    showcaseDialog.value?.showModal();
+                };
                 const showcaseHelpOpen = ref(false);
                 const showcaseSourceLabel = card => card.source === 'manual' ? '手动推荐' : '近七天热门';
                 const showcaseWindow = ref(null);
@@ -6662,7 +6685,7 @@
                     if (contentSection.value === 'uitemplates') fetchUiTemplates({ page: 1 });
                     else fetchCards({ page: 1 });
                 });
-                watch(showAudienceGate, (shown) => { if (shown) { loadAudiencePreviews(); loadShowcase(true); } else { showcaseHelpOpen.value = false; } }, { immediate: true });
+                watch(showAudienceGate, (shown) => { if (shown) { loadAudiencePreviews(); loadShowcase(true); } else { showcaseHelpOpen.value = false; showcaseCatalogOpen.value = false; } }, { immediate: true });
                 watch([contentSection, cardAudience], ([section]) => {
                     clearTimeout(filterFetchTimer);
                     if (section === 'unreviewed' && cardSort.value === 'featured') {
@@ -6827,7 +6850,7 @@
                 return {
                     isDark, themeFollowsParent, toggleTheme,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
-                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcasePaused, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
+                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
