@@ -1557,6 +1557,12 @@ body.forum-shell {
 .plaza-showcase ~ h1 { color: var(--c-text); font-size: 22px; font-weight: 700; text-align: left; }
 .showcase-heading { display: flex; align-items: center; justify-content: space-between; min-height: 32px; margin-bottom: 4px; }
 .showcase-heading h2 { color: var(--c-text-2); font-size: 14px; font-weight: 550; letter-spacing: .04em; }
+.showcase-label { display: flex; align-items: center; }
+.showcase-help-button { display: grid; place-items: center; width: 30px; height: 32px; color: var(--c-text-3); border-radius: 6px; }
+.showcase-help-button span { display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid currentColor; border-radius: 50%; font: 600 11px/1 system-ui, sans-serif; }
+.showcase-help-button:is(:hover, [aria-expanded="true"]) { color: var(--c-text); }
+.showcase-help { margin: 0 0 7px; color: var(--c-text-2); font-size: 13px; line-height: 1.65; }
+.showcase-source { position: absolute; top: 4px; left: 4px; padding: 2px 4px; border-radius: 4px; color: white; background: rgb(0 0 0 / .75); font-size: 10px; line-height: 1.4; }
 .showcase-playback { display: grid; place-items: center; width: 32px; height: 32px; color: var(--c-text-3); border-radius: 50%; }
 .showcase-playback:hover { background: var(--c-raised); color: var(--c-text); }
 .showcase-window { container-type: inline-size; overflow: hidden; }
@@ -1576,7 +1582,7 @@ body.forum-shell {
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .16s ease-out;
 }
 .showcase-entry:focus-visible .showcase-poster { outline: 2px solid var(--c-text); outline-offset: 2px; }
-.showcase-playback:focus-visible { outline: 2px solid var(--c-text); outline-offset: -2px; }
+.showcase-help-button:focus-visible, .showcase-playback:focus-visible { outline: 2px solid var(--c-text); outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) {
     .showcase-entry:is(:hover, :focus-visible) .showcase-poster { transform: translateY(-3px); }
     .showcase-entry:is(:hover, :focus-visible) .showcase-caption { opacity: 1; }

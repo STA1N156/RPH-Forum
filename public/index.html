@@ -238,7 +238,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261128-poster-spacing">
+    <link rel="stylesheet" href="/modern.css?v=20261128-recommendation-help">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -372,9 +372,14 @@
         <!-- Audience gate: the first screen until an audience is chosen -->
         <main v-if="showAudienceGate" class="site-main audience-gate flex-1 w-full px-4">
             <section v-if="showcase.cards.length || showcase.activity" class="plaza-showcase" aria-label="广场展示窗">
-                <div v-if="showcase.cards.length" class="showcase-strip" :class="{ 'is-paused': showcasePaused, 'is-scrolling': showcaseOverflows }">
+                <div v-if="showcase.cards.length" class="showcase-strip" @keydown.esc="if (showcaseHelpOpen) { showcaseHelpOpen = false; $refs.showcaseHelpButton.focus(); }" :class="{ 'is-paused': showcasePaused, 'is-scrolling': showcaseOverflows }">
                     <header class="showcase-heading">
-                        <h2>近七天热门</h2>
+                        <div class="showcase-label">
+                            <h2>推荐</h2>
+                            <button ref="showcaseHelpButton" type="button" class="showcase-help-button"
+                                    aria-label="推荐规则和卡片来源" aria-controls="showcase-help" :aria-expanded="showcaseHelpOpen"
+                                    @click="showcaseHelpOpen = !showcaseHelpOpen"><span aria-hidden="true">?</span></button>
+                        </div>
                         <button v-if="showcaseOverflows" type="button" class="showcase-playback"
                                 :aria-label="showcasePaused ? '继续滚动推荐' : '暂停滚动推荐'" :title="showcasePaused ? '继续滚动' : '暂停滚动'"
                                 @click="showcasePaused = !showcasePaused">
@@ -384,13 +389,17 @@
                             </svg>
                         </button>
                     </header>
+                    <p v-show="showcaseHelpOpen" id="showcase-help" class="showcase-help">
+                        这里收录近七天的热门角色卡和管理员手动推荐的作品，按同期浏览、评论和下载产生的热度排序。
+                    </p>
                     <div ref="showcaseWindow" class="showcase-window">
                         <div class="showcase-track" :style="{ '--reel-time': showcase.cards.length * 6 + 's' }" @animationiteration.self="finishShowcaseLap">
                             <div v-for="copy in (showcaseOverflows ? 2 : 1)" :key="copy" class="showcase-reel" :aria-hidden="copy === 2 ? 'true' : undefined">
                                 <a v-for="card in showcase.cards" :key="card.id" class="showcase-entry" :href="'/card/' + encodeURIComponent(card.id)"
-                                   :aria-label="card.name" :tabindex="copy === 2 ? -1 : undefined" @click.exact.prevent="openCardFromLink(card.id)">
+                                   :aria-label="showcaseHelpOpen ? card.name + '，' + showcaseSourceLabel(card) : card.name" :tabindex="copy === 2 ? -1 : undefined" @click.exact.prevent="openCardFromLink(card.id)">
                                     <span class="showcase-poster">
                                         <img :src="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
+                                        <span v-if="showcaseHelpOpen" class="showcase-source" aria-hidden="true">{{ showcaseSourceLabel(card) }}</span>
                                         <span class="showcase-caption" aria-hidden="true">{{ card.name }}</span>
                                     </span>
                                 </a>
@@ -3482,6 +3491,8 @@
                 // The server leaves R18 cards out, so the next ones move up and one request per audience is enough.
                 const showcase = ref({ cards: [], activity: null });
                 const showcasePaused = ref(false);
+                const showcaseHelpOpen = ref(false);
+                const showcaseSourceLabel = card => card.source === 'manual' ? '手动推荐' : '近七天热门';
                 const showcaseWindow = ref(null);
                 const showcaseOverflows = ref(false);
                 let nextShowcaseCards = null;
@@ -6651,7 +6662,7 @@
                     if (contentSection.value === 'uitemplates') fetchUiTemplates({ page: 1 });
                     else fetchCards({ page: 1 });
                 });
-                watch(showAudienceGate, (shown) => { if (shown) { loadAudiencePreviews(); loadShowcase(true); } }, { immediate: true });
+                watch(showAudienceGate, (shown) => { if (shown) { loadAudiencePreviews(); loadShowcase(true); } else { showcaseHelpOpen.value = false; } }, { immediate: true });
                 watch([contentSection, cardAudience], ([section]) => {
                     clearTimeout(filterFetchTimer);
                     if (section === 'unreviewed' && cardSort.value === 'featured') {
@@ -6816,7 +6827,7 @@
                 return {
                     isDark, themeFollowsParent, toggleTheme,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
-                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcasePaused, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
+                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcasePaused, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
