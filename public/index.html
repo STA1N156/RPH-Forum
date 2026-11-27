@@ -238,7 +238,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261128-reel">
+    <link rel="stylesheet" href="/modern.css?v=20261128-cover-strip">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -373,14 +373,16 @@
         <main v-if="showAudienceGate" class="site-main audience-gate flex-1 w-full px-4">
             <section v-if="showcase.cards.length || showcase.activity" class="plaza-showcase" aria-label="广场展示窗">
                 <div v-if="showcase.cards.length" class="showcase-strip" :class="{ 'is-paused': showcasePaused, 'is-single': showcase.cards.length === 1 }">
-                    <h2>广场推荐</h2>
+                    <header class="showcase-heading">
+                        <small>{{ showcase.cards.some(card => card.source === 'weekly') ? '近七天热门' : '编辑推荐' }}</small>
+                        <h2>广场推荐</h2>
+                    </header>
                     <div class="showcase-window">
-                        <div v-for="copy in (showcase.cards.length > 1 ? 2 : 1)" :key="copy" class="showcase-reel"
-                             :aria-hidden="copy === 2 ? 'true' : undefined" :style="{ '--reel-time': showcase.cards.length * 11 + 's' }">
+                        <div v-for="copy in showcaseCopies" :key="copy" class="showcase-reel"
+                             :aria-hidden="copy > 1 ? 'true' : undefined" :style="{ '--reel-time': showcase.cards.length * 8 + 's' }">
                             <a v-for="card in showcase.cards" :key="card.id" class="showcase-entry" :href="'/card/' + encodeURIComponent(card.id)"
-                               :tabindex="copy === 2 ? -1 : undefined" @click.exact.prevent="openCardFromLink(card.id)">
+                               :aria-label="card.name" :tabindex="copy > 1 ? -1 : undefined" @click.exact.prevent="openCardFromLink(card.id)">
                                 <img :src="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
-                                <span><small>{{ card.source === 'manual' ? '编辑推荐' : '近七天热门' }}</small><strong>{{ card.name }}</strong></span>
                             </a>
                         </div>
                     </div>
@@ -3477,6 +3479,8 @@
                 // The server leaves R18 cards out, so the next ones move up and one request per audience is enough.
                 const showcase = ref({ cards: [], activity: null });
                 const showcasePaused = ref(false);
+                // Enough portrait slots to fill the widest gate, plus one group for the loop seam.
+                const showcaseCopies = computed(() => showcase.value.cards.length > 1 ? 1 + Math.ceil(12 / showcase.value.cards.length) : 1);
                 let showcaseRequest = 0;
                 const loadShowcase = async () => {
                     const request = ++showcaseRequest;
@@ -6784,7 +6788,7 @@
                 return {
                     isDark, themeFollowsParent, toggleTheme,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
-                    showcase, showcasePaused, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
+                    showcase, showcaseCopies, showcasePaused, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,

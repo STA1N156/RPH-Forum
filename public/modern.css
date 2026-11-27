@@ -1560,20 +1560,17 @@ body.forum-shell {
     display: flex; align-items: center; height: 94px; overflow: hidden; padding-inline: 20px 8px;
     color: #fffaf1; background: #202127; border: 1px solid #36353a; border-radius: 14px;
 }
-.showcase-strip h2 { flex: none; padding-left: 12px; margin-right: 18px; border-left: 3px solid #e6c88e; font-size: 18px; font-weight: 700; letter-spacing: .12em; }
+/* Titles stay available to screen readers while only the artwork moves. */
+.showcase-heading { flex: none; align-self: stretch; display: flex; flex-direction: column; justify-content: flex-start; gap: 5px; padding: 13px 22px 0 0; }
+.showcase-heading small { color: #e6c88e; font-size: 10px; font-weight: 600; letter-spacing: .12em; }
+.showcase-heading h2 { font-size: 18px; font-weight: 700; letter-spacing: .10em; line-height: 1.35; }
 .showcase-window { display: flex; align-items: stretch; min-width: 0; flex: 1; height: 100%; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent); }
-.showcase-reel {
-    flex: none; min-width: 100%; display: flex; align-items: center; justify-content: space-around;
-    animation: showcase-drift var(--reel-time) linear infinite;
-}
+.showcase-reel { flex: none; display: flex; align-items: center; animation: showcase-drift var(--reel-time) linear infinite; }
 @keyframes showcase-drift { to { transform: translateX(-100%); } }
-.showcase-entry { flex: none; display: inline-flex; align-items: center; gap: 10px; padding: 4px 12px; color: inherit; text-decoration: none; }
-.showcase-entry img { width: 49px; height: 66px; border-radius: 5px; object-fit: cover; object-position: center 30%; transform: rotate(-3deg); box-shadow: 0 2px 8px #0006; }
-.showcase-entry:nth-child(even) img { transform: rotate(2deg); }
-.showcase-entry span { display: grid; gap: 3px; }
-.showcase-entry small { font-size: 10px; color: #dfc89e; }
-.showcase-entry strong { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
-.showcase-entry:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.showcase-entry { flex: none; display: grid; place-items: center; padding: 5px 8px; }
+.showcase-entry img { display: block; width: 57px; height: 77px; border-radius: 6px; object-fit: cover; object-position: center 30%; transform: rotate(-3deg); box-shadow: 0 3px 9px #0006; }
+.showcase-entry:nth-child(even) img { transform: translateY(2px) rotate(2deg); }
+.showcase-entry:hover img, .showcase-entry:focus-visible img { transform: translateY(-2px); }
 .showcase-playback { flex: none; display: grid; place-items: center; width: 36px; height: 44px; color: #dfdcd5; }
 .showcase-playback:hover { color: white; }
 .showcase-entry:focus-visible, .showcase-playback:focus-visible { outline: 2px solid #e6c88e; outline-offset: -2px; border-radius: 5px; }
@@ -1582,7 +1579,6 @@ body.forum-shell {
 .showcase-window:has(:focus-visible) { overflow-x: auto; }
 .showcase-window:has(:focus-visible) .showcase-reel, .is-single .showcase-reel { animation: none; }
 .showcase-window:has(:focus-visible) .showcase-reel[aria-hidden] { display: none; }
-.is-single .showcase-reel { justify-content: flex-start; }
 @media (prefers-reduced-motion: reduce) {
     .showcase-window { overflow-x: auto; }
     .showcase-reel { animation: none; }
@@ -1604,10 +1600,11 @@ body.forum-shell {
     .site-main.audience-gate:has(.plaza-showcase) { padding-top: 20px !important; }
     .plaza-showcase { margin-bottom: 20px; }
     .showcase-strip { height: 76px; padding-inline: 12px 2px; }
-    .showcase-strip h2 { font-size: 14px; letter-spacing: .04em; margin-right: 7px; padding-left: 7px; }
-    .showcase-entry { padding-inline: 9px; gap: 8px; }
-    .showcase-entry img { width: 38px; height: 52px; }
-    .showcase-entry strong { max-width: 8em; font-size: 13px; }
+    .showcase-heading { padding: 9px 10px 0 0; }
+    .showcase-heading h2 { font-size: 14px; }
+    .showcase-heading small { font-size: 10px; letter-spacing: .04em; }
+    .showcase-entry { padding-inline: 6px; }
+    .showcase-entry img { width: 44px; height: 59px; }
     .showcase-playback { width: 30px; }
     .showcase-activity { gap: 8px; padding: 10px; }
     .plaza-showcase ~ .audience-gate-list { grid-template-columns: 1fr; --gate-row: 78px; gap: 8px; }
