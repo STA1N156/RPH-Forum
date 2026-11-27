@@ -1553,17 +1553,39 @@ body.forum-shell {
     }
 }
 
-.plaza-showcase { margin-bottom: 24px; text-align: left; }
-.plaza-showcase ~ h1 { color: var(--c-text); font-size: 22px; font-weight: 700; text-align: left; }
-.showcase-heading { display: flex; align-items: center; justify-content: space-between; min-height: 32px; margin-bottom: 4px; }
-.showcase-heading h2 { color: var(--c-text-2); font-size: 14px; font-weight: 550; letter-spacing: .04em; }
-.showcase-label { display: flex; align-items: center; }
-.showcase-help-button { display: grid; place-items: center; width: 30px; height: 32px; color: var(--c-text-3); border-radius: 6px; }
-.showcase-help-button span { display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid currentColor; border-radius: 50%; font: 600 11px/1 system-ui, sans-serif; }
+/* The entrance uses the card artwork as its colour, with a brush-lettered section title. */
+@font-face {
+    font-family: "Ma Shan Zheng Plaza";
+    src: url("/fonts/ma-shan-zheng-recommend.ttf") format("truetype");
+    font-style: normal; font-weight: 400; font-display: swap;
+    unicode-range: U+63A8, U+8350;
+}
+.forum-shell:has(.audience-gate) {
+    --plaza-paper: #f8f6f1; --plaza-ink: #272824; --plaza-muted: #67655f;
+    --plaza-rule: #d6d1c7; --plaza-accent: #904634;
+    --plaza-serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, serif;
+    background: var(--plaza-paper);
+}
+:root[data-app-theme="dark"] .forum-shell:has(.audience-gate) {
+    --plaza-paper: #1d1e1c; --plaza-ink: #eee9de; --plaza-muted: #bbb6ab;
+    --plaza-rule: #484842; --plaza-accent: #eba58e;
+}
+.site-main.audience-gate:has(.plaza-showcase) { max-width: 996px !important; }
+.plaza-showcase { margin-bottom: 32px; text-align: left; }
+.plaza-showcase ~ h1 { color: var(--plaza-ink); font: 650 23px/1.4 var(--plaza-serif); letter-spacing: .08em; text-align: left; }
+.showcase-heading { display: flex; align-items: center; gap: 15px; margin-bottom: 9px; }
+.showcase-heading::after { content: ""; flex: 1; height: 1px; background: var(--plaza-rule); }
+.showcase-label { display: flex; gap: 2px; align-items: flex-start; }
+.showcase-heading h2 {
+    color: var(--plaza-ink); font: 400 clamp(38px, 4.5vw, 50px)/1.1 "Ma Shan Zheng Plaza", var(--plaza-serif);
+    letter-spacing: -.07em; padding-right: .1em;
+}
+.showcase-help-button { display: grid; place-items: center; width: 30px; height: 32px; color: var(--plaza-accent); border-radius: 5px; }
+.showcase-help-button span { display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid currentColor; border-radius: 4px 3px 4px 2px; font: 700 12px/1 Georgia, serif; }
 .showcase-help-button:is(:hover, [aria-expanded="true"]) { color: var(--c-text); }
 .showcase-help { margin: 0 0 7px; color: var(--c-text-2); font-size: 13px; line-height: 1.65; }
 .showcase-source { position: absolute; top: 4px; left: 4px; padding: 2px 4px; border-radius: 4px; color: white; background: rgb(0 0 0 / .75); font-size: 10px; line-height: 1.4; }
-.showcase-playback { display: grid; place-items: center; width: 32px; height: 32px; color: var(--c-text-3); border-radius: 50%; }
+.showcase-playback { order: 1; display: grid; place-items: center; width: 32px; height: 32px; color: var(--c-text-3); border-radius: 50%; }
 .showcase-playback:hover { background: var(--c-raised); color: var(--c-text); }
 .showcase-window { container-type: inline-size; overflow: hidden; }
 .is-scrolling .showcase-window { mask-image: linear-gradient(90deg, transparent, #000 6px, #000 calc(100% - 12px), transparent); }
@@ -1573,7 +1595,7 @@ body.forum-shell {
 .showcase-entry { --poster-gap: 16px; flex: none; display: block; padding: 6px var(--poster-gap) 9px 0; }
 .showcase-poster {
     display: block; position: relative; overflow: hidden; width: 96px; width: calc(13.25cqw - var(--poster-gap)); aspect-ratio: 3 / 4;
-    border-radius: 8px; background: var(--c-raised); box-shadow: 0 2px 5px #0002; transition: transform .18s ease-out;
+    border-radius: 4px; background: var(--c-raised); box-shadow: 0 1px 1px #28221926, 0 3px 7px -4px #28221952; transition: transform .18s ease-out;
 }
 .showcase-poster img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
 .showcase-caption {
@@ -1599,13 +1621,25 @@ body.forum-shell {
     .is-scrolling .showcase-track { animation: none; }
     .showcase-reel[aria-hidden], .showcase-playback { display: none; }
 }
-.showcase-activity { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px 16px; border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-surface); color: var(--c-text); }
-.showcase-activity small, .showcase-activity span { color: var(--c-text-3); white-space: nowrap; font-size: 12px; }
-.showcase-activity strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.plaza-showcase ~ .audience-gate-list { grid-template-columns: repeat(2, minmax(0, 1fr)); --gate-row: 100px; gap: 12px; margin-top: 12px; }
+.showcase-activity { display: flex; align-items: center; gap: 16px; margin-top: 11px; padding: 13px 0; border-block: 1px solid var(--plaza-rule); color: var(--plaza-ink); }
+.showcase-activity small { flex: none; padding-left: 9px; border-left: 2px solid var(--plaza-accent); color: var(--plaza-accent); font-size: 11px; font-weight: 600; letter-spacing: .08em; }
+.showcase-activity span { color: var(--plaza-muted); white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+.showcase-activity strong { flex: 1; min-width: 0; font: 650 17px/1.5 var(--plaza-serif); overflow-wrap: anywhere; }
+.showcase-activity:hover strong { text-decoration: underline; text-underline-offset: 4px; }
+.plaza-showcase ~ .audience-gate-list { grid-template-columns: repeat(2, minmax(0, 1fr)); --gate-row: 101px; gap: 0 36px; margin-top: 14px; }
 .plaza-showcase ~ .audience-gate-list::before { display: none; }
+.plaza-showcase ~ .audience-gate-list .audience-gate-item {
+    padding: 0 10px; border: 0; border-top: 1px solid var(--plaza-rule); border-radius: 0; background: transparent; box-shadow: none;
+}
+.plaza-showcase ~ .audience-gate-list .audience-gate-item::before { display: none; }
+.plaza-showcase ~ .audience-gate-list .audience-gate-item:hover { background: color-mix(in srgb, var(--plaza-ink) 4%, transparent); transform: none; }
+.plaza-showcase ~ .audience-gate-list .audience-gate-icon { width: 24px; height: 34px; background: transparent; color: var(--plaza-muted); }
+.plaza-showcase ~ .audience-gate-list .audience-gate-icon svg { width: 21px; height: 21px; stroke-width: 1.4; }
+.plaza-showcase ~ .audience-gate-list .audience-gate-label { gap: 14px; }
+.plaza-showcase ~ .audience-gate-list .audience-gate-label strong { font: 600 24px/1.4 var(--plaza-serif); color: var(--plaza-ink); letter-spacing: .08em; }
 .plaza-showcase ~ .audience-gate-list .audience-gate-covers { right: 12px; }
-.showcase-activity:focus-visible { outline: 3px solid var(--c-text); outline-offset: 3px; }
+.plaza-showcase ~ .audience-gate-list .audience-gate-covers img { border: 2px solid var(--plaza-paper); border-radius: 4px; box-shadow: 0 2px 5px #211e1826; }
+.showcase-activity:focus-visible, .plaza-showcase ~ .audience-gate-list button:focus-visible { outline: 2px solid var(--plaza-accent); outline-offset: -2px; }
 .submission-quota { background: var(--c-raised); border-radius: var(--r-md); padding: 12px 16px; margin: 0 0 16px; color: var(--c-text); }
 .submission-quota > div { display: flex; justify-content: space-between; align-items: baseline; }
 .submission-quota b { font-variant-numeric: tabular-nums; }
@@ -1613,9 +1647,13 @@ body.forum-shell {
 .resubmit-link, .submission-quota button, .quota-full-action button { display: block; text-decoration: underline; padding: 6px 0; }
 @media (max-width: 640px) {
     .site-main.audience-gate:has(.plaza-showcase) { padding-top: 20px !important; }
-    .plaza-showcase { margin-bottom: 20px; }
+    .plaza-showcase { margin-bottom: 22px; }
+    .plaza-showcase ~ h1 { font-size: 20px; }
+    .plaza-showcase ~ .audience-gate-list .audience-gate-label strong { font-size: 20px; }
     .showcase-entry { --poster-gap: 12px; }
     .showcase-poster { width: 68px; width: calc(22.22cqw - var(--poster-gap)); }
-    .showcase-activity { gap: 8px; padding: 10px; }
-    .plaza-showcase ~ .audience-gate-list { grid-template-columns: 1fr; --gate-row: 78px; gap: 8px; }
+    .showcase-heading { gap: 9px; margin-bottom: 5px; }
+    .showcase-activity { gap: 10px; padding: 10px 0; }
+    .showcase-activity strong { font-size: 15px; }
+    .plaza-showcase ~ .audience-gate-list { grid-template-columns: 1fr; --gate-row: 70px; gap: 0; }
 }
