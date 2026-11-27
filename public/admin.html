@@ -996,7 +996,7 @@
 
                             <form @submit.prevent="saveShowcase" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 space-y-4">
                                 <h3 class="text-lg font-bold text-gray-900">广场展示窗</h3>
-                                <p class="text-sm text-gray-500">在选择分区前展示。推荐位从上到下排列，留空的位置由近七天热门作品补齐。</p>
+                                <p class="text-sm text-gray-500">展示近七天热门角色卡，最多 24 张。可指定最多 3 张入选；所有入选作品按近七天热度播放。</p>
                                 <label v-for="(_, i) in showcaseForm.pins" :key="i" class="block text-sm font-medium">
                                     推荐位 {{ i + 1 }}
                                     <input v-model.trim="showcaseForm.pins[i]" placeholder="粘贴角色卡详情链接或 ID" class="w-full mt-1 px-3 py-2 border rounded-xl">

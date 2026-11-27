@@ -238,7 +238,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261128-cover-strip">
+    <link rel="stylesheet" href="/modern.css?v=20261128-weekly-covers">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -372,28 +372,28 @@
         <!-- Audience gate: the first screen until an audience is chosen -->
         <main v-if="showAudienceGate" class="site-main audience-gate flex-1 w-full px-4">
             <section v-if="showcase.cards.length || showcase.activity" class="plaza-showcase" aria-label="广场展示窗">
-                <div v-if="showcase.cards.length" class="showcase-strip" :class="{ 'is-paused': showcasePaused, 'is-single': showcase.cards.length === 1 }">
+                <div v-if="showcase.cards.length" class="showcase-strip" :class="{ 'is-paused': showcasePaused, 'is-scrolling': showcaseOverflows }">
                     <header class="showcase-heading">
-                        <small>{{ showcase.cards.some(card => card.source === 'weekly') ? '近七天热门' : '编辑推荐' }}</small>
-                        <h2>广场推荐</h2>
+                        <h2>近七天热门</h2>
+                        <button v-if="showcaseOverflows" type="button" class="showcase-playback"
+                                :aria-label="showcasePaused ? '继续滚动推荐' : '暂停滚动推荐'" :title="showcasePaused ? '继续滚动' : '暂停滚动'"
+                                @click="showcasePaused = !showcasePaused">
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                                <path v-if="showcasePaused" d="M4.5 2.8 13 8l-8.5 5.2z"/>
+                                <path v-else d="M4 3h2.5v10H4zm5.5 0H12v10H9.5z"/>
+                            </svg>
+                        </button>
                     </header>
-                    <div class="showcase-window">
-                        <div v-for="copy in showcaseCopies" :key="copy" class="showcase-reel"
-                             :aria-hidden="copy > 1 ? 'true' : undefined" :style="{ '--reel-time': showcase.cards.length * 8 + 's' }">
-                            <a v-for="card in showcase.cards" :key="card.id" class="showcase-entry" :href="'/card/' + encodeURIComponent(card.id)"
-                               :aria-label="card.name" :tabindex="copy > 1 ? -1 : undefined" @click.exact.prevent="openCardFromLink(card.id)">
-                                <img :src="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
-                            </a>
+                    <div ref="showcaseWindow" class="showcase-window">
+                        <div class="showcase-track" :style="{ '--reel-time': showcase.cards.length * 6 + 's' }" @animationiteration.self="finishShowcaseLap">
+                            <div v-for="copy in (showcaseOverflows ? 2 : 1)" :key="copy" class="showcase-reel" :aria-hidden="copy === 2 ? 'true' : undefined">
+                                <a v-for="card in showcase.cards" :key="card.id" class="showcase-entry" :href="'/card/' + encodeURIComponent(card.id)"
+                                   :aria-label="card.name" :tabindex="copy === 2 ? -1 : undefined" @click.exact.prevent="openCardFromLink(card.id)">
+                                    <img :src="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
+                                </a>
+                            </div>
                         </div>
                     </div>
-                    <button v-if="showcase.cards.length > 1" type="button" class="showcase-playback"
-                            :aria-label="showcasePaused ? '继续滚动推荐' : '暂停滚动推荐'" :title="showcasePaused ? '继续滚动' : '暂停滚动'"
-                            @click="showcasePaused = !showcasePaused">
-                        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                            <path v-if="showcasePaused" d="M4.5 2.8 13 8l-8.5 5.2z"/>
-                            <path v-else d="M4 3h2.5v10H4zm5.5 0H12v10H9.5z"/>
-                        </svg>
-                    </button>
                 </div>
                 <a v-if="showcase.activity" :href="showcase.activity.url" target="_blank" rel="noopener noreferrer" class="showcase-activity">
                     <small>广场活动</small><strong>{{ showcase.activity.title }}</strong>
@@ -3479,18 +3479,43 @@
                 // The server leaves R18 cards out, so the next ones move up and one request per audience is enough.
                 const showcase = ref({ cards: [], activity: null });
                 const showcasePaused = ref(false);
-                // Enough portrait slots to fill the widest gate, plus one group for the loop seam.
-                const showcaseCopies = computed(() => showcase.value.cards.length > 1 ? 1 + Math.ceil(12 / showcase.value.cards.length) : 1);
+                const showcaseWindow = ref(null);
+                const showcaseOverflows = ref(false);
+                let nextShowcaseCards = null;
+                watch(showcaseWindow, (viewport, _, onCleanup) => {
+                    if (!viewport) { showcaseOverflows.value = false; return; }
+                    const reel = viewport.querySelector('.showcase-reel');
+                    const measure = () => { showcaseOverflows.value = reel.offsetWidth > viewport.clientWidth; };
+                    const observer = new ResizeObserver(measure);
+                    observer.observe(viewport);
+                    observer.observe(reel);
+                    measure();
+                    onCleanup(() => observer.disconnect());
+                }, { flush: 'post' });
+
+                const finishShowcaseLap = () => {
+                    if (!nextShowcaseCards) return;
+                    showcase.value.cards = nextShowcaseCards;
+                    nextShowcaseCards = null;
+                    nextTick(() => {
+                        const motion = showcaseWindow.value?.querySelector('.showcase-track')?.getAnimations()[0];
+                        if (motion) motion.currentTime = 0;
+                    });
+                };
                 let showcaseRequest = 0;
-                const loadShowcase = async () => {
+                const loadShowcase = async (immediate = false) => {
                     const request = ++showcaseRequest;
                     try {
                         const response = await fetch(API_BASE + '/api/showcase');
                         if (!response.ok) return;
                         const data = await response.json();
-                        if (request === showcaseRequest) showcase.value = { activity: data.activity, cards: data.cards.map(card => ({
-                            ...card, thumbnail_url: sizedThumbnailUrl(buildCardAssetUrl(card.id, 'thumbnail', card.updated_at), 480)
-                        })) };
+                        if (request !== showcaseRequest) return;
+                        showcase.value.activity = data.activity;
+                        nextShowcaseCards = data.cards.map(card => ({
+                            ...card, thumbnail_url: sizedThumbnailUrl(buildCardAssetUrl(card.id, 'thumbnail', card.updated_at), 240)
+                        }));
+                        const track = showcaseWindow.value?.querySelector('.showcase-track');
+                        if (immediate || !data.cards.length || !track?.getAnimations().length) finishShowcaseLap();
                     } catch { /* The audience picker remains usable offline. */ }
                 };
                 const audiencePreviews = reactive({ all: [], general: [], male: [], female: [] });
@@ -6623,7 +6648,7 @@
                     if (contentSection.value === 'uitemplates') fetchUiTemplates({ page: 1 });
                     else fetchCards({ page: 1 });
                 });
-                watch(showAudienceGate, (shown) => { if (shown) { loadAudiencePreviews(); loadShowcase(); } }, { immediate: true });
+                watch(showAudienceGate, (shown) => { if (shown) { loadAudiencePreviews(); loadShowcase(true); } }, { immediate: true });
                 watch([contentSection, cardAudience], ([section]) => {
                     clearTimeout(filterFetchTimer);
                     if (section === 'unreviewed' && cardSort.value === 'featured') {
@@ -6788,7 +6813,7 @@
                 return {
                     isDark, themeFollowsParent, toggleTheme,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
-                    showcase, showcaseCopies, showcasePaused, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
+                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcasePaused, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,

@@ -7473,11 +7473,21 @@ app.get('/api/showcase', async (req, res, next) => {
         const key = `showcase:${today}:${cardListCacheRevision}`;
         const cached = getFreshCardListCache(key);
         if (cached) return sendCardListCache(req, res, cached);
-        const pinOrder = pins.length ? 'CASE cc.id ' + pins.map((_, i) => `WHEN ? THEN ${i}`).join(' ') + ' ELSE 3 END, ' : '';
-        const rows = await sqliteReadPool.all(`SELECT cc.id, cc.name, cc.updated_at FROM character_card_catalog cc
-            WHERE ${SHOWCASE_ELIGIBLE}
-            ORDER BY ${pinOrder}${cardPeriodHeatExpr('cc', getRankingPeriodModifier('weekly'))} DESC,
-            ${cardHeatOrderExpr('cc')} DESC, cc.downloads_count DESC, cc.created_at DESC, cc.id DESC LIMIT 3`, pins);
+        // Manual picks reserve places in the selection. Every selected card then
+        // plays in weekly heat order, including the manual picks.
+        const manual = pins.length ? `cc.id IN (${pins.map(() => '?').join(', ')})` : '0';
+        const heatOrder = 'weekly_heat DESC, total_heat DESC, downloads_count DESC, created_at DESC, id DESC';
+        const rows = await sqliteReadPool.all(`
+            WITH candidates AS (
+                SELECT cc.id, cc.name, cc.updated_at, cc.created_at, cc.downloads_count,
+                       ${manual} AS manual, ${cardPeriodHeatExpr('cc', getRankingPeriodModifier('weekly'))} AS weekly_heat,
+                       ${cardHeatOrderExpr('cc')} AS total_heat
+                FROM character_card_catalog cc WHERE ${SHOWCASE_ELIGIBLE}
+            ), selection AS (
+                SELECT * FROM candidates WHERE weekly_heat > 0 OR manual
+                ORDER BY manual DESC, ${heatOrder} LIMIT 24
+            )
+            SELECT id, name, updated_at FROM selection ORDER BY ${heatOrder}`, pins);
         const cards = rows.map(row => ({ ...row, source: pins.includes(row.id) ? 'manual' : 'weekly' }));
         const activity = active ? { title: config.title, url: config.url, ends_at: config.end } : null;
         return sendCardListCache(req, res, setCardListCache(key, { cards, activity }, cards.length));
