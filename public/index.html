@@ -238,7 +238,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261128-showcase">
+    <link rel="stylesheet" href="/modern.css?v=20261128-reel">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -372,18 +372,27 @@
         <!-- Audience gate: the first screen until an audience is chosen -->
         <main v-if="showAudienceGate" class="site-main audience-gate flex-1 w-full px-4">
             <section v-if="showcase.cards.length || showcase.activity" class="plaza-showcase" aria-label="广场展示窗">
-                <template v-if="showcase.cards.length">
+                <div v-if="showcase.cards.length" class="showcase-strip" :class="{ 'is-paused': showcasePaused, 'is-single': showcase.cards.length === 1 }">
                     <h2>广场推荐</h2>
-                    <div class="showcase-shelf">
-                        <button v-for="card in showcase.cards" :key="card.id" class="showcase-cover" @click="openCardFromLink(card.id)">
-                            <img :src="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
-                            <span class="showcase-caption">
-                                <small>{{ card.source === 'manual' ? '编辑推荐' : '近七天热门' }}</small>
-                                <strong>{{ card.name }}</strong>
-                            </span>
-                        </button>
+                    <div class="showcase-window">
+                        <div v-for="copy in (showcase.cards.length > 1 ? 2 : 1)" :key="copy" class="showcase-reel"
+                             :aria-hidden="copy === 2 ? 'true' : undefined" :style="{ '--reel-time': showcase.cards.length * 11 + 's' }">
+                            <a v-for="card in showcase.cards" :key="card.id" class="showcase-entry" :href="'/card/' + encodeURIComponent(card.id)"
+                               :tabindex="copy === 2 ? -1 : undefined" @click.exact.prevent="openCardFromLink(card.id)">
+                                <img :src="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
+                                <span><small>{{ card.source === 'manual' ? '编辑推荐' : '近七天热门' }}</small><strong>{{ card.name }}</strong></span>
+                            </a>
+                        </div>
                     </div>
-                </template>
+                    <button v-if="showcase.cards.length > 1" type="button" class="showcase-playback"
+                            :aria-label="showcasePaused ? '继续滚动推荐' : '暂停滚动推荐'" :title="showcasePaused ? '继续滚动' : '暂停滚动'"
+                            @click="showcasePaused = !showcasePaused">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                            <path v-if="showcasePaused" d="M4.5 2.8 13 8l-8.5 5.2z"/>
+                            <path v-else d="M4 3h2.5v10H4zm5.5 0H12v10H9.5z"/>
+                        </svg>
+                    </button>
+                </div>
                 <a v-if="showcase.activity" :href="showcase.activity.url" target="_blank" rel="noopener noreferrer" class="showcase-activity">
                     <small>广场活动</small><strong>{{ showcase.activity.title }}</strong>
                     <span v-if="showcase.activity.ends_at">至 {{ showcase.activity.ends_at.slice(5).replace('-', '/') }}</span>
@@ -3467,6 +3476,7 @@
                 // The gate previews each audience with the covers of its weekly top three, public cards only.
                 // The server leaves R18 cards out, so the next ones move up and one request per audience is enough.
                 const showcase = ref({ cards: [], activity: null });
+                const showcasePaused = ref(false);
                 let showcaseRequest = 0;
                 const loadShowcase = async () => {
                     const request = ++showcaseRequest;
@@ -6774,7 +6784,7 @@
                 return {
                     isDark, themeFollowsParent, toggleTheme,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
-                    showcase, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
+                    showcase, showcasePaused, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
