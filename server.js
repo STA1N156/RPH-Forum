@@ -366,17 +366,27 @@ function versionPublicAssetUrls(html) {
 function getCachedHtmlAsset(fileName) {
     const filePath = path.join(PUBLIC_DIR, fileName);
     const stat = fs.statSync(filePath);
+    const rulesPath = fileName === 'index.html' ? path.join(PUBLIC_DIR, 'recommendation-rules.html') : null;
+    const rulesStat = rulesPath && fs.statSync(rulesPath);
     const assetSignature = [...CACHED_PUBLIC_ASSETS].map(name => getCachedPublicAsset(name).hash).join(',');
     const cached = htmlAssetCache.get(fileName);
-    if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs && cached.assetSignature === assetSignature) return cached;
+    if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs && cached.assetSignature === assetSignature && cached.rulesMtime === rulesStat?.mtimeMs) return cached;
 
-    const body = Buffer.from(versionPublicAssetUrls(fs.readFileSync(filePath, 'utf8')));
+    let html = fs.readFileSync(filePath, 'utf8');
+    if (rulesPath) {
+        // The standalone rulebook and the in-page reader share the same authored article.
+        const article = fs.readFileSync(rulesPath, 'utf8').match(/<article>[\s\S]*?<\/article>/);
+        if (!article) throw new Error('Missing recommendation rules article');
+        html = html.replace('<!-- recommendation-rules-article -->', () => article[0]);
+    }
+    const body = Buffer.from(versionPublicAssetUrls(html));
     const etag = `"html-${crypto.createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
     const nextCache = {
         body,
         ...compressAsset(body),
         etag,
-        lastModified: stat.mtime.toUTCString(),
+        lastModified: new Date(Math.max(stat.mtimeMs, rulesStat?.mtimeMs || 0)).toUTCString(),
+        rulesMtime: rulesStat?.mtimeMs,
         size: stat.size,
         mtimeMs: stat.mtimeMs,
         assetSignature

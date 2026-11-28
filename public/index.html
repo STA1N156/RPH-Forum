@@ -673,7 +673,7 @@
                         </div>
                     </div>
                     <button v-if="isDiscoveryList && cardSort === 'random'" type="button" class="discovery-shuffle" @click="shuffleDiscovery">换一批</button>
-                    <a v-if="isDiscoveryList && cardSort === 'random'" class="discovery-link" href="/recommendation-rules.html" target="_blank" rel="noopener">推荐规则</a>
+                    <a v-if="isDiscoveryList && cardSort === 'random'" class="discovery-link" href="/recommendation-rules.html" aria-haspopup="dialog" @click.exact.prevent="openRecommendationRules">推荐规则</a>
                     <button v-if="contentSection !== 'uitemplates' && currentTab === 'all' && showPopularTagsToggle"
                             @click="tagsExpanded = !tagsExpanded"
                             class="tag-filter-toggle mt-1 flex items-center gap-0.5 text-xs font-bold text-gray-400 hover:text-primary-500 transition-colors flex-shrink-0">
@@ -986,6 +986,11 @@
                 </div>
             </div>
         </main>
+        <dialog ref="rulesDialog" class="discovery-dialog rules-reader" aria-label="随机推荐规则"
+                @click.self="rulesDialog.close()" @keydown.esc.stop>
+            <div class="rules-reader-tools"><button type="button" autofocus @click="rulesDialog.close()">关闭</button></div>
+            <!-- recommendation-rules-article -->
+        </dialog>
         <dialog ref="deleteDialog" class="discovery-dialog" aria-labelledby="delete-card-title"
                 @cancel="deleteBusy && $event.preventDefault()" @close="deleteTarget = null">
             <div v-if="deleteTarget" class="discovery-dialog-body">
@@ -1903,7 +1908,7 @@
                     </div>
                 </div>
                 <div class="px-5 py-5 sm:px-7 sm:py-6">
-                    <div class="max-h-[56vh] overflow-y-auto pr-1 text-base leading-8 text-gray-700 sm:text-lg announcement-markdown" v-html="renderAnnouncementMarkdown(announcement.content)"></div>
+                    <div class="max-h-[56vh] overflow-y-auto pr-1 text-base leading-8 text-gray-700 sm:text-lg announcement-markdown" @click="onAnnouncementLink" v-html="renderAnnouncementMarkdown(announcement.content)"></div>
                     <div class="mt-6 flex justify-end">
                         <button @click="closeAnnouncement" :disabled="announcementConfirmCountdown > 0"
                                 class="btn-primary min-w-32 rounded-2xl bg-primary-600 px-6 py-3 text-sm font-black text-white shadow-lg shadow-primary-100 transition-all hover:bg-primary-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500 disabled:shadow-none sm:text-base">
@@ -6341,6 +6346,20 @@
                     return rendered;
                 };
 
+                const rulesDialog = ref(null);
+                const openRecommendationRules = () => {
+                    rulesDialog.value.showModal();
+                    rulesDialog.value.scrollTop = 0;
+                };
+                const onAnnouncementLink = event => {
+                    const link = event.target.closest('a[href]');
+                    if (!link || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                    const url = new URL(link.href);
+                    if (url.origin === location.origin && url.pathname === '/recommendation-rules.html') {
+                        event.preventDefault();
+                        openRecommendationRules();
+                    }
+                };
                 const renderAnnouncementMarkdown = (text) => {
                     const source = String(text || '').trim();
                     if (!source) return '';
@@ -6355,6 +6374,11 @@
                         const parser = new DOMParser();
                         const doc = parser.parseFromString(html, 'text/html');
                         doc.querySelectorAll('a').forEach(link => {
+                            if (link.getAttribute('href') === '/recommendation-rules.html') {
+                                link.removeAttribute('target');
+                                link.setAttribute('aria-haspopup', 'dialog');
+                                return;
+                            }
                             link.setAttribute('target', '_blank');
                             link.setAttribute('rel', 'noopener noreferrer');
                         });
@@ -7186,7 +7210,7 @@
                     isUiTemplateCard, uiTemplateCardsCount, emptyStateTitle, emptyStateDescription, emptyStateActionLabel, showEmptyStateAction, uploadButtonLabel,
                     formatTemplateVariableBadge, formatCardUiVariableBadge,
                     handleMobileScroll, windowWidth,
-                    isAdmin, canModerate, handleLogoClick, handleAdminLogout, renderMarkdown, renderAnnouncementMarkdown, renderCardPreview, renderUiTemplatePreview,
+                    isAdmin, canModerate, handleLogoClick, handleAdminLogout, renderMarkdown, renderAnnouncementMarkdown, rulesDialog, openRecommendationRules, onAnnouncementLink, renderCardPreview, renderUiTemplatePreview,
                     showAdminLogin, adminLoginForm, adminLoginError, handleAdminLogin,
                     downloadCredits, computeHeat,
                     showHeatEditModal, editingHeatCard, editingHeatType, heatEditForm, openHeatEdit, submitHeatEdit,

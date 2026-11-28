@@ -1748,3 +1748,12 @@ body.forum-shell {
 .delete-confirm-actions { justify-content: flex-end; margin-top: 18px; }
 .delete-confirm-actions button { padding: 8px 14px; border-radius: 8px; background: var(--c-raised); font-size: 14px; }
 .delete-confirm-actions .delete-confirm-danger { color: white; background: #b33131; }
+
+.rules-reader { width: min(38rem, calc(100% - 24px)); overscroll-behavior: contain; }
+.rules-reader-tools { position: sticky; top: 0; z-index: 1; display: flex; justify-content: flex-end; padding: 4px 12px; background: var(--c-surface); border-bottom: 1px solid var(--c-border); }
+.rules-reader-tools button { min-height: 40px; padding: 0 10px; color: var(--c-accent-text); }
+.rules-reader article { padding: 14px clamp(16px, 4vw, 28px) 28px; line-height: 1.7; }
+.rules-reader h1 { font-size: 1.4rem; font-weight: 700; }
+.rules-reader h2 { margin-top: 1.25rem; font-size: 1.1rem; }
+.rules-reader dt { margin-top: .75rem; font-weight: 650; }
+.rules-reader dd, .rules-reader p { font-size: .95rem; line-height: 1.7; color: var(--c-text-2); }
