@@ -30,20 +30,25 @@ const SERVER_DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const recommendations = require('./recommendations');
 const releaseHistory = require('./release-notice.json');
-const [latestRelease, ...previousReleases] = releaseHistory;
+const [latestRelease] = releaseHistory;
 const noticeSection = (notice) => '### ' + notice.title + '\n\n' + notice.content;
-const releaseContent = [latestRelease.content, ...previousReleases.map(noticeSection)].join('\n\n---\n\n');
-
-// Older installations can already contain several of the archived notices in one admin post.
-const archivedBodies = new Set(releaseHistory.map(notice => notice.content));
-archivedBodies.add(previousReleases.map(notice => notice.content).join('\n\n---\n\n'));
+// Several updates published under one day's heading keep their original bodies for matching old admin posts.
+const releaseContent = releaseHistory.map((notice, i) => {
+    if (!i) return notice.content;
+    if (notice.title === releaseHistory[i - 1].title) return '\n\n' + notice.content;
+    return '\n\n---\n\n' + noticeSection(notice);
+}).join('');
+const archivedBodies = new Set(releaseHistory.map(notice => notice.content.trim()));
 
 function getReleaseNotice(settings) {
-    const content = (settings.announcement_content || '').trim();
-    const includeAdmin = settings.announcement_enabled === 'true' && content && !archivedBodies.has(content);
     const notice = { title: latestRelease.title, version: latestRelease.version, content: releaseContent };
-    if (includeAdmin) {
-        notice.content += '\n\n---\n\n' + noticeSection({ title: settings.announcement_title || '网站公告', content });
+    if (settings.announcement_enabled !== 'true') return notice;
+    const sections = (settings.announcement_content || '').replace(/\r\n/g, '\n').trim().split(/\n[ \t]*---[ \t]*\n/);
+    const additions = sections.map(section => section.trim()).filter(section =>
+        section && !archivedBodies.has(section.replace(/^#{1,6}[^\n]*\n+/, '').trim()) && !archivedBodies.has(section)
+    );
+    if (additions.length) {
+        notice.content += '\n\n---\n\n' + noticeSection({ title: settings.announcement_title || '网站公告', content: additions.join('\n\n---\n\n') });
         notice.version += '/' + settings.announcement_version;
     }
     return notice;
@@ -1518,46 +1523,37 @@ function addNotification({ userId, type, actorUserId = null, cardId = null, temp
     }
 }
 
-// Called whenever a card goes public: its author's followers hear of it as new the first time, as updated after.
-function announceCardToFollowers(cardId) {
-    try {
-        const card = db.prepare(
-            `SELECT cc.id, cc.name, cc.uploader_user_id, cc.follow_notified_at, u.username AS author_name
-             FROM character_cards cc
-             JOIN users u ON u.id = cc.uploader_user_id
-             WHERE cc.id = ? AND cc.review_status IN ('approved', 'unreviewed')`
-        ).get(cardId);
-        if (!card) return;
-        const isNew = !card.follow_notified_at;
-        if (!isNew && Date.now() - Date.parse(card.follow_notified_at) < FOLLOW_UPDATE_NOTICE_INTERVAL_MS) return;
-        db.prepare('UPDATE character_cards SET follow_notified_at = ? WHERE id = ?').run(new Date().toISOString(), card.id);
-        const action = isNew ? '上架了新角色卡' : '更新了角色卡';
-        const followerIds = db.prepare(
-            `SELECT f.follower_user_id AS id FROM author_follows f
-             JOIN users u ON u.id = f.follower_user_id
-             WHERE f.author_user_id = ? AND COALESCE(u.is_banned, 0) = 0`
-        ).all(card.uploader_user_id);
-        db.transaction(() => followerIds.forEach(({ id }) => addNotification({
-            userId: id, type: isNew ? 'card_new' : 'card_update', actorUserId: card.uploader_user_id, cardId: card.id
-        })))();
-        const followers = db.prepare(
-            `SELECT u.username, u.email, u.email_verified
-             FROM author_follows f
-             JOIN users u ON u.id = f.follower_user_id
-             WHERE f.author_user_id = ? AND COALESCE(u.is_banned, 0) = 0`
-        ).all(card.uploader_user_id).filter(userEmailBound);
-        for (const follower of followers) {
-            followerEmailQueue.push({
-                to: follower.email,
-                subject: `你关注的作者 ${card.author_name} ${action}「${card.name}」`,
-                html: `<p>${escapeHtml(follower.username)}，你关注的作者 ${escapeHtml(card.author_name)} ${action}「${escapeHtml(card.name)}」，快去万相广场看看吧。</p><p style="color:#888;">不想再收到这类提醒，可以在作者主页取消关注。</p>`,
-                text: `${follower.username}，你关注的作者 ${card.author_name} ${action}「${card.name}」，快去万相广场看看吧。\n不想再收到这类提醒，可以在作者主页取消关注。`
-            });
-        }
-        drainFollowerEmails();
-    } catch (err) {
-        console.error('Announce card to followers error:', err);
+// Resolve both subscriptions once, in the same transaction as the approval.
+function recordCardUpdate(card, approvedAt) {
+    const favorites = db.prepare(`UPDATE card_favorites SET last_revision = ?, unread_approval = ?
+        WHERE card_id = ? AND last_revision IS NOT ? AND EXISTS (
+            SELECT 1 FROM users WHERE id = card_favorites.user_id AND is_banned = 0
+        ) RETURNING user_id`).all(card.revision, approvedAt, card.id, card.revision);
+    const isNew = !card.follow_notified_at;
+    const notifyFollowers = isNew || Date.parse(approvedAt) - Date.parse(card.follow_notified_at) >= FOLLOW_UPDATE_NOTICE_INTERVAL_MS;
+    if (notifyFollowers) {
+        db.prepare('UPDATE character_cards SET follow_notified_at = ? WHERE id = ?').run(approvedAt, card.id);
     }
+    const recipients = db.prepare(`WITH subscriptions(user_id, favorite) AS (
+        SELECT follower_user_id, 0 FROM author_follows WHERE author_user_id = ? AND ?
+        UNION ALL SELECT value, 1 FROM json_each(?)
+    )
+    SELECT u.id, u.username, u.email, u.email_verified, MAX(s.favorite) AS favorite
+    FROM subscriptions s JOIN users u ON u.id = s.user_id
+    WHERE u.is_banned = 0 AND u.id IS NOT ? GROUP BY u.id`)
+        .all(card.uploader_user_id, Number(notifyFollowers), JSON.stringify(favorites.map(row => row.user_id)), card.uploader_user_id);
+
+    const emails = [];
+    for (const user of recipients) {
+        const type = isNew && !user.favorite ? 'card_new' : 'card_update';
+        addNotification({ userId: user.id, type, actorUserId: card.uploader_user_id, cardId: card.id });
+        if (!userEmailBound(user)) continue;
+        const subject = user.favorite ? `你收藏的角色卡「${card.name}」已更新`
+            : `你关注的作者 ${card.username} ${isNew ? '上架了新角色卡' : '更新了角色卡'}「${card.name}」`;
+        const message = `${user.username}，${subject}，快去万相广场看看吧。`;
+        emails.push({ to: user.email, subject, html: `<p>${escapeHtml(message)}</p>`, text: message });
+    }
+    return emails;
 }
 
 function sendNewApiRedemptionSuccessEmail({ to, username, cookies, newApiUserId }) {
@@ -3281,12 +3277,30 @@ function attachUiTemplateSummary(card, { keepData = false, preferStoredSummary =
     return card;
 }
 
+function worldbookEntryCount(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const content = raw.data ?? raw;
+    if (!content || typeof content !== 'object' || Array.isArray(content)) return null;
+    const book = content.character_book ?? raw.character_book ?? content.worldInfo ?? raw.worldInfo
+        ?? content.extensions?.character_book ?? content.extensions?.worldInfo;
+    if (book == null) {
+        const names = content.worldInfoNames;
+        return Array.isArray(names) ? names.filter(name => name !== '自动生图').length : 0;
+    }
+    const entries = Array.isArray(book) ? book : book.entries ?? book.book?.entries;
+    if (!entries || typeof entries !== 'object') return null;
+    return Object.values(entries).filter(entry => entry && typeof entry === 'object'
+        && (entry.comment || entry.name) !== '自动生图').length;
+}
+
 function buildCardUiTemplateSummary(cardData) {
-    const uiTemplateCount = getUiTemplateCount(cardData);
+    const parsed = parseStoredCardData(cardData);
+    const uiTemplateCount = getUiTemplateCount(parsed);
     return {
         has_ui_templates: uiTemplateCount > 0 ? 1 : 0,
         ui_template_count: uiTemplateCount,
-        ui_template_variable_count: getEmbeddedUiTemplateVariableCount(cardData)
+        ui_template_variable_count: getEmbeddedUiTemplateVariableCount(parsed),
+        worldbook_entry_count: worldbookEntryCount(parsed)
     };
 }
 
@@ -3298,11 +3312,14 @@ function pushCardUiTemplateSummaryUpdate(fields, values, cardData) {
     values.push(summary.ui_template_count);
     fields.push('ui_template_variable_count = ?');
     values.push(summary.ui_template_variable_count);
+    fields.push('worldbook_entry_count = ?');
+    values.push(summary.worldbook_entry_count);
 }
 
 function scheduleCardUiSummaryBackfill() {
     if (!CARD_UI_SUMMARY_BACKFILL) return;
     let processed = 0;
+    let afterId = '';
     const started = performance.now();
 
     const runNext = () => {
@@ -3310,11 +3327,12 @@ function scheduleCardUiSummaryBackfill() {
             const row = db.prepare(
                 `SELECT id, data
                  FROM character_cards
-                 WHERE has_ui_templates IS NULL
+                 WHERE id > ? AND (has_ui_templates IS NULL
                     OR ui_template_count IS NULL
                     OR ui_template_variable_count IS NULL
-                 LIMIT 1`
-            ).get();
+                    OR (worldbook_entry_count IS NULL AND data IS NOT NULL))
+                 ORDER BY id LIMIT 1`
+            ).get(afterId);
 
             if (!row) {
                 if (processed > 0) {
@@ -3323,14 +3341,16 @@ function scheduleCardUiSummaryBackfill() {
                 return;
             }
 
+            afterId = row.id;
             const summary = buildCardUiTemplateSummary(row.data);
             db.prepare(
                 `UPDATE character_cards
                  SET has_ui_templates = ?,
                      ui_template_count = ?,
-                     ui_template_variable_count = ?
+                     ui_template_variable_count = ?,
+                     worldbook_entry_count = ?
                  WHERE id = ?`
-            ).run(summary.has_ui_templates, summary.ui_template_count, summary.ui_template_variable_count, row.id);
+            ).run(summary.has_ui_templates, summary.ui_template_count, summary.ui_template_variable_count, summary.worldbook_entry_count, row.id);
 
             processed += 1;
             if (processed % 100 === 0) {
@@ -3405,11 +3425,12 @@ function updateCardDataAfterAvatarCleanup(row, sanitizedValue) {
                  detail_preview = ?,
                  has_ui_templates = ?,
                  ui_template_count = ?,
-                 ui_template_variable_count = ?
+                 ui_template_variable_count = ?,
+                 worldbook_entry_count = ?
              WHERE id = ?`
         ).run(
             dataStr, dataHash, detailPreview,
-            summary.has_ui_templates, summary.ui_template_count, summary.ui_template_variable_count,
+            summary.has_ui_templates, summary.ui_template_count, summary.ui_template_variable_count, summary.worldbook_entry_count,
             row.id
         );
     } catch (err) {
@@ -3421,11 +3442,12 @@ function updateCardDataAfterAvatarCleanup(row, sanitizedValue) {
                  detail_preview = ?,
                  has_ui_templates = ?,
                  ui_template_count = ?,
-                 ui_template_variable_count = ?
+                 ui_template_variable_count = ?,
+                 worldbook_entry_count = ?
              WHERE id = ?`
         ).run(
             dataStr, detailPreview,
-            summary.has_ui_templates, summary.ui_template_count, summary.ui_template_variable_count,
+            summary.has_ui_templates, summary.ui_template_count, summary.ui_template_variable_count, summary.worldbook_entry_count,
             row.id
         );
     }
@@ -3587,7 +3609,58 @@ function getCardMetrics(cardId, { viewer = {} } = {}) {
     return metrics;
 }
 
-// Author page header: the public profile and counts over the works everyone can see.
+const favoriteCountSql = '(SELECT COUNT(*) FROM card_favorites WHERE card_id = cc.id)';
+
+function publicFavoriteCount(cardId) {
+    return db.prepare(`SELECT ${favoriteCountSql} AS count FROM character_cards cc WHERE id = ? AND review_status = 'approved'`)
+        .get(cardId)?.count ?? 0;
+}
+
+app.get('/api/user/favorites', authenticateUser, (req, res) => {
+    const pageSize = 12;
+    const requested = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const source = `FROM card_favorites f JOIN character_cards cc ON cc.id = f.card_id
+        WHERE f.user_id = ?`;
+    const total = db.prepare('SELECT COUNT(*) AS n ' + source).get(req.user.id).n;
+    const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
+    const items = db.prepare(`SELECT cc.id, CASE WHEN cc.review_status = 'approved' THEN cc.name END AS name,
+        cc.review_status = 'approved' AND f.unread_approval IS NOT NULL AS has_update
+        ${source} ORDER BY f.created_at DESC, f.card_id LIMIT ? OFFSET ?`)
+        .all(req.user.id, pageSize, (page - 1) * pageSize);
+    res.set('Cache-Control', 'private, no-store').json({ items, page, total, pageSize });
+});
+
+app.put('/api/user/favorites/:id', authenticateUser, (req, res) => {
+    const add = db.transaction(() => {
+        const card = db.prepare("SELECT COALESCE(data_hash, updated_at, reviewed_at) AS revision FROM character_cards WHERE id = ? AND review_status = 'approved'").get(req.params.id);
+        if (!card) return null;
+        return db.prepare('INSERT OR IGNORE INTO card_favorites (user_id, card_id, last_revision) VALUES (?, ?, ?)')
+            .run(req.user.id, req.params.id, card.revision).changes;
+    });
+    const changed = add.immediate();
+    if (changed === null) return res.status(404).json({ error: '这张卡暂不可收藏' });
+    if (changed) clearCardListCache('favorite-added');
+    res.json({ favorite: true, favorite_count: publicFavoriteCount(req.params.id) });
+});
+
+app.delete('/api/user/favorites/:id', authenticateUser, (req, res) => {
+    const { changes } = db.prepare('DELETE FROM card_favorites WHERE user_id = ? AND card_id = ?').run(req.user.id, req.params.id);
+    if (changes) clearCardListCache('favorite-removed');
+    res.json({ favorite: false, favorite_count: publicFavoriteCount(req.params.id) });
+});
+
+// A stale open detail must never acknowledge a newer approval the player hasn't seen.
+app.post('/api/user/favorites/:id/seen', authenticateUser, (req, res) => {
+    const { id } = req.params;
+    const approval = typeof req.body.reviewed_at === 'string' ? req.body.reviewed_at : null;
+    db.prepare(`UPDATE card_favorites SET unread_approval = NULL WHERE user_id = ? AND card_id = ?
+        AND unread_approval IS NOT NULL AND EXISTS (
+            SELECT 1 FROM character_cards WHERE id = ? AND review_status = 'approved' AND reviewed_at IS ?
+        )`).run(req.user.id, id, id, approval);
+    const favorite = !!db.prepare('SELECT 1 FROM card_favorites WHERE user_id = ? AND card_id = ?').get(req.user.id, id);
+    res.set('Cache-Control', 'private, no-store').json({ favorite });
+});
+
 app.get('/api/authors/:id', optionalUserAuth, (req, res) => {
     try {
         const authorId = parseAuthorId(req.params.id);
@@ -3866,7 +3939,7 @@ function recommendationHistory(query) {
         typeof raw === 'string' && raw.length <= 1000 && /^\d+(?:\.\d+)*$/.test(raw)
             ? raw.split('.').slice(-limit).map(Number).filter(Number.isSafeInteger)
             : [];
-    if (query.rv !== recommendationIndexVersion) return { seen: '', base: 0, last: [], opened: [] };
+    if (query.rv !== recommendationIndexVersion) return { seen: '', base: 0, last: [] };
     const seen =
         typeof query.seen === 'string' && query.seen.length <= 4096 && /^[\w-]*$/.test(query.seen)
             ? query.seen
@@ -3875,8 +3948,7 @@ function recommendationHistory(query) {
     return {
         seen,
         base: Number.isSafeInteger(base) && base >= 0 ? base : 0,
-        last: list(query.last, 100),
-        opened: list(query.opened, 30)
+        last: list(query.last, 100)
     };
 }
 
@@ -4062,7 +4134,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
                     cc.downloads_count, cc.uploader_user_id, cc.created_at, cc.latest_rank_at, cc.updated_at,
                     cc.views_count, cc.is_featured, cc.review_status, cc.audience,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
-                    COALESCE(cc.has_ui_templates, 0) AS has_ui_templates,
+                    ${favoriteCountSql} AS favorite_count, cc.worldbook_entry_count, COALESCE(cc.has_ui_templates, 0) AS has_ui_templates,
                     COALESCE(cc.ui_template_count, 0) AS ui_template_count,
                     COALESCE(cc.ui_template_variable_count, 0) AS ui_template_variable_count,
                     ${commentCountSql} AS comment_count,
@@ -5578,8 +5650,8 @@ app.get('/api/cards/:id', optionalUserAuth, (req, res) => {
     try {
         markPerf(req, 'card-detail-start', { id: req.params.id });
         const card = db.prepare(
-            `SELECT cc.id, cc.name, cc.description, cc.detail_preview,
-                    cc.has_ui_templates, cc.ui_template_count, cc.ui_template_variable_count,
+            `SELECT cc.id, cc.name, cc.description, cc.detail_preview, ${favoriteCountSql} AS favorite_count,
+                    cc.worldbook_entry_count, cc.has_ui_templates, cc.ui_template_count, cc.ui_template_variable_count,
                     cc.creator_notes, cc.downloads_count, cc.comment_count_override,
                     cc.uploader_user_id, cc.review_status, cc.reviewed_by_admin_id,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
@@ -5799,12 +5871,12 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
             }
             db.prepare(
                 `INSERT INTO character_cards
-                 (id, name, description, avatar_url, data, detail_preview, has_ui_templates, ui_template_count, ui_template_variable_count,
+                 (id, name, description, avatar_url, data, detail_preview, has_ui_templates, ui_template_count, ui_template_variable_count, worldbook_entry_count,
                   creator_notes, uploader_user_id, data_hash, review_status, reviewed_by_admin_id, reviewed_at, uploader_ip_address, created_at, latest_rank_at, updated_at, audience)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             ).run(
                 id, name, description || '', safeAvatarUrl, dataStr, detailPreview,
-                uiSummary.has_ui_templates, uiSummary.ui_template_count, uiSummary.ui_template_variable_count,
+                uiSummary.has_ui_templates, uiSummary.ui_template_count, uiSummary.ui_template_variable_count, uiSummary.worldbook_entry_count,
                 creator_notes || '', uploaderUserId, dataHash, reviewStatus, reviewedBy, reviewedAt, uploaderIp, now, now, now, audience
             );
             if (reviewStatus === 'approved') recommendations.approve(db, id, now);
@@ -7249,7 +7321,8 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
         }
 
         const card = db.prepare(
-            `SELECT cc.id, cc.name, cc.uploader_user_id, cc.review_status, cc.reviewed_at,
+            `SELECT cc.id, cc.name, cc.uploader_user_id, cc.review_status, cc.reviewed_at, cc.follow_notified_at,
+                    COALESCE(cc.data_hash, cc.updated_at, cc.reviewed_at) AS revision,
                     u.username, u.email, u.email_verified
              FROM character_cards cc
              LEFT JOIN users u ON cc.uploader_user_id = u.id
@@ -7276,17 +7349,23 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
             if (!change.changes) return false;
             applySubmissionPause(card.uploader_user_id, 'upload', pauseHours, Date.parse(now));
 
-            if (status === 'approved') recommendations.approve(db, id, now);
+            let emails = [];
+            if (status === 'approved') {
+                recommendations.approve(db, id, now);
+                emails = recordCardUpdate(card, now);
+            }
             if (status === 'approved' && card.review_status !== 'approved' && card.uploader_user_id) {
                 db.prepare('UPDATE users SET download_credits = download_credits + 3 WHERE id = ?').run(card.uploader_user_id);
             }
             if (status !== 'approved' && card.review_status === 'approved' && card.uploader_user_id) {
                 db.prepare('UPDATE users SET download_credits = MAX(0, download_credits - 3) WHERE id = ?').run(card.uploader_user_id);
             }
-            return true;
+            return emails;
         });
-        if (!reviewAndReward.immediate()) return res.status(409).json({ error: '审核状态已变更，请刷新后再操作' });
-        if (status === 'approved' && card.review_status !== 'approved') announceCardToFollowers(id);
+        const emails = reviewAndReward.immediate();
+        if (!emails) return res.status(409).json({ error: '审核状态已变更，请刷新后再操作' });
+        for (const email of emails) followerEmailQueue.push(email);
+        if (emails.length) drainFollowerEmails();
 
         clearCardImageCaches(id);
         clearCardListCache('card-review');

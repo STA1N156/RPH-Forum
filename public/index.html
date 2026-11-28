@@ -66,13 +66,6 @@
             max-width: none;
         }
         
-        /* Mobile Bottom Sheet Smoothness */
-        .scroll-smooth-mobile {
-            -webkit-overflow-scrolling: touch;
-            overscroll-behavior: none;
-            touch-action: pan-y;
-        }
-
         .template-detail-scroll {
             overscroll-behavior: none;
             overscroll-behavior-y: none;
@@ -82,14 +75,6 @@
             .template-detail-scroll {
                 -webkit-overflow-scrolling: auto;
             }
-        }
-
-        .mobile-bg-img {
-            will-change: transform, filter, opacity;
-            transform: translateZ(0);
-            -webkit-backface-visibility: hidden;
-            backface-visibility: hidden;
-            transition: opacity 0.2s ease;
         }
 
         /* Sticky header effect for mobile modal content */
@@ -241,7 +226,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261128-discovery-shelf">
+    <link rel="stylesheet" href="/modern.css?v=20261129-cover-metrics">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -341,6 +326,9 @@
                                 <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
                                 {{ canModerate ? '审核队列' : '我的卡片' }}
                             </button>
+                            <button @click="openFavorites" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
+                                <span aria-hidden="true">☆</span> 我的收藏
+                            </button>
                             <button @click="openNewApiModal" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
                                 <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V6m0 10v2m-7-6a7 7 0 1114 0 7 7 0 01-14 0z"/></svg>
                                 提现收益
@@ -372,6 +360,32 @@
                 </div>
             </div>
         </header>
+        <dialog ref="favoritesDialog" class="showcase-dialog" aria-labelledby="favorites-title" @click.self="$event.currentTarget.close()" @keydown.esc.stop>
+            <section class="showcase-catalog">
+                <header class="showcase-catalog-header">
+                    <h2 id="favorites-title">我的收藏</h2>
+                    <button type="button" aria-label="关闭我的收藏" @click="$refs.favoritesDialog.close()">×</button>
+                </header>
+                <p v-if="favoriteShelf.loading" class="favorite-note" role="status">正在读取收藏…</p>
+                <p v-else-if="favoriteShelf.error" class="favorite-note">{{ favoriteShelf.error }} <button @click="loadFavorites(favoriteShelf.page)">重试</button></p>
+                <p v-else-if="!favoriteShelf.items.length" class="favorite-note">还没有收藏。打开角色卡，点标题旁的 ☆ 即可收藏并接收更新提醒。</p>
+                <ul v-else class="favorite-list">
+                    <li v-for="item in favoriteShelf.items" :key="item.id">
+                        <a v-if="item.name" :href="'/card/' + item.id" @click.exact.prevent="$refs.favoritesDialog.close(); openCardFromLink(item.id)">
+                            <strong>{{ item.name }}</strong><span v-if="item.has_update">有更新</span>
+                        </a>
+                        <div v-else class="favorite-unavailable">
+                            <span>作品暂不可查看</span><button @click="removeUnavailableFavorite(item.id)">取消收藏</button>
+                        </div>
+                    </li>
+                </ul>
+                <nav v-if="!favoriteShelf.loading && !favoriteShelf.error && favoriteShelf.total > favoriteShelf.pageSize" class="favorite-pages" aria-label="收藏分页">
+                    <button :disabled="favoriteShelf.page <= 1" @click="loadFavorites(favoriteShelf.page-1)">上一页</button>
+                    <span>{{ favoriteShelf.page }} / {{ Math.ceil(favoriteShelf.total / favoriteShelf.pageSize) }}</span>
+                    <button :disabled="favoriteShelf.page * favoriteShelf.pageSize >= favoriteShelf.total" @click="loadFavorites(favoriteShelf.page+1)">下一页</button>
+                </nav>
+            </section>
+        </dialog>
 
         <!-- Audience gate: the first screen until an audience is chosen -->
         <main v-if="showAudienceGate" class="site-main audience-gate flex-1 w-full px-4">
@@ -703,7 +717,7 @@
 
             <!-- Loading State: grey tiles shaped like the real ones until the page arrives -->
             <div v-if="loading" class="forum-card-list" role="status" aria-label="正在加载">
-                <div v-for="n in PAGE_SIZE" :key="n" class="skeleton-card" :class="{ 'is-template': contentSection === 'uitemplates' }" aria-hidden="true">
+                <div v-for="n in pageSize" :key="n" class="skeleton-card" :class="{ 'is-template': contentSection === 'uitemplates' }" aria-hidden="true">
                     <div class="skeleton-block is-cover"></div>
                     <div class="skeleton-body">
                         <span class="skeleton-block is-title"></span>
@@ -838,16 +852,20 @@
                     <div class="card-cover relative flex-shrink-0">
                         <div v-if="!card._thumbnailReady" class="skeleton-block absolute inset-0" aria-hidden="true"></div>
                         <img v-lazy-card-image="sizedThumbnailUrl(card.thumbnail_url, 480) || defaultAvatar" :data-card-id="card.id" decoding="async" :class="{ 'blur-lg': isR18Card(card) && !r18Confirmed }" class="absolute inset-0 w-full h-full object-cover transition-opacity duration-300" @load="markCardThumbnailLoaded(card, $event)" @error="markCardThumbnailError(card, $event)" style="opacity: 0">
-                        <div v-if="isUiTemplateCard(card) || card.tags?.length || (isDiscoveryList && card.discovery_genre)" :class="{ 'blur-sm select-none': isR18Card(card) && !r18Confirmed }" class="card-tags flex flex-nowrap sm:flex-wrap overflow-x-auto gap-1 no-scrollbar">
-                            <span v-if="isUiTemplateCard(card)"
-                                  class="ui-badge leading-none flex-shrink-0 inline-flex items-center gap-1">
-                                {{ formatCardUiVariableBadge(card) }}
+                        <div v-if="card.worldbook_entry_count > 0 || card.ui_template_count > 0 || card.tags?.length || (isDiscoveryList && card.discovery_genre)"
+                             :class="{ 'blur-sm select-none': isR18Card(card) && !r18Confirmed }" class="card-tags card-cover-labels">
+                            <span v-if="card.worldbook_entry_count > 0 || card.ui_template_count > 0" class="card-metrics"
+                                  role="img" :aria-label="cardMetricsLabel(card)" :title="cardMetricsLabel(card)">
+                                <template v-if="card.worldbook_entry_count > 0">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.1C9.3 4.3 6.2 4 3 4.6v13.6c3.2-.6 6.3-.3 9 1.5 2.7-1.8 5.8-2.1 9-1.5V4.6c-3.2-.6-6.3-.3-9 1.5Zm0 0v13.6"/></svg>{{ card.worldbook_entry_count }}
+                                </template>
+                                <i v-if="card.worldbook_entry_count > 0 && card.ui_template_count > 0" class="metric-dot" aria-hidden="true"></i>
+                                <template v-if="card.ui_template_count > 0">{{ formatCardUiVariableBadge(card) }}</template>
                             </span>
-                            <span v-if="isDiscoveryList && card.discovery_genre && !card.tags?.includes(card.discovery_genre)" class="leading-none flex-shrink-0">{{ card.discovery_genre }}</span>
-                            <span v-for="tag in card.tags" :key="tag"
-                                  class="leading-none flex-shrink-0">
-                                {{ tag }}
-                            </span>
+                            <div class="card-tag-trail">
+                                <span v-if="isDiscoveryList && card.discovery_genre && !card.tags?.includes(card.discovery_genre)">{{ card.discovery_genre }}</span>
+                                <span v-for="tag in card.tags" :key="tag">{{ tag }}</span>
+                            </div>
                         </div>
                     </div>
 
@@ -913,6 +931,10 @@
                         <!-- Heat & Comment counts -->
                         <div class="card-stats mt-auto pt-2 flex items-center justify-end">
                             <span v-if="isDiscoveryList && cardSort === 'random' && card.recommendation_reason" class="mr-auto truncate text-xs text-gray-500">{{ card.recommendation_reason }}</span>
+                            <span v-if="card.review_status === 'approved'" class="flex items-center gap-1 px-1 py-1 text-xs font-bold text-gray-400" title="收藏人数">
+                                <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.3.9-4.55 4.45 1.08 6.28L12 17.37l-5.63 2.96 1.08-6.28L2.9 9.6l6.3-.9z"/></svg>
+                                <span><span class="sr-only">收藏人数 </span>{{ card.favorite_count }}</span>
+                            </span>
                             <span class="flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-bold text-gray-400">
                                 <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path></svg>
                                 <span>{{ card.comment_count || 0 }}</span>
@@ -1446,51 +1468,21 @@
             </button>
         </div>
 
-        <!-- Preview Modal (Full Screen Mobile Scroll & Parallax) -->
-        <div v-if="selectedCard" class="fixed inset-0 z-50 flex md:items-center justify-center bg-black/60 animate-fade-in md:p-4 md:backdrop-blur-sm md:transition-all md:duration-300">
-
-            <!-- Mobile Container (Parallax Scroll) -->
-                <div v-if="!previewAsset.loading && windowWidth < 768" class="md:hidden w-full h-full relative overflow-y-auto scroll-smooth-mobile no-scrollbar animate-detail-slide-up-mobile"
-                 @scroll="handleMobileScroll">
-                
-                <!-- Close Button -->
-                <button @click="closeSelectedCard()" class="detail-close on-image fixed top-4 right-4 z-50" aria-label="关闭">
-                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+        <!-- Character card detail -->
+        <div v-if="selectedCard" class="character-detail-overlay fixed inset-0 z-50 flex md:items-center justify-center bg-black/60 animate-fade-in md:p-4 md:backdrop-blur-sm">
+            <div v-if="windowWidth < 768" class="card-mobile-reader">
+                <button type="button" class="reader-back" aria-label="关闭角色卡详情" @click="closeSelectedCard()">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg>返回
                 </button>
-
-                <!-- Fixed Background Image -->
-                <div class="fixed top-0 left-0 w-full h-[80vh] z-0 overflow-hidden bg-gray-900">
-                    <img :src="previewAsset.imageUrl || selectedCard.thumbnail_url || selectedCard.preview_image_url || defaultAvatar"
-                          id="mobile-bg-img"
-                          class="w-full h-full object-cover object-top mobile-bg-img"
-                          @error="if ($event.target.dataset.fallback === '1') return; $event.target.dataset.fallback = '1'; $event.target.src = defaultAvatar"
-                          style="opacity: 1">
-                    <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20"></div>
+                <div class="reader-scroll" :key="selectedCard.id">
+                    <card-detail-body mobile></card-detail-body>
                 </div>
-
-                <!-- Content Layer (Pushes up content) -->
-                <div class="relative z-10 w-full flex flex-col min-h-screen pt-[62vh]">
-                    <div class="detail-sheet flex-1 bg-white px-6 py-4 pb-32 flex flex-col min-h-[80vh]">
-                        
-                        <!-- Pull Bar & Hint -->
-                        <div class="flex flex-col items-center gap-2 mb-6 flex-shrink-0">
-                            <div class="w-12 h-1.5 bg-gray-200 rounded-full"></div>
-                            <div class="detail-sheet-hint flex flex-col items-center text-gray-400 text-[11px]">
-                                <svg class="w-4 h-4 -mb-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"></path></svg>
-                                上滑查看详情
-                            </div>
-                        </div>
-
-                        <card-detail-body class="flex-1"></card-detail-body>
-
-                    </div>
-                </div>
-
             </div>
 
             <!-- Fixed Footer Actions (Mobile) -->
-                <div v-if="!previewAsset.loading && windowWidth < 768" class="detail-footer md:hidden fixed bottom-0 left-0 right-0 p-4 backdrop-blur-md border-t z-[60] flex gap-3 safe-area-pb card-transfer-actions">
+                <div v-if="windowWidth < 768" class="detail-footer reader-actions md:hidden p-4 backdrop-blur-md border-t z-[60] flex gap-3 safe-area-pb card-transfer-actions">
                 <card-transfer-progress v-if="isDownloadingCard && cardTransferProgress.cardId === selectedCard.id" :label="cardTransferLabel" :percent="cardTransferPercent"></card-transfer-progress>
+                 <favorite-action></favorite-action>
                  <button @click="downloadCard(selectedCard)" :disabled="!canDownloadSelectedCard"
                          class="flex-1 py-3.5 rounded-2xl font-bold shadow-lg flex items-center justify-center gap-2 transition-all"
                          :class="canDownloadSelectedCard ? 'bg-gray-900 hover:bg-black text-white active:scale-[0.98]' : 'bg-gray-200 text-gray-500 cursor-not-allowed'">
@@ -1536,6 +1528,7 @@
                     <!-- Footer Actions -->
                     <div class="pt-6 mt-4 border-t border-gray-100 md:pt-4 md:mt-0 flex gap-4 p-6 md:p-0 bg-white md:static sticky bottom-0 z-20 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] md:shadow-none pb-8 md:pb-0 safe-area-pb flex-shrink-0 card-transfer-actions">
                         <card-transfer-progress v-if="isDownloadingCard && cardTransferProgress.cardId === selectedCard.id" :label="cardTransferLabel" :percent="cardTransferPercent"></card-transfer-progress>
+                        <favorite-action></favorite-action>
                         <button @click="downloadCard(selectedCard)" :disabled="!canDownloadSelectedCard"
                                 class="flex-1 py-4 md:py-5 rounded-2xl font-bold transition-all shadow-xl flex items-center justify-center gap-3 group"
                                 :class="canDownloadSelectedCard ? 'bg-gray-900 hover:bg-black text-white shadow-gray-200 active:scale-[0.98]' : 'bg-gray-200 text-gray-500 shadow-transparent cursor-not-allowed'">
@@ -2178,17 +2171,32 @@
             `
         };
 
+        const FavoriteAction = {
+            setup() { return inject('cardDetail'); },
+            template: `
+                <button v-if="selectedCard.review_status === 'approved'" type="button" class="favorite-action"
+                        :aria-pressed="favoriteActive" :aria-label="(favoriteActive ? '取消收藏' : '收藏并接收更新提醒') + '，' + selectedCard.favorite_count + ' 人收藏'"
+                        :disabled="favoriteBusy" @click="toggleFavorite">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.3.9-4.55 4.45 1.08 6.28L12 17.37l-5.63 2.96 1.08-6.28L2.9 9.6l6.3-.9z"/></svg>
+                    <span>{{ favoriteActive ? '已收藏' : '收藏' }} {{ selectedCard.favorite_count }}</span>
+                </button>`
+        };
+
         // Card detail body (title, notes, description, settings, greeting, UI templates, comments),
         // shared by the mobile sheet and the desktop panel. State comes from provide('cardDetail').
         const CardDetailBody = {
+            props: { mobile: Boolean },
             components: { CommentSection, UserAvatar, FollowButton, FeaturedBadge },
             setup() {
                 return inject('cardDetail');
             },
             template: `
-                <div>
-                    <div class="mb-8">
-                        <h2 class="detail-title">{{ selectedCard.name }}</h2>
+                <div class="character-reader-body">
+                    <div class="reader-heading">
+                        <div v-if="!mobile">
+                            <h2 class="detail-title">{{ selectedCard.name }}</h2>
+                            <p v-if="selectedCard.worldbook_entry_count != null" class="card-book-count">世界书 {{ selectedCard.worldbook_entry_count }} 条</p>
+                        </div>
                         <div v-if="selectedCard.uploader_username" class="detail-byline" :style="authorHueStyle(selectedCard.uploader_user_id)">
                             <button type="button" class="detail-author" @click="openAuthor(selectedCard.uploader_user_id)">
                                 <user-avatar class="detail-author-avatar" :user-id="selectedCard.uploader_user_id" :name="selectedCard.uploader_username" :avatar-at="selectedCard.uploader_avatar_at"></user-avatar>
@@ -2202,6 +2210,8 @@
                             </button>
                             <follow-button v-if="!isSelf(selectedCard.uploader_user_id)" :following="Boolean(selectedCard.uploader_followed)" :busy="followBusy" @toggle="toggleFollow(selectedCard.uploader_user_id, selectedCard.uploader_followed)"></follow-button>
                         </div>
+                    </div>
+                    <div class="reader-extras">
                         <div v-if="cardAudienceLabel || (selectedCard.is_featured && selectedCard.review_status !== 'unreviewed') || (selectedCard.tags && selectedCard.tags.length)" class="detail-meta">
                             <span v-if="cardAudienceLabel" class="detail-tag is-audience">{{ cardAudienceLabel }}</span>
                             <featured-badge v-if="selectedCard.is_featured && selectedCard.review_status !== 'unreviewed'"></featured-badge>
@@ -2213,8 +2223,7 @@
                         <p v-if="selectedCard.clean_notes" class="detail-notes">{{ selectedCard.clean_notes }}</p>
                     </div>
 
-                    <div class="space-y-10">
-                        <section>
+                        <section class="reader-summary">
                             <h4 class="detail-heading">
                                 <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
                                 简要描述
@@ -2223,6 +2232,7 @@
                             <div class="text-gray-700 prose prose-lg max-w-none leading-[2] tracking-wide break-words" v-html="renderMarkdown(selectedCard._display?.description || selectedCard.description || '暂无描述')"></div>
                         </section>
 
+                    <div class="reader-rest space-y-10">
                         <section v-if="selectedCardDetailLoading" class="rounded-3xl border border-primary-100 bg-primary-50/70 p-5">
                             <div class="flex items-center gap-3 text-primary-700">
                                 <div class="h-5 w-5 rounded-full border-2 border-primary-500 border-t-transparent animate-spin flex-shrink-0"></div>
@@ -2283,7 +2293,7 @@
         };
 
         const app = createApp({
-            components: { CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, AudiencePicker, UserAvatar, FollowButton, FeaturedBadge },
+            components: { CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, AudiencePicker, UserAvatar, FollowButton, FeaturedBadge },
             setup() {
                 const defaultAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==';
                 
@@ -2516,25 +2526,7 @@
                 let pendingR18Card = null;
                 const windowWidth = ref(window.innerWidth);
                 let previewOpenRequestId = 0;
-                let mobileScrollTicking = false;
                 const PREVIEW_OPENING_MIN_MS = 500;
-
-                const handleMobileScroll = (e) => {
-                    if (mobileScrollTicking) return;
-                    mobileScrollTicking = true;
-                    const container = e.target;
-                    requestAnimationFrame(() => {
-                        const scrollTop = container.scrollTop;
-                        const blur = Math.min(6, scrollTop / 70);
-                        const scale = 1 + blur / 180;
-                        const bgImage = document.getElementById('mobile-bg-img');
-                        if (bgImage) {
-                            bgImage.style.filter = blur > 0 ? `blur(${blur}px)` : 'none';
-                            bgImage.style.transform = `scale(${scale}) translateZ(0)`;
-                        }
-                        mobileScrollTicking = false;
-                    });
-                };
 
                 const handleWindowResize = () => {
                     windowWidth.value = window.innerWidth;
@@ -3565,6 +3557,11 @@
                     return `${Number(card?.ui_template_variable_count || 0)}个变量`;
                 };
 
+                const cardMetricsLabel = (card) => [
+                    card.worldbook_entry_count > 0 && `世界书 ${card.worldbook_entry_count} 条`,
+                    card.ui_template_count > 0 && formatCardUiVariableBadge(card)
+                ].filter(Boolean).join('，');
+
                 const getCommentHeatCount = (item) => Number(item?.comment_heat_count ?? item?.comment_count ?? 0);
 
                 const calculateTemplateHeatFromCounts = (template) => {
@@ -3619,7 +3616,8 @@
                 let cardTagsRequestController = null;
                 const cardPageCache = new Map();
                 const uiTemplatePageCache = new Map();
-                const CARD_PAGE_SIZE = 12;
+                const CATALOG_PAGE_SIZE = 12;
+                const pageSize = computed(() => isDiscoveryList.value && cardSort.value === 'random' ? 10 : CATALOG_PAGE_SIZE);
                 const CATALOG_PAGE_CACHE_TTL_MS = 60000;
 
                 const cacheCatalogPage = (cache, key, page, value) => {
@@ -3837,8 +3835,8 @@
                     const params = new URLSearchParams({
                         sort: requestedSort,
                         zone: requestedZone,
-                        limit: String(CARD_PAGE_SIZE),
-                        offset: String((requestedPage - 1) * CARD_PAGE_SIZE)
+                        limit: String(pageSize.value),
+                        offset: String((requestedPage - 1) * pageSize.value)
                     });
                     if (requestedQuery) params.set('q', requestedQuery);
                     if (requestedTag) params.set('tag', requestedTag);
@@ -3929,8 +3927,8 @@
                     if (force) uiTemplatePageCache.clear();
                     const params = new URLSearchParams({
                         sort: requestedSort,
-                        limit: String(CARD_PAGE_SIZE),
-                        offset: String((requestedPage - 1) * CARD_PAGE_SIZE)
+                        limit: String(CATALOG_PAGE_SIZE),
+                        offset: String((requestedPage - 1) * CATALOG_PAGE_SIZE)
                     });
                     if (requestedQuery) params.set('q', requestedQuery);
                     if (requestedMine) params.set('mine', '1');
@@ -4006,6 +4004,7 @@
                     cardPageCache.clear();
                     const apply = (card) => {
                         if (!card) return;
+                        if (metrics.favorite_count !== undefined) card.favorite_count = metrics.favorite_count;
                         if (metrics.comment_count !== undefined) card.comment_count = Number(metrics.comment_count || 0);
                         if (metrics.comment_heat_count !== undefined) card.comment_heat_count = Number(metrics.comment_heat_count || 0);
                         if (metrics.views_count !== undefined) card.views_count = Number(metrics.views_count || 0);
@@ -4741,6 +4740,91 @@
                     }
                 };
                 // Whatever shows an author (card, template, author page) holds the follow state; a toggle updates them all.
+                const favoritesDialog = ref(null);
+                const favoriteShelf = reactive({ items: [], page: 1, total: 0, pageSize: 12, loading: false, error: '' });
+                const favoriteActive = ref(false);
+                const favoriteBusy = ref(false);
+                let favoriteReady = false;
+                let favoriteRequest = 0;
+                let shelfRequest = 0;
+                const favoriteApi = async (suffix, method = 'GET', body) => {
+                    const headers = userAuthHeaders();
+                    if (body) headers['Content-Type'] = 'application/json';
+                    const response = await fetch(API_BASE + '/api/user/favorites' + suffix, {
+                        method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store'
+                    });
+                    const data = await response.json();
+                    if (!response.ok) throw Error(data.error || '收藏操作失败，请重试');
+                    return data;
+                };
+                const loadFavorites = async (page = 1) => {
+                    const request = ++shelfRequest;
+                    Object.assign(favoriteShelf, { page, loading: true, error: '' });
+                    try {
+                        const result = await favoriteApi('?page=' + page);
+                        if (request === shelfRequest) Object.assign(favoriteShelf, result);
+                    } catch (err) {
+                        if (request === shelfRequest) favoriteShelf.error = err.message;
+                    } finally {
+                        if (request === shelfRequest) favoriteShelf.loading = false;
+                    }
+                };
+                const removeUnavailableFavorite = async id => {
+                    const token = userToken.value;
+                    try {
+                        await favoriteApi('/' + encodeURIComponent(id), 'DELETE');
+                        if (token === userToken.value && favoritesDialog.value?.open) await loadFavorites(favoriteShelf.page);
+                    } catch (err) {
+                        if (token === userToken.value) showToast(err.message, 'error');
+                    }
+                };
+                const openFavorites = () => {
+                    showUserMenu.value = false;
+                    favoritesDialog.value.showModal();
+                    loadFavorites();
+                };
+                const refreshFavorite = async () => {
+                    const request = ++favoriteRequest;
+                    const card = selectedCard.value;
+                    favoriteReady = false;
+                    favoriteActive.value = false;
+                    favoriteBusy.value = !!(userToken.value && card?.review_status === 'approved');
+                    if (!favoriteBusy.value) return;
+                    try {
+                        const data = await favoriteApi('/' + encodeURIComponent(card.id) + '/seen', 'POST', { reviewed_at: card.reviewed_at ?? null });
+                        if (request === favoriteRequest) { favoriteActive.value = data.favorite; favoriteReady = true; }
+                    } catch (err) {
+                        if (request === favoriteRequest) showToast(err.message, 'error');
+                    } finally {
+                        if (request === favoriteRequest) favoriteBusy.value = false;
+                    }
+                };
+                watch([() => selectedCard.value?.id, () => selectedCard.value?.reviewed_at,
+                    () => selectedCard.value?.review_status, userToken], refreshFavorite);
+                watch(userToken, () => {
+                    ++shelfRequest;
+                    favoritesDialog.value?.close();
+                    favoriteShelf.items = [];
+                });
+                const toggleFavorite = async () => {
+                    if (!isLoggedIn.value) { userAuthMode.value = 'login'; showUserAuthModal.value = true; return; }
+                    if (favoriteBusy.value || !selectedCard.value) return;
+                    if (!favoriteReady) { await refreshFavorite(); return; }
+                    const request = ++favoriteRequest;
+                    favoriteBusy.value = true;
+                    try {
+                        const id = selectedCard.value.id;
+                        const data = await favoriteApi('/' + encodeURIComponent(id), favoriteActive.value ? 'DELETE' : 'PUT');
+                        applyCardMetrics(id, data);
+                        if (request !== favoriteRequest) return;
+                        favoriteActive.value = data.favorite;
+                        showToast(data.favorite ? '已收藏，新版过审后会提醒你' : '已取消收藏', 'success');
+                    } catch (err) {
+                        if (request === favoriteRequest) { favoriteReady = false; showToast(err.message, 'error'); }
+                    } finally {
+                        if (request === favoriteRequest) favoriteBusy.value = false;
+                    }
+                };
                 const followBusy = ref(false);
                 const isSelf = (userId) => Boolean(currentUser.value) && currentUser.value.id === Number(userId);
                 const toggleFollow = async (authorId, following) => {
@@ -5669,18 +5753,10 @@
                 };
 
                 const previewCard = async (card) => {
-                    discoveryHistory.open(card);
                     personalityExpanded.value = false;
-                    const thumbnailReady = isCardThumbnailReady(card);
-                    const requestId = thumbnailReady ? ++previewOpenRequestId : startPreviewOpening(card);
-                    if (thumbnailReady) stopPreviewOpening({ cancelPending: false });
-                    const bgImage = document.getElementById('mobile-bg-img');
-                    if (bgImage) {
-                        bgImage.style.opacity = '0';
-                        bgImage.style.filter = 'none';
-                        bgImage.style.transform = 'scale(1) translateZ(0)';
-                        delete bgImage.dataset.fallback;
-                    }
+                    const openImmediately = windowWidth.value < 768 || isCardThumbnailReady(card);
+                    const requestId = openImmediately ? ++previewOpenRequestId : startPreviewOpening(card);
+                    if (openImmediately) stopPreviewOpening({ cancelPending: false });
 
                     const lightweightPreview = buildPreviewCardModel(card);
                     selectedCard.value = lightweightPreview;
@@ -5688,7 +5764,7 @@
                     selectedCardDetailCardId.value = card.id;
                     selectedCardDetailLoading.value = !card._display?.detail_ready && !card.data;
 
-                    preparePreviewAsset(lightweightPreview, { waitForLoad: !thumbnailReady }).then(() => {
+                    preparePreviewAsset(lightweightPreview, { waitForLoad: !openImmediately }).then(() => {
                         if (requestId === previewOpenRequestId) stopPreviewOpening({ cancelPending: false });
                     }).catch((error) => {
                         console.error('Prepare preview asset error:', error);
@@ -6928,7 +7004,6 @@
                 const showTagLibrary = ref(false);
 
                 // ============== Pagination ==============
-                const PAGE_SIZE = 12;
                 const currentPage = ref(1);
                 const pendingCardPage = ref(null);
                 const jumpPageInput = ref('');
@@ -6937,10 +7012,10 @@
                     return contentSection.value === 'uitemplates' ? uiTemplatesTotal.value : cardCatalogTotal.value;
                 });
 
-                const totalPages = computed(() => Math.ceil(currentListLength.value / PAGE_SIZE));
+                const totalPages = computed(() => Math.ceil(currentListLength.value / pageSize.value));
 
-                const pagedCards = computed(() => filteredCards.value.slice(0, PAGE_SIZE));
-                const pagedUiTemplates = computed(() => filteredUiTemplates.value.slice(0, PAGE_SIZE));
+                const pagedCards = computed(() => filteredCards.value.slice(0, pageSize.value));
+                const pagedUiTemplates = computed(() => filteredUiTemplates.value.slice(0, pageSize.value));
 
                 const pageNumbers = computed(() => {
                     const total = totalPages.value;
@@ -7167,6 +7242,7 @@
                     ? CARD_AUDIENCES.find(option => option.value === (selectedCard.value?.audience || 'general'))?.label || ''
                     : '');
                 provide('cardDetail', {
+                    favoriteActive, favoriteBusy, toggleFavorite,
                     selectedCard, previewAsset, personalityExpanded, selectedCardDetailLoading, selectedCardDetailError,
                     renderMarkdown, renderUiTemplatePreview, cardAudienceLabel, openAuthor, isSelf, followBusy, toggleFollow, authorHueStyle
                 });
@@ -7192,6 +7268,7 @@
                     isDiscoveryList, discoveryGenres, discoveryGenre, shuffleDiscovery, blockRules, blockedTags, blockDialog, openBlockSettings,
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
+                    openFavorites, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
                     showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox,
                     requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
@@ -7208,8 +7285,8 @@
                     previewOpening, stopPreviewOpening, closeSelectedCard,
                     toasts, currentTab, contentSection, myUploadedIds, popularTags, visiblePopularTags, showPopularTagsToggle, modalPopularTags, searchTag,
                     isUiTemplateCard, uiTemplateCardsCount, emptyStateTitle, emptyStateDescription, emptyStateActionLabel, showEmptyStateAction, uploadButtonLabel,
-                    formatTemplateVariableBadge, formatCardUiVariableBadge,
-                    handleMobileScroll, windowWidth,
+                    formatTemplateVariableBadge, formatCardUiVariableBadge, cardMetricsLabel,
+                    windowWidth,
                     isAdmin, canModerate, handleLogoClick, handleAdminLogout, renderMarkdown, renderAnnouncementMarkdown, rulesDialog, openRecommendationRules, onAnnouncementLink, renderCardPreview, renderUiTemplatePreview,
                     showAdminLogin, adminLoginForm, adminLoginError, handleAdminLogin,
                     downloadCredits, computeHeat,
@@ -7232,7 +7309,7 @@
                     // Visit Tracking
                     totalVisits,
                     tagsExpanded, showTagLibrary, allTags, visibleTagLibrary, tagLibraryLoadSentinel, tagLibraryDisplayTotal, tagLibraryLoading,
-                    PAGE_SIZE, currentPage, totalPages, pageNumbers, currentListLength, goToPage, jumpPageInput, jumpToPage
+                    pageSize, currentPage, totalPages, pageNumbers, currentListLength, goToPage, jumpPageInput, jumpToPage
                 };
             }
         });

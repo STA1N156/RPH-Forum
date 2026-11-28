@@ -413,6 +413,7 @@ function initDatabase() {
     try { db.exec('ALTER TABLE character_cards ADD COLUMN data_hash TEXT'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE character_cards ADD COLUMN detail_preview TEXT'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE character_cards ADD COLUMN has_ui_templates INTEGER'); } catch (e) { /* column exists */ }
+    try { db.exec('ALTER TABLE character_cards ADD COLUMN worldbook_entry_count INTEGER'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE character_cards ADD COLUMN ui_template_count INTEGER'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE character_cards ADD COLUMN ui_template_variable_count INTEGER'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE character_cards ADD COLUMN likes_count INTEGER DEFAULT 0'); } catch (e) { /* column exists */ }
@@ -451,6 +452,16 @@ function initDatabase() {
             FOREIGN KEY (author_user_id) REFERENCES users(id) ON DELETE CASCADE
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS idx_author_follows_author ON author_follows(author_user_id);
+        CREATE TABLE IF NOT EXISTS card_favorites (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            card_id TEXT NOT NULL REFERENCES character_cards(id) ON DELETE CASCADE,
+            last_revision TEXT,
+            unread_approval TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (user_id, card_id)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS idx_card_favorites_card ON card_favorites(card_id);
+        CREATE INDEX IF NOT EXISTS idx_card_favorites_shelf ON card_favorites(user_id, created_at DESC, card_id);
         CREATE TABLE IF NOT EXISTS user_avatars (
             user_id INTEGER PRIMARY KEY,
             mime_type TEXT NOT NULL,
@@ -729,6 +740,7 @@ function initDatabase() {
                 FOREIGN KEY (id) REFERENCES character_cards(id) ON DELETE CASCADE
             ) WITHOUT ROWID;
         `);
+        try { db.exec("ALTER TABLE character_card_catalog ADD COLUMN worldbook_entry_count INTEGER"); } catch (e) { /* column exists */ }
         try { db.exec("ALTER TABLE character_card_catalog ADD COLUMN audience TEXT NOT NULL DEFAULT 'general'"); } catch (e) { /* column exists */ }
         db.exec(`
             DROP INDEX IF EXISTS idx_card_catalog_review_updated;
@@ -757,14 +769,14 @@ function initDatabase() {
                     uploader_user_id, created_at, latest_rank_at, updated_at, views_count,
                     is_featured, review_status, reviewed_at, rejection_reason,
                     uploader_ip_address, has_ui_templates, ui_template_count,
-                    ui_template_variable_count, audience
+                    ui_template_variable_count, worldbook_entry_count, audience
                 )
                 SELECT id, name, description, creator_notes,
                        LOWER(COALESCE(name, '') || CHAR(10) || COALESCE(description, '') || CHAR(10) || COALESCE(creator_notes, '')),
                        downloads_count, uploader_user_id, created_at, latest_rank_at,
                        updated_at, views_count, is_featured, review_status, reviewed_at,
                        rejection_reason, uploader_ip_address, has_ui_templates,
-                       ui_template_count, ui_template_variable_count, audience
+                       ui_template_count, ui_template_variable_count, worldbook_entry_count, audience
                   FROM character_cards WHERE id = NEW.id;
             END;
 
@@ -773,20 +785,20 @@ function initDatabase() {
                 uploader_user_id, created_at, latest_rank_at, updated_at, views_count,
                 is_featured, review_status, reviewed_at, rejection_reason,
                 uploader_ip_address, has_ui_templates, ui_template_count,
-                ui_template_variable_count, audience ON character_cards BEGIN
+                ui_template_variable_count, worldbook_entry_count, audience ON character_cards BEGIN
                 INSERT OR REPLACE INTO character_card_catalog (
                     id, name, description, creator_notes, search_text, downloads_count,
                     uploader_user_id, created_at, latest_rank_at, updated_at, views_count,
                     is_featured, review_status, reviewed_at, rejection_reason,
                     uploader_ip_address, has_ui_templates, ui_template_count,
-                    ui_template_variable_count, audience
+                    ui_template_variable_count, worldbook_entry_count, audience
                 )
                 SELECT id, name, description, creator_notes,
                        LOWER(COALESCE(name, '') || CHAR(10) || COALESCE(description, '') || CHAR(10) || COALESCE(creator_notes, '')),
                        downloads_count, uploader_user_id, created_at, latest_rank_at,
                        updated_at, views_count, is_featured, review_status, reviewed_at,
                        rejection_reason, uploader_ip_address, has_ui_templates,
-                       ui_template_count, ui_template_variable_count, audience
+                       ui_template_count, ui_template_variable_count, worldbook_entry_count, audience
                   FROM character_cards WHERE id = NEW.id;
             END;
         `);
@@ -801,14 +813,14 @@ function initDatabase() {
                         uploader_user_id, created_at, latest_rank_at, updated_at, views_count,
                         is_featured, review_status, reviewed_at, rejection_reason,
                         uploader_ip_address, has_ui_templates, ui_template_count,
-                        ui_template_variable_count, audience
+                        ui_template_variable_count, worldbook_entry_count, audience
                     )
                     SELECT id, name, description, creator_notes,
                            LOWER(COALESCE(name, '') || CHAR(10) || COALESCE(description, '') || CHAR(10) || COALESCE(creator_notes, '')),
                            downloads_count, uploader_user_id, created_at, latest_rank_at,
                            updated_at, views_count, is_featured, review_status, reviewed_at,
                            rejection_reason, uploader_ip_address, has_ui_templates,
-                           ui_template_count, ui_template_variable_count, audience
+                           ui_template_count, ui_template_variable_count, worldbook_entry_count, audience
                       FROM character_cards
                 `).run();
                 db.prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
