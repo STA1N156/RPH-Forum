@@ -820,6 +820,11 @@ function initDatabase() {
     }
 
     db.exec(`
+        CREATE TABLE IF NOT EXISTS submission_pauses (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            scope TEXT NOT NULL CHECK (scope IN ('upload','request')), until_ms INTEGER NOT NULL,
+            PRIMARY KEY (user_id, scope)
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS card_submission_requests (
             id INTEGER PRIMARY KEY,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

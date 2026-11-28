@@ -1,0 +1,13 @@
+.rejection-dialog { margin: auto; width: min(25rem, calc(100% - 2rem)); padding: 20px; border: 1px solid var(--c-border,#ddd); border-radius: 12px; color: var(--c-text,#202126); background: var(--c-surface,#fff); }
+.rejection-dialog::backdrop { background: rgb(20 20 30 / .5); }
+.rejection-dialog form, .rejection-dialog label { display: grid; gap: 6px; }
+.rejection-dialog form { gap: 16px; }
+.rejection-dialog h2 { font-size: 18px; font-weight: 650; overflow-wrap: anywhere; }
+.rejection-dialog label, .rejection-dialog button { font-size: 14px; }
+.rejection-dialog textarea, .rejection-dialog input[type=number] { padding: 7px; border: 1px solid var(--c-border-strong,#aaa); border-radius: 5px; background: inherit; color: inherit; }
+.rejection-dialog input[type=number] { width: 7em; }
+.rejection-dialog .rejection-toggle, .rejection-dialog footer { display: flex; align-items: center; gap: 8px; }
+.rejection-dialog [hidden] { display: none; }
+.rejection-dialog footer { justify-content: flex-end; }
+.rejection-dialog button { padding: 7px 12px; border-radius: 6px; background: var(--c-raised,#eee); }
+.rejection-dialog button[type=submit] { background: #a13434; color: white; }

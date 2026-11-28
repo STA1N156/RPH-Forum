@@ -11,6 +11,8 @@
     <title>万相广场</title>
     <meta name="description" content="发现、分享与收藏角色卡和 UI 模板。">
     <link rel="stylesheet" href="/app.css?v=20261011-tags">
+    <link rel="stylesheet" href="/rejection-dialog.css">
+    <script src="/rejection-dialog.js"></script>
     <script src="/vue.global.js"></script>
     <script src="/discovery-history.js"></script>
     <!-- Local API backend replaces Supabase -->
@@ -334,6 +336,7 @@
                         </button>
                         <!-- Dropdown -->
                         <div v-if="showUserMenu" class="user-menu absolute right-0 top-full mt-2 bg-white z-50 animate-scale-in">
+                            <button v-if="canModerate" @click="openQuotaInbox" class="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">补档申请审核</button>
                             <button @click="canModerate && (contentSection = 'all'); currentTab = 'mine'; showUserMenu = false" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
                                 <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
                                 {{ canModerate ? '审核队列' : '我的卡片' }}
@@ -456,6 +459,22 @@
         </main>
         <!-- Main Content -->
         <main v-else class="site-main flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full">
+            <details ref="archiveInbox" id="archive-inbox" v-if="currentTab === 'mine' && canModerate && contentSection === 'all'" class="quota-inbox" @toggle="$event.currentTarget.open && loadQuotaInbox()">
+                <summary>补档申请审核</summary>
+                <button type="button" @click="loadQuotaInbox" :disabled="inboxLoading">刷新申请</button>
+                <p v-if="inboxLoading">正在读取…</p>
+                <p v-else-if="inboxError" role="alert">{{ inboxError }}</p>
+                <p v-else-if="!quotaInbox.length">本周没有待处理的补档申请。</p>
+                <article v-for="row in quotaInbox" :key="row.id">
+                    <strong>{{ row.username }} · 申请 {{ row.requested }} 张</strong>
+                    <p>{{ row.reason }}</p>
+                    <form @submit.prevent="reviewQuotaRequest(row, 'approved')">
+                        <label>批准张数<input type="number" v-model.number="row.amount" min="1" :max="row.requested" required></label>
+                        <button type="submit" :disabled="row.busy">批准</button>
+                        <button type="button" @click="reviewQuotaRequest(row, 'rejected')" :disabled="row.busy">退回</button>
+                    </form>
+                </article>
+            </details>
             <!-- Credits Banner (Only in Mine Tab) -->
             <div v-if="currentTab === 'mine'" class="credits-banner mb-6 p-4 sm:p-5 animate-fade-in relative overflow-hidden">
                 <div class="absolute right-0 top-0 w-32 h-32 bg-blue-50 rounded-full -mr-10 -mt-10 blur-2xl opacity-60 group-hover:opacity-100 transition-opacity duration-500"></div>
@@ -682,22 +701,6 @@
                 </div>
             </div>
 
-            <details v-if="currentTab === 'mine' && canModerate && contentSection === 'all'" class="quota-inbox" @toggle="$event.currentTarget.open && loadQuotaInbox()">
-                <summary>补档申请</summary>
-                <button type="button" @click="loadQuotaInbox" :disabled="inboxLoading">刷新申请</button>
-                <p v-if="inboxLoading">正在读取…</p>
-                <p v-else-if="inboxError" role="alert">{{ inboxError }}</p>
-                <p v-else-if="!quotaInbox.length">本周没有待处理的补档申请。</p>
-                <article v-for="row in quotaInbox" :key="row.id">
-                    <strong>{{ row.username }} · 申请 {{ row.requested }} 张</strong>
-                    <p>{{ row.reason }}</p>
-                    <form @submit.prevent="reviewQuotaRequest(row, 'approved')">
-                        <label>批准张数<input type="number" v-model.number="row.amount" min="1" :max="row.requested" required></label>
-                        <button type="submit" :disabled="row.busy">批准</button>
-                        <button type="button" @click="reviewQuotaRequest(row, 'rejected')" :disabled="row.busy">退回</button>
-                    </form>
-                </article>
-            </details>
             <!-- Loading State: grey tiles shaped like the real ones until the page arrives -->
             <div v-if="loading" class="forum-card-list" role="status" aria-label="正在加载">
                 <div v-for="n in PAGE_SIZE" :key="n" class="skeleton-card" :class="{ 'is-template': contentSection === 'uitemplates' }" aria-hidden="true">
@@ -1213,12 +1216,14 @@
                     <div v-if="contentSection !== 'uitemplates' && isLoggedIn" class="submission-quota" aria-live="polite">
                         <div><strong>本周已发新卡</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
                         <p><template v-if="submissionQuota?.extra">含 {{ submissionQuota.extra }} 张补档名额。</template>{{ quotaFull ? '本周名额已用完。' : '' }}周一 00:00（北京时间）重置。修改或重提原卡不占名额。</p>
+                        <p v-if="submissionQuota?.upload_paused_until" role="status">新卡投稿已暂停，{{ formatPauseEnd(submissionQuota.upload_paused_until) }} 恢复。原卡仍可修改并重新送审。</p>
+                        <p v-if="submissionQuota?.request_paused_until" role="status">补档申请已暂停，{{ formatPauseEnd(submissionQuota.request_paused_until) }} 恢复。</p>
                         <template v-if="submissionQuota?.request">
                             <p v-if="submissionQuota.request.status === 'pending'">已申请补档 {{ submissionQuota.request.requested }} 张，等待审核。</p>
                             <p v-else-if="submissionQuota.request.status === 'approved'">上次申请已批准 {{ submissionQuota.request.granted }} 张。</p>
                             <p v-else>补档申请已退回：{{ submissionQuota.request.reply }}</p>
                         </template>
-                        <details v-if="quotaFull && submissionQuota?.request?.status !== 'pending'" class="quota-apply">
+                        <details v-if="quotaFull && !submissionQuota?.request_paused_until && submissionQuota?.request?.status !== 'pending'" class="quota-apply">
                             <summary>申请补档名额</summary>
                             <form @submit.prevent="submitQuotaRequest">
                                 <label>申请数量<input type="number" v-model.number="requestCount" min="1" step="1" required></label>
@@ -1277,7 +1282,7 @@
                         </div>
                     </div>
 
-                    <div v-else-if="quotaFull" class="quota-full-action">
+                    <div v-else-if="quotaFull || submissionQuota?.upload_paused_until" class="quota-full-action">
                         <button @click="showUploadModal = false; currentTab = 'mine'">查看我的作品</button>
                     </div>
                     <div v-else-if="!uploadingCard"
@@ -4916,6 +4921,8 @@
                 const latestLabel = computed(() => currentTab.value === 'all' && contentSection.value === 'all' ? '最新过审' : '最新上传');
                 const submissionQuota = ref(null);
                 const quotaError = ref(false);
+                const pauseDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'medium' });
+                const formatPauseEnd = ms => pauseDate.format(ms) + '（北京时间）';
                 const quotaFull = computed(() => isLoggedIn.value && submissionQuota.value && submissionQuota.value.used >= submissionQuota.value.limit);
                 let quotaRequest = 0;
                 let quotaTimer;
@@ -4931,7 +4938,8 @@
                         const data = await response.json();
                         if (request !== quotaRequest) return;
                         submissionQuota.value = data;
-                        const untilReset = Math.max(1000, Date.parse(data.resets_at) - Date.now() + 250);
+                        const nextChange = Math.min(Date.parse(data.resets_at), data.upload_paused_until || Infinity, data.request_paused_until || Infinity);
+                        const untilReset = Math.max(1000, nextChange - Date.now() + 250);
                         quotaTimer = setTimeout(refreshQuota, data.request?.status === 'pending' ? Math.min(30000, untilReset) : untilReset);
                     } catch { if (request === quotaRequest) quotaError.value = true; }
                 };
@@ -4953,6 +4961,21 @@
                     } catch (err) { showToast(err.message || '提交失败', 'error'); }
                     finally { requestBusy.value = false; refreshQuota(); }
                 };
+                const archiveInbox = ref(null);
+                const openQuotaInbox = async () => {
+                    showUserMenu.value = false;
+                    contentSection.value = 'all';
+                    currentTab.value = 'mine';
+                    await nextTick();
+                    if (archiveInbox.value) {
+                        archiveInbox.value.open = true;
+                        archiveInbox.value.querySelector('summary').focus();
+                        archiveInbox.value.scrollIntoView({ block: 'nearest' });
+                    }
+                };
+                if (new URLSearchParams(location.search).get('review') === 'archives') {
+                    const stop = watch(canModerate, allowed => { if (allowed) { stop(); openQuotaInbox(); } });
+                }
                 const quotaInbox = ref([]), inboxError = ref(''), inboxLoading = ref(false);
                 let inboxRequest = 0;
                 const loadQuotaInbox = async () => {
@@ -4969,13 +4992,13 @@
                 watch([userToken, canModerate], () => { ++inboxRequest; quotaInbox.value = []; inboxError.value = ''; inboxLoading.value = false; });
                 const reviewQuotaRequest = async (row, status) => {
                     if (row.busy) return;
-                    const reply = status === 'rejected' ? prompt('请填写退回原因，作者会在上传窗口看到。')?.trim() : '';
-                    if (status === 'rejected' && !reply) return;
+                    const decision = status === 'rejected' ? await askForRejection('request', row.username) : {};
+                    if (!decision) return;
                     row.busy = true;
                     try {
                         const resp = await fetch(API_BASE + '/api/moderation/submission-requests/' + row.id, {
                             method: 'PUT', headers: moderationAuthHeaders(),
-                            body: JSON.stringify({ status, granted: row.amount, reply })
+                            body: JSON.stringify({ status, granted: row.amount, reply: decision.reason, pause_hours: decision.pause_hours })
                         });
                         const data = await resp.json();
                         if (!resp.ok) throw new Error(data.error || '审核失败');
@@ -5197,7 +5220,10 @@
                         });
                         if (!resp.ok) {
                             const errData = await resp.json().catch(() => null);
-                            if (errData?.quota) submissionQuota.value = errData.quota;
+                            if (errData?.quota) {
+                                submissionQuota.value = errData.quota;
+                                if (errData.quota.upload_paused_until) await refreshQuota();
+                            }
                             throw new Error(errData?.error || '上传失败');
                         }
                         const data = await resp.json();
@@ -5288,18 +5314,13 @@
 
                 const reviewCard = async (card, status) => {
                     if (!canModerate.value || !card) return;
-                    let reason = '';
-                    if (status === 'rejected') {
-                        // The author reads the reason, so it has to say something; cancelling leaves the card as it is.
-                        reason = (prompt('请输入拒绝原因（至少 10 个字，作者会看到）：') || '').trim();
-                        if (!reason) return;
-                        if ([...reason].length < 10) return showToast('拒绝原因至少写 10 个字', 'warning');
-                    }
+                    const decision = status === 'rejected' ? await askForRejection('card', card.name) : {};
+                    if (!decision) return;
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/cards/' + card.id + '/review', {
                             method: 'PUT',
                             headers: moderationAuthHeaders(),
-                            body: JSON.stringify({ status, reason })
+                            body: JSON.stringify({ status, ...decision })
                         });
                         const data = await resp.json().catch(() => ({}));
                         if (!resp.ok) throw new Error(data.error || '审核失败');
@@ -7147,7 +7168,7 @@
                     isDiscoveryList, discoveryGenres, discoveryGenre, shuffleDiscovery, blockRules, blockedTags, blockDialog, openBlockSettings,
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
-                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
+                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox,
                     requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,

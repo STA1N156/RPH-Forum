@@ -5631,13 +5631,29 @@ function submissionWeekStart(now) {
     local.setUTCDate(local.getUTCDate() - (local.getUTCDay() + 6) % 7);
     return (local.getTime() - 8 * 3600000) / 1000;
 }
+// Return null for unsupported inputs. Older review clients omit pause_hours.
+function reviewPauseHours(body, status) {
+    const hours = body.pause_hours === undefined ? 0 : body.pause_hours;
+    if (!Number.isSafeInteger(hours) || hours < 0 || (hours && status !== 'rejected')) return null;
+    return Number.isFinite(new Date(Date.now() + hours * 3600000).getTime()) ? hours : null;
+}
+function applySubmissionPause(userId, scope, hours, now) {
+    if (!hours) return;
+    db.prepare(`INSERT INTO submission_pauses(user_id,scope,until_ms) VALUES(?,?,?)
+        ON CONFLICT(user_id,scope) DO UPDATE SET until_ms=MAX(until_ms,excluded.until_ms)`)
+        .run(userId, scope, now + hours * 3600000);
+}
+
 function cardSubmissionQuota(userId, now = Date.now()) {
     const start = submissionWeekStart(now);
     const { used } = db.prepare('SELECT COUNT(*) AS used FROM card_submissions WHERE user_id = ? AND submitted_at >= ? AND submitted_at < ?')
         .get(userId, start, start + 604800);
     const { extra } = db.prepare(`SELECT COALESCE(SUM(granted), 0) AS extra FROM card_submission_requests
         WHERE user_id = ? AND week_start = ? AND status = 'approved'`).get(userId, start);
-    return { used, extra, limit: WEEKLY_CARD_LIMIT + extra, resets_at: new Date((start + 604800) * 1000).toISOString() };
+    const pauses = db.prepare(`SELECT MAX(CASE WHEN scope='upload' THEN until_ms END) AS upload_paused_until,
+        MAX(CASE WHEN scope='request' THEN until_ms END) AS request_paused_until
+        FROM submission_pauses WHERE user_id=? AND until_ms>?`).get(userId, now);
+    return { used, extra, limit: WEEKLY_CARD_LIMIT + extra, resets_at: new Date((start + 604800) * 1000).toISOString(), ...pauses };
 }
 
 function authorQuota(userId, now) {
@@ -5658,13 +5674,14 @@ app.post('/api/user/submission-requests', authenticateUser, (req, res) => {
     const result = db.transaction(() => {
         const now = Date.now();
         const quota = authorQuota(userId, now);
+        if (quota.request_paused_until) return { error: '暂时无法申请补档', request_paused_until: quota.request_paused_until };
         if (quota.used < quota.limit) return { error: '当前仍有可用名额' };
         if (quota.request?.status === 'pending') return { error: '已有补档申请等待审核' };
         db.prepare('INSERT INTO card_submission_requests (user_id, week_start, requested, reason) VALUES (?, ?, ?, ?)')
             .run(userId, submissionWeekStart(now), requested, reason.trim());
         return authorQuota(userId, now);
     }).immediate();
-    res.status(result.error ? 409 : 201).json(result);
+    res.status(result.request_paused_until ? 429 : result.error ? 409 : 201).json(result);
 });
 
 app.get('/api/moderation/submission-requests', requireModeration, (req, res) => {
@@ -5676,6 +5693,8 @@ app.get('/api/moderation/submission-requests', requireModeration, (req, res) => 
 
 app.put('/api/moderation/submission-requests/:id', requireModeration, (req, res) => {
     const { status, granted, reply = '' } = req.body || {};
+    const pauseHours = reviewPauseHours(req.body || {}, status);
+    if (pauseHours === null) return res.status(400).json({ error: '暂停时长无效' });
     if (!['approved', 'rejected'].includes(status) || typeof reply !== 'string' || reply.length > 500 ||
         (status === 'rejected' && !reply.trim()) ||
         (status === 'approved' && (!Number.isSafeInteger(granted) || granted < 1))) {
@@ -5697,6 +5716,9 @@ app.put('/api/moderation/submission-requests/:id', requireModeration, (req, res)
         db.prepare(`UPDATE card_submission_requests SET status = ?, granted = ?, reply = ?,
             reviewer_type = ?, reviewer_id = ?, reviewed_at = unixepoch() WHERE id = ?`)
             .run(status, amount, reply.trim(), actor.reviewerType, actor.userId, row.id);
+        applySubmissionPause(row.user_id, 'request', pauseHours, now);
+        if (pauseHours) logOperation({ ...actor, action: 'pause_archive_requests', targetType: 'user',
+            targetId: String(row.user_id), ip: getRequestIp(req), details: { request_id: row.id, hours: pauseHours, reason: reply.trim() } });
         return [200, { status, granted: amount }];
     }).immediate();
     res.status(result[0]).json(result[1]);
@@ -5761,7 +5783,7 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
         const createCard = db.transaction(() => {
             if (req.user) {
                 const quota = cardSubmissionQuota(req.user.id, Date.parse(now));
-                if (quota.used >= quota.limit) return authorQuota(req.user.id, Date.parse(now));
+                if (quota.upload_paused_until || quota.used >= quota.limit) return authorQuota(req.user.id, Date.parse(now));
                 db.prepare('INSERT INTO card_submissions (card_id, user_id, submitted_at) VALUES (?, ?, unixepoch(?))')
                     .run(id, req.user.id, now);
             }
@@ -5789,7 +5811,10 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
             }
             throw err;
         }
-        if (fullQuota) return res.status(429).json({ error: '本周新卡名额已用完，仍可修改原卡并重新提交。', quota: fullQuota });
+        if (fullQuota) return res.status(429).json({
+            error: fullQuota.upload_paused_until ? '新卡投稿已暂停，仍可修改原卡并重新提交。' : '本周新卡名额已用完，仍可修改原卡并重新提交。',
+            quota: fullQuota
+        });
 
         const card = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(id);
         attachCardDetailPreview(card);
@@ -7203,6 +7228,8 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
     try {
         const { id } = req.params;
         const status = String(req.body.status || '').trim();
+        const pauseHours = reviewPauseHours(req.body, status);
+        if (pauseHours === null) return res.status(400).json({ error: '暂停时长无效' });
         const reason = String(req.body.reason || '').trim().slice(0, 500);
         if (!['approved', 'rejected'].includes(status)) {
             return res.status(400).json({ error: '审核状态无效' });
@@ -7212,7 +7239,7 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
         }
 
         const card = db.prepare(
-            `SELECT cc.id, cc.name, cc.uploader_user_id, cc.review_status,
+            `SELECT cc.id, cc.name, cc.uploader_user_id, cc.review_status, cc.reviewed_at,
                     u.username, u.email, u.email_verified
              FROM character_cards cc
              LEFT JOIN users u ON cc.uploader_user_id = u.id
@@ -7223,17 +7250,21 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
             return res.status(400).json({ error: '无收益专区角色卡无需审核' });
         }
 
+        if (pauseHours && !card.uploader_user_id) return res.status(400).json({ error: '该卡没有关联作者，无法暂停投稿' });
+        if (pauseHours && card.review_status === 'rejected') return res.status(409).json({ error: '这张卡已被退回' });
         // A retried approval must not change the original approval time or send rewards again.
         if (status === 'approved' && card.review_status === status) {
             return res.json({ success: true, card: { id, review_status: status } });
         }
         const now = new Date().toISOString();
         const reviewAndReward = db.transaction(() => {
-            db.prepare(
+            const change = db.prepare(
                 `UPDATE character_cards
                  SET review_status = ?, reviewed_by_admin_id = ?, reviewed_at = ?, rejection_reason = ?
-                 WHERE id = ?`
-            ).run(status, req.admin?.id || null, now, status === 'rejected' ? reason : null, id);
+                 WHERE id = ? AND review_status = ? AND reviewed_at IS ?`
+            ).run(status, req.admin?.id || null, now, status === 'rejected' ? reason : null, id, card.review_status, card.reviewed_at);
+            if (!change.changes) return false;
+            applySubmissionPause(card.uploader_user_id, 'upload', pauseHours, Date.parse(now));
 
             if (status === 'approved') recommendations.approve(db, id, now);
             if (status === 'approved' && card.review_status !== 'approved' && card.uploader_user_id) {
@@ -7242,8 +7273,9 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
             if (status !== 'approved' && card.review_status === 'approved' && card.uploader_user_id) {
                 db.prepare('UPDATE users SET download_credits = MAX(0, download_credits - 3) WHERE id = ?').run(card.uploader_user_id);
             }
+            return true;
         });
-        reviewAndReward();
+        if (!reviewAndReward.immediate()) return res.status(409).json({ error: '审核状态已变更，请刷新后再操作' });
         if (status === 'approved' && card.review_status !== 'approved') announceCardToFollowers(id);
 
         clearCardImageCaches(id);
@@ -7266,6 +7298,7 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
             ip: getRequestIp(req),
             details: {
                 name: card.name,
+                pause_hours: pauseHours || undefined,
                 reason: status === 'rejected' ? reason : undefined,
                 reviewer_type: actor.reviewerType,
                 reviewer_id: actor.userId,
