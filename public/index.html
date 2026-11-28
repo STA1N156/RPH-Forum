@@ -12,6 +12,7 @@
     <meta name="description" content="发现、分享与收藏角色卡和 UI 模板。">
     <link rel="stylesheet" href="/app.css?v=20261011-tags">
     <script src="/vue.global.js"></script>
+    <script src="/discovery-history.js"></script>
     <!-- Local API backend replaces Supabase -->
     <script src="/marked.min.js"></script>
     <script src="/purify.min.js"></script>
@@ -798,7 +799,7 @@
                         </div>
                     </div>
 
-                    <div v-if="contentSection !== 'uitemplates'" v-for="card in pagedCards" :key="card.id"
+                    <div v-if="contentSection !== 'uitemplates'" v-for="card in pagedCards" :key="card.id" v-recommendation-impression="card"
                          @click="isR18Card(card) && !r18Confirmed ? showR18Disclaimer() : previewCard(card)"
                          class="content-card group relative flex bg-white rounded-3xl border border-gray-100 shadow-sm hover:shadow-lg hover:shadow-primary-500/5 transition-all duration-300 cursor-pointer hover:border-primary-100 min-h-[12rem] sm:min-h-[16rem] h-auto overflow-hidden">
                     
@@ -891,6 +892,7 @@
 
                         <!-- Heat & Comment counts -->
                         <div class="card-stats mt-auto pt-2 flex items-center justify-end">
+                            <span v-if="isDiscoveryList && cardSort === 'random' && card.recommendation_reason" class="mr-auto truncate text-xs text-gray-500">{{ card.recommendation_reason }}</span>
                             <span class="flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-bold text-gray-400">
                                 <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path></svg>
                                 <span>{{ card.comment_count || 0 }}</span>
@@ -2253,7 +2255,11 @@
                 const discoveryGenre = ref('');
                 const newSeed = () => Math.floor(Math.random() * 2147483647);
                 const discoverySeed = ref(newSeed());
-                const shuffleDiscovery = () => { discoverySeed.value = (discoverySeed.value + 1 + newSeed()) % 2147483647; };
+                let discoveryHistoryQuery = discoveryHistory.snapshot();
+                const shuffleDiscovery = () => {
+                    discoveryHistoryQuery = discoveryHistory.snapshot(cards.value);
+                    discoverySeed.value = (discoverySeed.value + 1 + newSeed()) % 2147483647;
+                };
                 const blockRules = [
                     { tag: 'R18', detail: '作品已有 R18 分级，可能涉及性、暴力或黑暗内容。' },
                 ];
@@ -3788,7 +3794,10 @@
                     if (requestedAudience) params.set('audience', requestedAudience);
                     if (isDiscoveryList.value) {
                         applyDiscoveryFilters(params);
-                        if (requestedSort === 'random') params.set('seed', String(discoverySeed.value));
+                        if (requestedSort === 'random') {
+                            params.set('seed', String(discoverySeed.value));
+                            for (const [key,value] of Object.entries(discoveryHistoryQuery)) params.set(key,value);
+                        }
                     }
                     const queryKey = JSON.stringify(['cards', requestedScope, requestedSort, requestedZone, requestedAudience, requestedQuery, requestedTag, requestedMine, requestedAuthor, params.get('genre'), params.get('blocked'), params.get('seed')]);
                     const cached = !force ? getFreshCatalogPage(cardPageCache, queryKey, requestedPage) : null;
@@ -5533,6 +5542,7 @@
                 };
 
                 const previewCard = async (card) => {
+                    discoveryHistory.open(card);
                     personalityExpanded.value = false;
                     const thumbnailReady = isCardThumbnailReady(card);
                     const requestId = thumbnailReady ? ++previewOpenRequestId : startPreviewOpening(card);
@@ -7101,6 +7111,7 @@
                 target.closest('.content-card')?.setAttribute('data-title-lines', String(lines));
             }))
             : null;
+        app.directive('recommendation-impression', discoveryHistory.directive);
         app.directive('title-lines', {
             mounted: element => titleLineObserver?.observe(element),
             unmounted: element => titleLineObserver?.unobserve(element)

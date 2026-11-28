@@ -28,6 +28,8 @@ const PORT = parseInt(process.env.PORT) || 9191;
 const HOST = process.env.HOST || '0.0.0.0';
 const SERVER_DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const discoveryPreview = process.env.DISCOVERY_PREVIEW_FILE && HOST === '127.0.0.1'
+    ? require('./discovery-preview')(process.env.DISCOVERY_PREVIEW_FILE) : null;
 const TRUST_PROXY_SETTING = process.env.TRUST_PROXY === 'false'
     ? false
     : (process.env.TRUST_PROXY === 'true' || !process.env.TRUST_PROXY ? true : process.env.TRUST_PROXY);
@@ -313,7 +315,7 @@ app.use((req, res, next) => {
 
 const htmlAssetCache = new Map();
 const publicAssetCache = new Map();
-const CACHED_PUBLIC_ASSETS = new Set(['app.css', 'modern.css', 'theme.js', 'vue.global.js', 'marked.min.js', 'purify.min.js']);
+const CACHED_PUBLIC_ASSETS = new Set(['app.css', 'modern.css', 'theme.js', 'discovery-history.js', 'vue.global.js', 'marked.min.js', 'purify.min.js']);
 
 // Precompressed copies; Brotli comes out about a fifth smaller than gzip on these text files.
 function compressAsset(body) {
@@ -3698,6 +3700,10 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
         }
         const from = `FROM character_card_catalog cc ${DISCOVERY_JOIN}`;
         const filtered = discovery.conditions.map(condition => ` AND ${condition}`).join('');
+        if (discoveryPreview && req.query.sort === 'random') {
+            reviewedWhere += ' AND cc.id IN (SELECT value FROM json_each(?))';
+            params.push(discoveryPreview.publicIds);
+        }
         const reviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE ${reviewedWhere}${filtered}`, [...params, ...discovery.params]);
         const unreviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE review_status = 'unreviewed'${filtered}`, discovery.params);
         let templateWhere = "review_status = 'approved'";
@@ -3774,6 +3780,16 @@ app.get('/api/cards/tags', optionalUserAuth, async (req, res) => {
         res.status(500).json({ error: '获取标签失败' });
     }
 });
+
+if (discoveryPreview) {
+    app.post('/api/discovery/impressions', (req, res) => {
+        if (req.body?.version !== discoveryPreview.version || !Array.isArray(req.body.indices) || req.body.indices.length > 100) {
+            return res.sendStatus(400);
+        }
+        discoveryPreview.record(req.body.indices);
+        res.sendStatus(204);
+    });
+}
 
 app.get('/api/cards', optionalUserAuth, async (req, res) => {
     try {
@@ -3910,7 +3926,20 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             && (sortMode === 'latest' || sortMode === 'featured');
         const readGet = useFastLane ? sqliteReadPool.fastGet.bind(sqliteReadPool) : sqliteReadPool.get.bind(sqliteReadPool);
         const readAll = useFastLane ? sqliteReadPool.fastAll.bind(sqliteReadPool) : sqliteReadPool.all.bind(sqliteReadPool);
-        const totalQuery = idsOnly
+        let previewDeck = null;
+        let previewPage = [];
+        if (discoveryPreview && sortMode === 'random' && zone === 'reviewed' && !mineOnly && !authorId) {
+            const key = JSON.stringify([filterHash, seed, cardListCacheRevision, req.query.rv, req.query.seen, req.query.last, req.query.opened]);
+            const columns = 'cc.id, cc.creator_notes, cd.genre';
+            previewDeck = await discoveryPreview.deck(key, seed, req.query,
+                () => readAll(`SELECT ${columns} FROM character_card_catalog cc ${joinClause} ${whereClause}`, [...joinParams, ...params]),
+                ids => readAll(`SELECT ${columns} FROM character_card_catalog cc ${DISCOVERY_JOIN}
+                    WHERE cc.review_status = 'approved' AND cc.id IN (SELECT value FROM json_each(?))`, [JSON.stringify(ids)]));
+            res.set('Cache-Control', 'no-store');
+            if (idsOnly) return res.json(previewDeck.map(row => row.id));
+            previewPage = previewDeck.slice(offset, offset + limit);
+        }
+        const totalQuery = previewDeck ? Promise.resolve({count: previewDeck.length}) : idsOnly
             ? Promise.resolve({ count: 0 })
             : readGet(
                 `SELECT COUNT(*) AS count
@@ -3931,7 +3960,11 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
                     COALESCE(cc.ui_template_variable_count, 0) AS ui_template_variable_count,
                     ${commentCountSql} AS comment_count,
                     ${commentHeatCountSql} AS comment_heat_count`;
-        const cardsQuery = readAll(
+        const cardsQuery = previewDeck ? readAll(
+            `SELECT ${selectColumns} FROM json_each(?) page
+             JOIN character_card_catalog cc ON cc.id = page.value ${joinClause} ${whereClause}
+             ORDER BY CAST(page.key AS INTEGER)`, [JSON.stringify(previewPage.map(r => r.id)), ...joinParams, ...params]
+        ) : readAll(
             `SELECT ${selectColumns}
              FROM character_card_catalog cc
              ${joinClause}
@@ -3949,7 +3982,14 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             markPerf(req, 'cards-cache-store', { rows: ids.length, bytes: newCache.body.length, gzipBytes: newCache.gzipBody.length, idsOnly: true });
             return sendCardListCache(req, res, newCache);
         }
+        const reasons = new Map(previewPage.map(r => [r.id, r]));
         const cards = rawCards.map(card => {
+            if (previewDeck) {
+                const row = reasons.get(card.id);
+                card.recommendation_reason = row.reason;
+                card.recommendation_index = row.index;
+                card.recommendation_version = discoveryPreview.version;
+            }
             return sanitizeCharacterCardForClient(
                 attachUiTemplateSummary(card),
                 { viewer: { admin: req.admin, user: req.user } }
