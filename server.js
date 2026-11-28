@@ -5653,7 +5653,7 @@ app.get('/api/user/card-submission-quota', authenticateUser, (req, res) => {
 app.post('/api/user/submission-requests', authenticateUser, (req, res) => {
     const { requested, reason } = req.body || {};
     if (!Number.isSafeInteger(requested) || requested < 1 || typeof reason !== 'string' ||
-        !reason.trim() || reason.length > 500) return res.status(400).json({ error: '请填写补档张数和说明（最多 500 字）' });
+        !reason.trim() || reason.length > 500) return res.status(400).json({ error: '请填写申请数量和申请理由（理由最多 500 字）' });
     const userId = req.user.id;
     const result = db.transaction(() => {
         const now = Date.now();

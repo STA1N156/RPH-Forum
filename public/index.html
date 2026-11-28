@@ -1221,8 +1221,8 @@
                         <details v-if="quotaFull && submissionQuota?.request?.status !== 'pending'" class="quota-apply">
                             <summary>申请补档名额</summary>
                             <form @submit.prevent="submitQuotaRequest">
-                                <label>本周还需补档几张<input type="number" v-model.number="requestCount" min="1" step="1" required></label>
-                                <label>补档说明<textarea v-model.trim="requestReason" maxlength="500" required placeholder="要补哪些旧作？"></textarea></label>
+                                <label>申请数量<input type="number" v-model.number="requestCount" min="1" step="1" required></label>
+                                <label>申请理由<textarea v-model.trim="requestReason" maxlength="500" required></textarea></label>
                                 <button type="submit" :disabled="requestBusy">{{ requestBusy ? '提交中…' : '提交给审核员' }}</button>
                             </form>
                         </details>
