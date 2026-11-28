@@ -29,12 +29,25 @@ const HOST = process.env.HOST || '0.0.0.0';
 const SERVER_DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const recommendations = require('./recommendations');
-const releaseNotice = require('./release-notice.json');
-const publicReleaseNotice = {
-    version: releaseNotice.version,
-    title: releaseNotice.title,
-    content: [...releaseNotice.paragraphs, '[查看完整推荐规则](/recommendation-rules.html)'].join('\n\n')
-};
+const releaseHistory = require('./release-notice.json');
+const [latestRelease, ...previousReleases] = releaseHistory;
+const noticeSection = (notice) => '### ' + notice.title + '\n\n' + notice.content;
+const releaseContent = [latestRelease.content, ...previousReleases.map(noticeSection)].join('\n\n---\n\n');
+
+// Older installations can already contain several of the archived notices in one admin post.
+const archivedBodies = new Set(releaseHistory.map(notice => notice.content));
+archivedBodies.add(previousReleases.map(notice => notice.content).join('\n\n---\n\n'));
+
+function getReleaseNotice(settings) {
+    const content = (settings.announcement_content || '').trim();
+    const includeAdmin = settings.announcement_enabled === 'true' && content && !archivedBodies.has(content);
+    const notice = { title: latestRelease.title, version: latestRelease.version, content: releaseContent };
+    if (includeAdmin) {
+        notice.content += '\n\n---\n\n' + noticeSection({ title: settings.announcement_title || '网站公告', content });
+        notice.version += '/' + settings.announcement_version;
+    }
+    return notice;
+}
 const TRUST_PROXY_SETTING = process.env.TRUST_PROXY === 'false'
     ? false
     : (process.env.TRUST_PROXY === 'true' || !process.env.TRUST_PROXY ? true : process.env.TRUST_PROXY);
@@ -7766,7 +7779,7 @@ app.get('/api/settings', (req, res) => {
         const turnstile = getTurnstileConfig();
         result.turnstile_site_key = turnstile.siteKey && turnstile.secretKey ? turnstile.siteKey : '';
         result.tips_enabled = isNewApiConfigured();
-        result.release_notice = publicReleaseNotice;
+        result.release_notice = getReleaseNotice(result);
         markPerf(req, 'settings-filter', { publicKeys: Object.keys(result).length });
         res.json(result);
         markPerf(req, 'settings-response-json');

@@ -3286,22 +3286,16 @@
                 };
 
                 const releaseSeenKey = 'rph_release_notice_seen_version';
-                let announcementSettings = {}, activeSeenKey = ANNOUNCEMENT_SEEN_KEY;
+                let activeSeenKey = ANNOUNCEMENT_SEEN_KEY;
                 const acknowledgedHere = new Map();
                 const applyAnnouncementSettings = (settings = {}) => {
-                    announcementSettings = settings;
                     const release = settings.release_notice;
-                    const unreadRelease = release?.version && release.content
-                        && safeStorage.getItem(releaseSeenKey) !== release.version && acknowledgedHere.get(releaseSeenKey) !== release.version;
-                    activeSeenKey = unreadRelease ? releaseSeenKey : ANNOUNCEMENT_SEEN_KEY;
-                    const enabled = unreadRelease || String(settings.announcement_enabled || 'false') === 'true';
-                    const title = unreadRelease ? release.title : String(settings.announcement_title || '').trim() || '网站公告';
-                    const content = unreadRelease ? release.content : String(settings.announcement_content || '').trim();
-                    const version = unreadRelease ? release.version : String(settings.announcement_version || '').trim();
-                    announcement.enabled = enabled;
-                    announcement.title = title;
-                    announcement.content = content;
-                    announcement.version = version;
+                    activeSeenKey = release ? releaseSeenKey : ANNOUNCEMENT_SEEN_KEY;
+                    announcement.enabled = release ? true : settings.announcement_enabled === 'true';
+                    announcement.title = release?.title || settings.announcement_title || '网站公告';
+                    announcement.content = release?.content || settings.announcement_content || '';
+                    announcement.version = release?.version || settings.announcement_version || '';
+                    const { enabled, content, version } = announcement;
 
                     if (!enabled || !content || !version || acknowledgedHere.get(activeSeenKey) === version || safeStorage.getItem(activeSeenKey) === version) {
                         showAnnouncementModal.value = false;
@@ -3323,7 +3317,6 @@
                     }
                     showAnnouncementModal.value = false;
                     clearAnnouncementConfirmDelay();
-                    applyAnnouncementSettings(announcementSettings);
                 };
 
                 const applyPublicSettings = (settings) => {
