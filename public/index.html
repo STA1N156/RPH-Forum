@@ -717,7 +717,7 @@
 
             <!-- Loading State: grey tiles shaped like the real ones until the page arrives -->
             <div v-if="loading" class="forum-card-list" role="status" aria-label="正在加载">
-                <div v-for="n in pageSize" :key="n" class="skeleton-card" :class="{ 'is-template': contentSection === 'uitemplates' }" aria-hidden="true">
+                <div v-for="n in CATALOG_PAGE_SIZE" :key="n" class="skeleton-card" :class="{ 'is-template': contentSection === 'uitemplates' }" aria-hidden="true">
                     <div class="skeleton-block is-cover"></div>
                     <div class="skeleton-body">
                         <span class="skeleton-block is-title"></span>
@@ -3617,7 +3617,6 @@
                 const cardPageCache = new Map();
                 const uiTemplatePageCache = new Map();
                 const CATALOG_PAGE_SIZE = 12;
-                const pageSize = computed(() => isDiscoveryList.value && cardSort.value === 'random' ? 10 : CATALOG_PAGE_SIZE);
                 const CATALOG_PAGE_CACHE_TTL_MS = 60000;
 
                 const cacheCatalogPage = (cache, key, page, value) => {
@@ -3835,8 +3834,8 @@
                     const params = new URLSearchParams({
                         sort: requestedSort,
                         zone: requestedZone,
-                        limit: String(pageSize.value),
-                        offset: String((requestedPage - 1) * pageSize.value)
+                        limit: String(CATALOG_PAGE_SIZE),
+                        offset: String((requestedPage - 1) * CATALOG_PAGE_SIZE)
                     });
                     if (requestedQuery) params.set('q', requestedQuery);
                     if (requestedTag) params.set('tag', requestedTag);
@@ -5753,6 +5752,7 @@
                 };
 
                 const previewCard = async (card) => {
+                    discoveryHistory.open(card);
                     personalityExpanded.value = false;
                     const openImmediately = windowWidth.value < 768 || isCardThumbnailReady(card);
                     const requestId = openImmediately ? ++previewOpenRequestId : startPreviewOpening(card);
@@ -7012,10 +7012,10 @@
                     return contentSection.value === 'uitemplates' ? uiTemplatesTotal.value : cardCatalogTotal.value;
                 });
 
-                const totalPages = computed(() => Math.ceil(currentListLength.value / pageSize.value));
+                const totalPages = computed(() => Math.ceil(currentListLength.value / CATALOG_PAGE_SIZE));
 
-                const pagedCards = computed(() => filteredCards.value.slice(0, pageSize.value));
-                const pagedUiTemplates = computed(() => filteredUiTemplates.value.slice(0, pageSize.value));
+                const pagedCards = computed(() => filteredCards.value.slice(0, CATALOG_PAGE_SIZE));
+                const pagedUiTemplates = computed(() => filteredUiTemplates.value.slice(0, CATALOG_PAGE_SIZE));
 
                 const pageNumbers = computed(() => {
                     const total = totalPages.value;
@@ -7309,7 +7309,7 @@
                     // Visit Tracking
                     totalVisits,
                     tagsExpanded, showTagLibrary, allTags, visibleTagLibrary, tagLibraryLoadSentinel, tagLibraryDisplayTotal, tagLibraryLoading,
-                    pageSize, currentPage, totalPages, pageNumbers, currentListLength, goToPage, jumpPageInput, jumpToPage
+                    CATALOG_PAGE_SIZE, currentPage, totalPages, pageNumbers, currentListLength, goToPage, jumpPageInput, jumpToPage
                 };
             }
         });

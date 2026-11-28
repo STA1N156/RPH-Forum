@@ -5,8 +5,8 @@ const discoveryHistory = (() => {
         state = JSON.parse(sessionStorage.getItem(storageKey));
     } catch {}
     if (!state || !Array.isArray(state.seen))
-        state = { version: '', seen: [] };
-    delete state.opened; // Older tabs also stored clicks for interest-based slots.
+        state = { version: '', seen: [], opened: [] };
+    if (!Array.isArray(state.opened)) state.opened = [];
     const seen = new Set(state.seen.filter((i) => Number.isSafeInteger(i) && i >= 0));
     const observed = new Set(),
         pending = new Map();
@@ -32,7 +32,7 @@ const discoveryHistory = (() => {
     function remember(card) {
         if (!card?.recommendation_version) return false;
         if (card.recommendation_version !== state.version) {
-            state = { version: card.recommendation_version, seen: [] };
+            state = { version: card.recommendation_version, seen: [], opened: [] };
             seen.clear();
             observed.clear();
             pending.clear();
@@ -83,6 +83,12 @@ const discoveryHistory = (() => {
                 observer?.unobserve(el);
             }
         },
+        open(card) {
+            if (!remember(card)) return;
+            const index = card.recommendation_index;
+            state.opened = [...new Set([...state.opened.filter((i) => i !== index), index])].slice(-30);
+            save();
+        },
         snapshot(current = []) {
             if (!seen.size) return {};
             let maxIndex = 0;
@@ -103,6 +109,7 @@ const discoveryHistory = (() => {
                 rv: state.version,
                 seen: encoded,
                 base: String(base),
+                opened: state.opened.join('.'),
                 last: current
                     .filter((c) => c.recommendation_version === state.version)
                     .map((c) => c.recommendation_index)

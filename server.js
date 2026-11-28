@@ -3939,7 +3939,7 @@ function recommendationHistory(query) {
         typeof raw === 'string' && raw.length <= 1000 && /^\d+(?:\.\d+)*$/.test(raw)
             ? raw.split('.').slice(-limit).map(Number).filter(Number.isSafeInteger)
             : [];
-    if (query.rv !== recommendationIndexVersion) return { seen: '', base: 0, last: [] };
+    if (query.rv !== recommendationIndexVersion) return { seen: '', base: 0, last: [], opened: [] };
     const seen =
         typeof query.seen === 'string' && query.seen.length <= 4096 && /^[\w-]*$/.test(query.seen)
             ? query.seen
@@ -3948,7 +3948,8 @@ function recommendationHistory(query) {
     return {
         seen,
         base: Number.isSafeInteger(base) && base >= 0 ? base : 0,
-        last: list(query.last, 100)
+        last: list(query.last, 100),
+        opened: list(query.opened, 30)
     };
 }
 

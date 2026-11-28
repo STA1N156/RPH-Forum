@@ -1,14 +1,16 @@
 const { createHash } = require('node:crypto');
+const { catalogGenreSql } = require('./discovery-classifier');
 
-const slots = ['new', 'old', 'updated', 'new', 'hot', 'old', 'returning', 'maintained', 'new', 'explore'];
+const slots = ['new', 'old', 'interest', 'updated', 'new', 'hot', 'returning', 'interest', 'old', 'maintained', 'new', 'explore'];
 // Reserve limited candidates before cards eligible for almost every slot (old or exploration).
-const reservationOrder = ['returning', 'maintained', 'updated', 'hot', 'new', 'old', 'explore'];
+const reservationOrder = ['returning', 'maintained', 'updated', 'hot', 'new', 'interest', 'old', 'explore'];
 const labels = {
     old: '老卡轮换',
     new: '新卡',
     updated: '近期更新',
     maintained: '持续更新',
     returning: '回归作者',
+    interest: '兴趣推荐',
     hot: '近期热门',
     explore: '自由探索'
 };
@@ -19,6 +21,7 @@ function rankTier(rows, output) {
         const eligible = rows.filter((r) => source === 'explore' || r[source]);
         // Give each author a turn before taking a second old work from the same author.
         eligible.sort((a, b) => {
+            if (source === 'interest' && a.interest !== b.interest) return b.interest - a.interest;
             if (source === 'old')
                 return a.authorViews - b.authorViews || a.views - b.views || a.shuffle - b.shuffle;
             return a.views - b.views || a.shuffle - b.shuffle;
@@ -144,6 +147,14 @@ function replace(db, id, previousHash, nextHash) {
     ).run(previousHash, nextHash, id);
 }
 
+const ignore = new Set(['R18', 'NSFW', '肉卡', '成人向']);
+function terms(row) {
+    const tags = (row.creator_notes || '').match(/#[^#\s]+/g) || [];
+    return new Set(
+        [row.genre, ...tags.map((t) => t.slice(1))].filter((t) => t && !ignore.has(t.toUpperCase()))
+    );
+}
+
 function loadCatalog(db, heatExpression, now) {
     const hot = new Set(
         db
@@ -173,12 +184,13 @@ function loadCatalog(db, heatExpression, now) {
             `WITH history AS (
           SELECT *,LAG(first_at) OVER (PARTITION BY author_id ORDER BY first_at,idx) AS previous_at FROM recommendation_publications
         )
-        SELECT cc.id,h.idx,h.author_id,h.first_at,h.previous_at
+        SELECT cc.id,cc.creator_notes,${catalogGenreSql} AS genre,h.idx,h.author_id,h.first_at,h.previous_at
         FROM history h JOIN character_card_catalog cc ON cc.id=h.card_id
-        WHERE cc.review_status='approved'`
+        LEFT JOIN card_discovery cd ON cd.card_id=cc.id WHERE cc.review_status='approved'`
         )
         .all();
-    const byId = new Map();
+    const byId = new Map(),
+        byIndex = new Map();
     for (const row of rows) {
         const age = now - row.first_at,
             edit = weeks.get(row.id);
@@ -187,6 +199,7 @@ function loadCatalog(db, heatExpression, now) {
             id: row.id,
             index: row.idx,
             author: row.author_id || row.id,
+            tags: terms(row),
             new: age >= 0 && age < 7 * DAY,
             old: age >= 30 * DAY,
             updated,
@@ -201,8 +214,9 @@ function loadCatalog(db, heatExpression, now) {
             views: impressions.get(row.idx) || 0
         };
         byId.set(card.id, card);
+        byIndex.set(card.index, card);
     }
-    return byId;
+    return { byId, byIndex };
 }
 
 function shuffle(seed, key) {
@@ -212,7 +226,7 @@ function shuffle(seed, key) {
         .readUInt32BE();
 }
 
-// The worker shares the catalog. Each tab supplies its own seen cards.
+// Runs in a read-only worker. All users share the catalog, each tab supplies its own brief interest history.
 function createRanker(db) {
     let catalog, generation;
     return ({ sql, params, seed, revision, heat, history }) => {
@@ -222,13 +236,19 @@ function createRanker(db) {
             catalog = loadCatalog(db, heat, now);
             generation = next;
         }
+        const weights = new Map();
+        for (const i of new Set(history.opened)) {
+            for (const t of catalog.byIndex.get(i)?.tags || []) weights.set(t, (weights.get(t) || 0) + 1);
+        }
         const seen = Buffer.from(history.seen, 'base64url'),
             last = new Set(history.last);
         const candidates = [],
+            frequency = new Map(),
             authors = new Map();
         for (const { id } of db.prepare(sql).all(...params)) {
-            const card = catalog.get(id);
+            const card = catalog.byId.get(id);
             if (!card) continue;
+            for (const t of card.tags) frequency.set(t, (frequency.get(t) || 0) + 1);
             if (!authors.has(card.author))
                 authors.set(card.author, { views: 0, shuffle: shuffle(seed, 'author:' + card.author) });
             authors.get(card.author).views += card.views;
@@ -236,12 +256,17 @@ function createRanker(db) {
         }
         const tiers = [[], [], []];
         for (const card of candidates) {
+            let interest = 0;
+            for (const t of card.tags)
+                if (weights.get(t) >= 2 && frequency.get(t) < candidates.length * 0.75)
+                    interest += Math.min(weights.get(t), 5);
             const author = authors.get(card.author);
             const byte = seen[Math.floor(card.index / 8) - (history.base || 0)];
             const previouslySeen = (byte & (1 << (card.index % 8))) !== 0;
             const tier = last.has(card.index) ? 2 : previouslySeen ? 1 : 0;
             tiers[tier].push({
                 ...card,
+                interest,
                 shuffle: shuffle(seed, card.id),
                 authorViews: author.views,
                 authorShuffle: author.shuffle
