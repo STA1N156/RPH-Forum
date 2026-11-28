@@ -1683,9 +1683,6 @@ function syncCardDiscovery(id, data, name, description, notes, meatExcluded = fa
 }
 
 const DISCOVERY_JOIN = 'LEFT JOIN card_discovery cd ON cd.card_id = cc.id';
-const AUTO_MEAT_SQL = 'CASE WHEN cd.effective_chars > 0 THEN cd.adult_chars * 10 >= cd.effective_chars * 7 END';
-
-const EFFECTIVE_AUTO_MEAT_SQL = `CASE WHEN cd.meat_excluded = 1 THEN 0 ELSE ${AUTO_MEAT_SQL} END`;
 
 function readDiscoveryFilter(query) {
     let blocked = [];
@@ -3951,7 +3948,6 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const selectColumns = idsOnly
             ? 'cc.id'
             : `cc.id, cc.name, cc.description, cc.creator_notes, cd.genre AS discovery_genre,
-                    ${AUTO_MEAT_SQL} AS auto_meat, ${EFFECTIVE_AUTO_MEAT_SQL} AS effective_auto_meat,
                     cc.downloads_count, cc.uploader_user_id, cc.created_at, cc.latest_rank_at, cc.updated_at,
                     cc.views_count, cc.is_featured, cc.review_status, cc.audience,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
