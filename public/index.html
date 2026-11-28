@@ -432,8 +432,8 @@
             </section>
             <div class="discovery-gate-heading">
                 <h1>选择分区</h1>
-                <button type="button" class="discovery-link" aria-haspopup="dialog" @click="openBlockSettings">
-                    屏蔽标签<span v-if="blockedTags.length"> · {{ blockedTags.length }}</span>
+                <button type="button" class="discovery-link" aria-haspopup="dialog" @click="openBlockSettings()">
+                    屏蔽设置<span v-if="blockedTags.length"> · {{ blockedTags.length }}</span>
                 </button>
             </div>
             <button v-if="discoveryGenre" type="button" class="discovery-gate-genre" :aria-label="'取消题材筛选：' + discoveryGenre" @click="discoveryGenre = ''">{{ discoveryGenre }} ×</button>
@@ -596,20 +596,20 @@
                     <div class="discovery-genres" role="group" aria-label="小说题材">
                         <button v-for="genre in discoveryGenres" :key="genre" type="button" :aria-pressed="discoveryGenre === genre" @click="discoveryGenre = genre">{{ genre || '不限题材' }}</button>
                     </div>
-                    <button type="button" class="discovery-link" aria-haspopup="dialog" @click="openBlockSettings">屏蔽标签<span v-if="blockedTags.length"> · {{ blockedTags.length }}</span></button>
+                    <button type="button" class="discovery-link" aria-haspopup="dialog" @click="openBlockSettings()">屏蔽设置<span v-if="blockedTags.length"> · {{ blockedTags.length }}</span></button>
                 </div>
                 <div class="tag-filter-layout flex items-start gap-2" :class="{ 'tags-expanded': tagsExpanded }">
                     <!-- Sort dropdown -->
                     <div class="sort-control relative flex-shrink-0">
                         <button @click.stop="showSortDropdown = !showSortDropdown" class="flex items-center gap-1 px-2.5 py-1.5 bg-gray-100 rounded-xl text-xs font-bold transition-all hover:bg-gray-200">
                             <svg v-if="cardSort === 'random'" class="w-3 h-3" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h3c4.5 0 6 12 11 12h4m-3-3 3 3-3 3M3 18h3c1.8 0 3.2-2 4.4-4m3-4C14.6 7.8 15.8 6 18 6h3m-3-3 3 3-3 3"/></svg>
-                            <svg v-else-if="cardSort === 'latest'" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                            <svg v-else-if="['latest', 'newest'].includes(cardSort)" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                             <svg v-else-if="cardSort === 'updated'" class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v6h6M20 20v-6h-6"/><path stroke-linecap="round" stroke-linejoin="round" d="M5.64 16.36A8 8 0 0018.36 18M18.36 7.64A8 8 0 005.64 6"/></svg>
                             <svg v-else-if="cardSort === 'featured'" class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
                             <svg v-else-if="cardSort === 'following'" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
                             <svg v-else-if="['daily', 'weekly', 'monthly'].includes(cardSort)" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
                             <svg v-else class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.656 7.343A7.975 7.975 0 0120 13a7.975 7.975 0 01-2.343 5.657z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9.879 16.121A3 3 0 1012.015 11L11 14H9c0 .768.293 1.536.879 2.121z"/></svg>
-                            <span class="text-gray-700">{{ {random: '随机推荐', latest: latestLabel, updated: '最近更新', following: '我关注的', featured: '精选', hot: '最热门', daily: '日排行', weekly: '周排行', monthly: '月排行'}[cardSort] }}</span>
+                            <span class="text-gray-700">{{ {random: '随机推荐', latest: latestLabel, newest: '最近新卡', updated: '最近更新', following: '我关注的', featured: '精选', hot: '最热门', daily: '日排行', weekly: '周排行', monthly: '月排行'}[cardSort] }}</span>
                             <svg class="w-3 h-3 text-gray-400 transition-transform" :class="showSortDropdown ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
                         </button>
                         <div v-if="showSortDropdown" class="absolute top-full left-0 mt-1 bg-white rounded-xl shadow-lg border border-gray-100 py-1 z-30 min-w-[6rem]">
@@ -617,6 +617,10 @@
                             <button @click="cardSort = 'latest'; showSortDropdown = false" class="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all hover:bg-gray-50" :class="cardSort === 'latest' ? 'text-gray-900' : 'text-gray-500'">
                                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                 {{ latestLabel }}
+                            </button>
+                            <button v-if="isDiscoveryList" title="按首次上传时间排序" @click="cardSort = 'newest'; showSortDropdown = false" class="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all hover:bg-gray-50" :class="cardSort === 'newest' ? 'text-gray-900' : 'text-gray-500'">
+                                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                                最近新卡
                             </button>
                             <button @click="cardSort = 'updated'; showSortDropdown = false" class="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all hover:bg-gray-50" :class="cardSort === 'updated' ? 'text-gray-900' : 'text-gray-500'">
                                 <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v6h6M20 20v-6h-6"/><path stroke-linecap="round" stroke-linejoin="round" d="M5.64 16.36A8 8 0 0018.36 18M18.36 7.64A8 8 0 005.64 6"/></svg>
@@ -963,22 +967,41 @@
         </main>
         <dialog ref="blockDialog" class="discovery-dialog" aria-labelledby="discovery-block-title" @click.self="$event.currentTarget.close()" @keydown.esc.stop>
             <div class="discovery-dialog-body">
-                <header><div><h2 id="discovery-block-title">屏蔽标签</h2><p>广场列表和推荐栏会隐藏带有所选标签的卡。偏好保存在当前浏览器。</p></div>
+                <header><h2 id="discovery-block-title">屏蔽设置</h2>
                     <button type="button" class="discovery-close" aria-label="关闭屏蔽设置" @click="$refs.blockDialog.close()">×</button>
                 </header>
-                <label class="discovery-rule" v-for="rule in blockRules" :key="rule.tag">
-                    <span><strong>{{ rule.tag }}</strong><small>{{ rule.detail }}</small></span>
-                    <input type="checkbox" :aria-label="'屏蔽 ' + rule.tag" :checked="blockedTags.includes(rule.tag)" @change="toggleBlockedTag(rule.tag)">
-                </label>
-                <form class="discovery-custom" @submit.prevent="addCustomBlock">
-                    <label for="discovery-block-entry">其他标签</label>
-                    <div><input id="discovery-block-entry" v-model="blockEntry" type="text" maxlength="80" list="discovery-block-suggestions" autocomplete="off" placeholder="输入标签名" @keydown.enter="$event.isComposing && $event.preventDefault()">
-                        <button type="submit" :disabled="!blockEntry.trim()">添加</button></div>
-                    <datalist id="discovery-block-suggestions"><option v-for="item in allTags" :key="item.tag" :value="item.tag"></option></datalist>
-                </form>
-                <div v-if="customBlockedTags.length" class="discovery-chips">
-                    <button v-for="tag in customBlockedTags" :key="tag" type="button" :aria-label="'取消屏蔽 ' + tag" @click="toggleBlockedTag(tag)">{{ tag }} <span aria-hidden="true">×</span></button>
+                <div class="block-sections" role="group" aria-label="屏蔽设置分类">
+                    <button type="button" :aria-pressed="blockSection === 'tags'" @click="selectBlockSection('tags')">卡片标签</button>
+                    <button type="button" :aria-pressed="blockSection === 'mail'" @click="selectBlockSection('mail')">评论关键词</button>
                 </div>
+                <section v-if="blockSection === 'tags'">
+                    <p class="block-description">广场和推荐栏会隐藏带有所选标签的卡。偏好保存在当前浏览器。</p>
+                    <label class="discovery-rule" v-for="rule in blockRules" :key="rule.tag">
+                        <span><strong>{{ rule.tag }}</strong><small>{{ rule.detail }}</small></span>
+                        <input type="checkbox" :aria-label="'屏蔽 ' + rule.tag" :checked="blockedTags.includes(rule.tag)" @change="toggleBlockedTag(rule.tag)">
+                    </label>
+                    <form class="discovery-custom" @submit.prevent="addCustomBlock">
+                        <label for="discovery-block-entry">其他标签</label>
+                        <div><input id="discovery-block-entry" v-model="blockEntry" type="text" maxlength="80" list="discovery-block-suggestions" autocomplete="off" placeholder="输入标签名" @keydown.enter="$event.isComposing && $event.preventDefault()">
+                            <button type="submit" :disabled="!blockEntry.trim()">添加</button></div>
+                        <datalist id="discovery-block-suggestions"><option v-for="item in allTags" :key="item.tag" :value="item.tag"></option></datalist>
+                    </form>
+                    <div v-if="customBlockedTags.length" class="discovery-chips">
+                        <button v-for="tag in customBlockedTags" :key="tag" type="button" :aria-label="'取消屏蔽 ' + tag" @click="toggleBlockedTag(tag)">{{ tag }} <span aria-hidden="true">×</span></button>
+                    </div>
+                </section>
+                <section v-else>
+                    <p class="block-description">评论或回复包含任意一个关键词时，跳过发给你的提醒邮件。</p>
+                    <form class="mail-keywords" @submit.prevent="updateMailKeywords(true)">
+                        <label for="mail-keyword-draft">每行一个关键词</label>
+                        <textarea id="mail-keyword-draft" v-model="mailDraft" placeholder="获取下载次数&#10;求下载次数" rows="4" maxlength="5000" :disabled="!isLoggedIn || mailState !== 'ready'" @input="mailMessage = ''"></textarea>
+                        <div class="mail-actions"><small role="status">{{ mailMessage }}</small>
+                            <button v-if="!isLoggedIn" type="button" @click="$refs.blockDialog.close(); userAuthMode = 'login'; showUserAuthModal = true">登录后设置</button>
+                            <button v-else-if="mailState === 'error'" type="button" @click="updateMailKeywords(false)">重新加载</button>
+                            <button v-else type="submit" :disabled="mailState !== 'ready'">{{ mailState === 'saving' ? '保存中…' : '保存关键词' }}</button>
+                        </div>
+                    </form>
+                </section>
             </div>
         </dialog>
         <!-- Search Modal -->
@@ -1716,6 +1739,7 @@
                         <div class="min-w-0">
                             <div class="text-base font-bold text-gray-900">评论邮件提醒</div>
                             <p class="text-xs text-gray-500 mt-1 leading-relaxed">别人评论你的角色卡、UI 模板，或回复你的评论时，发送提醒到绑定邮箱。</p>
+                            <button type="button" class="discovery-link mail-settings-shortcut" @click="openBlockSettings('mail')">设置评论关键词</button>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer flex-shrink-0">
                             <input v-model="userSettingsForm.comment_email_notifications" type="checkbox" class="sr-only peer">
@@ -2245,7 +2269,51 @@
                 const blockedTags = ref(readBlocks());
                 const blockEntry = ref('');
                 const blockDialog = ref(null);
-                const openBlockSettings = () => { blockEntry.value = ''; blockDialog.value?.showModal(); };
+                const blockSection = ref('tags');
+                const mailDraft = ref('');
+                const mailMessage = ref('');
+                const mailState = ref('idle');
+                let mailRequest = 0;
+                const updateMailKeywords = async (save) => {
+                    if (!userToken.value || (save && mailState.value !== 'ready')) return;
+                    const request = ++mailRequest;
+                    const token = userToken.value;
+                    mailState.value = save ? 'saving' : 'loading';
+                    mailMessage.value = save ? '' : '正在读取…';
+                    try {
+                        const response = await fetch(API_BASE + '/api/user/comment-email-keywords', {
+                            method: save ? 'PUT' : 'GET',
+                            headers: userAuthHeaders(),
+                            body: save ? JSON.stringify({ keywords: mailDraft.value }) : undefined
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || '请重试');
+                        if (request !== mailRequest || token !== userToken.value) return;
+                        mailDraft.value = data.keywords;
+                        mailState.value = 'ready';
+                        mailMessage.value = save ? '已保存到当前账号' : '';
+                    } catch (error) {
+                        if (request !== mailRequest || token !== userToken.value) return;
+                        mailState.value = save ? 'ready' : 'error';
+                        mailMessage.value = error.message || '请重试';
+                    }
+                };
+                const selectBlockSection = section => {
+                    blockSection.value = section;
+                    if (section === 'mail' && mailState.value === 'idle') updateMailKeywords(false);
+                };
+                const resetMailForm = () => {
+                    ++mailRequest;
+                    mailDraft.value = '';
+                    mailState.value = 'idle';
+                    mailMessage.value = '';
+                };
+                const openBlockSettings = (section = 'tags') => {
+                    blockEntry.value = '';
+                    resetMailForm();
+                    selectBlockSection(section);
+                    blockDialog.value?.showModal();
+                };
                 const customBlockedTags = computed(() => blockedTags.value.filter(tag => !blockRules.some(rule => rule.tag === tag)));
                 const toggleBlockedTag = tag => {
                     blockedTags.value = blockedTags.value.includes(tag)
@@ -2739,6 +2807,11 @@
                         console.warn('Restore login failed:', e);
                     }
                 };
+
+                watch(userToken, () => {
+                    resetMailForm();
+                    if (blockDialog.value?.open && blockSection.value === 'mail') updateMailKeywords(false);
+                });
 
                 const userAuthHeaders = () => ({
                     'Authorization': 'Bearer ' + userToken.value,
@@ -3406,7 +3479,7 @@
                             ? '换个关键词试试，或清空搜索看看全部模板。'
                             : '上传独立的 UI 模板文件后，会显示在这个专属分区。';
                     }
-                    if (isDiscoveryList.value && (discoveryGenre.value || blockedTags.value.length)) return '可以换个题材，或在「屏蔽标签」里调整偏好。';
+                    if (isDiscoveryList.value && (discoveryGenre.value || blockedTags.value.length)) return '可以换个题材，或在「屏蔽设置」里调整偏好。';
                     return '换个关键词试试，或上传您的第一张角色卡！';
                 });
 
@@ -3669,7 +3742,7 @@
                         if (currentTab.value === 'all') {
                             params.set('audience', cardAudience.value);
                             applyDiscoveryFilters(params);
-                            if (isDiscoveryList.value && cardSort.value === 'random') params.set('sort', 'random');
+                            if (isDiscoveryList.value) params.set('sort', cardSort.value);
                         }
                         const resp = await fetch(API_BASE + '/api/cards/counts?' + params, { headers: getCardRequestHeaders() });
                         if (!resp.ok) return;
@@ -6962,7 +7035,7 @@
                 return {
                     isDark, themeFollowsParent, toggleTheme,
                     isDiscoveryList, discoveryGenres, discoveryGenre, shuffleDiscovery, blockRules, blockedTags, blockDialog, openBlockSettings,
-                    customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry,
+                    customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
                     showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,

@@ -1719,3 +1719,16 @@ body.forum-shell {
     .discovery-shuffle { padding-block: 4px; padding-inline: 2px; min-height: 32px; }
     .discovery-dialog-body { padding: 18px; }
 }
+
+.block-sections { display: flex; gap: 4px; padding: 3px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px; }
+.block-sections button { flex: 1; padding: 7px 9px; border-radius: 7px; color: var(--c-text-2); font-size: 14px; }
+.block-sections button[aria-pressed="true"] { background: var(--c-accent-soft); color: var(--c-accent-text); font-weight: 650; }
+.discovery-dialog .block-description { margin: 12px 0; }
+.mail-keywords { display: grid; gap: 8px; }
+.mail-keywords label { font-size: 14px; font-weight: 600; }
+.mail-keywords textarea { width: 100%; resize: vertical; min-height: 82px; border: 1px solid var(--c-border-strong); border-radius: 8px; padding: 8px 10px; background: var(--c-surface); color: var(--c-text); font-size: 16px; line-height: 1.5; }
+.mail-actions { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.mail-actions small { color: var(--c-text-2); }
+.mail-actions button { flex: none; border-radius: 8px; padding: 7px 12px; font-size: 14px; color: var(--c-accent-text); background: var(--c-accent-soft); }
+.mail-actions button:disabled { opacity: .55; }
+.discovery-link.mail-settings-shortcut { padding-left: 0; color: var(--c-accent-text); }
