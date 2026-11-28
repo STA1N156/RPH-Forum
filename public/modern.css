@@ -1564,24 +1564,23 @@ body.forum-shell {
     --plaza-ink: var(--c-text); --plaza-muted: var(--c-text-3);
     --plaza-rule: var(--c-border); --plaza-accent: #904634;
     --plaza-serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, serif;
-    margin-bottom: 32px; text-align: left;
+    margin-bottom: clamp(20px, 3vw, 28px); text-align: left;
 }
 :root[data-app-theme="dark"] .plaza-showcase { --plaza-accent: #eba58e; }
-.showcase-heading { display: flex; align-items: center; gap: 15px; margin-bottom: 9px; }
-.showcase-heading::after { content: ""; flex: 1; height: 1px; background: var(--plaza-rule); }
-.showcase-label { display: flex; gap: 2px; align-items: flex-start; }
+.showcase-strip { padding: 12px 16px 10px; background: var(--c-surface); border: 1px solid var(--plaza-rule); border-radius: 14px; }
+.showcase-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.showcase-label { display: flex; align-items: center; }
 .showcase-heading h2 {
-    color: var(--plaza-ink); font: 400 clamp(38px, 4.5vw, 50px)/1.1 "Ma Shan Zheng Plaza", var(--plaza-serif);
-    letter-spacing: -.07em; padding-right: .1em;
+    color: var(--plaza-ink); font: 400 29px/1.1 "Ma Shan Zheng Plaza", var(--plaza-serif);
 }
-.showcase-help-button { display: grid; place-items: center; width: 30px; height: 32px; color: var(--plaza-accent); border-radius: 5px; }
-.showcase-help-button span { display: grid; place-items: center; width: 17px; height: 17px; border: 1px solid currentColor; border-radius: 4px 3px 4px 2px; font: 700 12px/1 Georgia, serif; }
+.showcase-help-button { display: grid; place-items: center; width: 32px; height: 34px; color: var(--c-text-2); border-radius: 6px; }
+.showcase-help-button span { display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid currentColor; border-radius: 50%; font: 600 10px/1 system-ui, sans-serif; }
 .showcase-help-button:is(:hover, [aria-expanded="true"]) { color: var(--c-text); }
 .showcase-help { margin: 0 0 7px; color: var(--c-text-2); font-size: 13px; line-height: 1.65; }
 .showcase-source { position: absolute; top: 4px; left: 4px; padding: 2px 4px; border-radius: 4px; color: white; background: rgb(0 0 0 / .75); font-size: 10px; line-height: 1.4; }
 .showcase-title-button { font: inherit; letter-spacing: inherit; color: inherit; }
 .showcase-details-button { order: 1; display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding-inline: 4px; color: var(--c-text-2); font-size: 13px; }
-.showcase-details-button span { color: var(--plaza-accent); font: 20px/1 Georgia, serif; }
+.showcase-details-button span { color: inherit; font: 20px/1 Georgia, serif; }
 .showcase-details-button:hover, .showcase-title-button:hover { color: var(--plaza-accent); }
 .showcase-dialog {
     margin: auto; padding: 0; width: min(680px, calc(100% - 28px)); max-height: none;
@@ -1608,10 +1607,10 @@ body.forum-shell {
 .showcase-window:focus-within { mask-image: none; }
 .showcase-track { display: flex; width: max-content; }
 .showcase-reel { flex: none; display: flex; align-items: center; }
-.showcase-entry { --poster-gap: 16px; flex: none; display: block; padding: 6px var(--poster-gap) 9px 0; }
+.showcase-entry { --poster-gap: 8px; flex: none; display: block; padding: 4px var(--poster-gap) 4px 0; }
 .showcase-poster {
-    display: block; position: relative; overflow: hidden; width: 96px; width: calc(13.25cqw - var(--poster-gap)); aspect-ratio: 3 / 4;
-    border-radius: 4px; background: var(--c-raised); box-shadow: 0 1px 1px #28221926, 0 3px 7px -4px #28221952; transition: transform .18s ease-out;
+    display: block; position: relative; overflow: hidden; width: 76px; width: clamp(62px, 10cqw, 78px); aspect-ratio: 3 / 4;
+    border-radius: 5px; background: var(--c-raised); transition: transform .18s ease-out;
 }
 .showcase-poster img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; }
 .showcase-caption {
@@ -1649,17 +1648,19 @@ body.forum-shell {
 .submission-quota p, .submission-quota small { font-size: 12px; color: var(--c-text-3); margin-top: 4px; }
 .resubmit-link, .submission-quota button, .quota-full-action button { display: block; text-decoration: underline; padding: 6px 0; }
 @media (max-width: 640px) {
-    .plaza-showcase { margin-bottom: 22px; }
-    .showcase-entry { --poster-gap: 12px; }
-    .showcase-poster { width: 68px; width: calc(22.22cqw - var(--poster-gap)); }
-    .showcase-heading { gap: 9px; margin-bottom: 5px; }
+    .showcase-strip { padding: 8px 10px; }
+    .showcase-entry { --poster-gap: 6px; }
+    .showcase-heading h2 { font-size: 25px; }
+    .showcase-poster { width: clamp(52px, 16cqw, 66px); }
     .showcase-activity { gap: 10px; padding: 10px 0; }
     .showcase-activity strong { font-size: 15px; }
 }
 
 /* Public plaza preferences share the catalogue's type, surfaces and accent. */
-.discovery-gate-heading { position: relative; display: grid; place-items: center; }
-.discovery-gate-heading .discovery-link { position: absolute; right: 0; }
+.discovery-gate-heading { display: flex; align-items: center; justify-content: space-between; min-height: 36px; }
+.discovery-gate-heading h1 { font-size: clamp(19px, 2vw, 22px); line-height: 1.35; }
+.discovery-gate-heading .discovery-link { min-height: 36px; }
+.discovery-gate-heading ~ .audience-gate-list { margin-top: 10px; }
 .discovery-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .discovery-genres { display: flex; gap: 2px; align-items: center; flex-wrap: wrap; }
 .discovery-genres button, .discovery-link, .discovery-shuffle, .discovery-gate-genre {
@@ -1732,3 +1733,18 @@ body.forum-shell {
 .mail-actions button { flex: none; border-radius: 8px; padding: 7px 12px; font-size: 14px; color: var(--c-accent-text); background: var(--c-accent-soft); }
 .mail-actions button:disabled { opacity: .55; }
 .discovery-link.mail-settings-shortcut { padding-left: 0; color: var(--c-accent-text); }
+
+.quota-apply, .quota-inbox { margin-block: 12px; }
+.quota-apply summary, .quota-inbox summary { cursor: pointer; font-weight: 650; }
+.quota-apply form, .quota-inbox article { display: grid; gap: 9px; padding-block: 12px; }
+.quota-apply label, .quota-inbox label { display: grid; gap: 4px; font-size: 13px; }
+.quota-apply input, .quota-apply textarea, .quota-inbox input { border: 1px solid var(--c-border-strong); border-radius: 6px; padding: 6px 9px; background: var(--c-surface); color: var(--c-text); }
+.quota-apply input, .quota-inbox input { width: 7em; }
+.quota-apply textarea { width: 100%; }
+.quota-apply button, .quota-inbox button { justify-self: start; padding: 6px 9px; font-weight: 600; color: var(--c-accent-text); }
+.quota-inbox { padding: 12px 16px; border: 1px solid var(--c-border); border-radius: 8px; }
+.quota-inbox article { border-top: 1px solid var(--c-border); overflow-wrap: anywhere; }
+.quota-inbox form, .delete-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.delete-confirm-actions { justify-content: flex-end; margin-top: 18px; }
+.delete-confirm-actions button { padding: 8px 14px; border-radius: 8px; background: var(--c-raised); font-size: 14px; }
+.delete-confirm-actions .delete-confirm-danger { color: white; background: #b33131; }

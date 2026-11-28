@@ -819,6 +819,20 @@ function initDatabase() {
         console.warn('[DB] Failed to build card catalog:', e.message);
     }
 
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS card_submission_requests (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            week_start INTEGER NOT NULL, requested INTEGER NOT NULL CHECK(requested > 0),
+            reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+            granted INTEGER NOT NULL DEFAULT 0 CHECK(granted BETWEEN 0 AND requested),
+            reply TEXT NOT NULL DEFAULT '', reviewer_type TEXT, reviewer_id INTEGER, reviewed_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_submission_requests_week ON card_submission_requests(week_start, status, user_id);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_submission_requests_pending
+            ON card_submission_requests(user_id, week_start) WHERE status = 'pending';
+    `);
+
     // A submission survives deletion of its card. On upgrade, include this week's
     // deleted submissions from the upload log and older installs' surviving cards.
     db.transaction(() => {

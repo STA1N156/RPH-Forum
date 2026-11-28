@@ -239,7 +239,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261128-discovery">
+    <link rel="stylesheet" href="/modern.css?v=20261128-discovery-shelf">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -682,6 +682,22 @@
                 </div>
             </div>
 
+            <details v-if="currentTab === 'mine' && canModerate && contentSection === 'all'" class="quota-inbox" @toggle="$event.currentTarget.open && loadQuotaInbox()">
+                <summary>补档申请</summary>
+                <button type="button" @click="loadQuotaInbox" :disabled="inboxLoading">刷新申请</button>
+                <p v-if="inboxLoading">正在读取…</p>
+                <p v-else-if="inboxError" role="alert">{{ inboxError }}</p>
+                <p v-else-if="!quotaInbox.length">本周没有待处理的补档申请。</p>
+                <article v-for="row in quotaInbox" :key="row.id">
+                    <strong>{{ row.username }} · 申请 {{ row.requested }} 张</strong>
+                    <p>{{ row.reason }}</p>
+                    <form @submit.prevent="reviewQuotaRequest(row, 'approved')">
+                        <label>批准张数<input type="number" v-model.number="row.amount" min="1" :max="row.requested" required></label>
+                        <button type="submit" :disabled="row.busy">批准</button>
+                        <button type="button" @click="reviewQuotaRequest(row, 'rejected')" :disabled="row.busy">退回</button>
+                    </form>
+                </article>
+            </details>
             <!-- Loading State: grey tiles shaped like the real ones until the page arrives -->
             <div v-if="loading" class="forum-card-list" role="status" aria-label="正在加载">
                 <div v-for="n in PAGE_SIZE" :key="n" class="skeleton-card" :class="{ 'is-template': contentSection === 'uitemplates' }" aria-hidden="true">
@@ -967,6 +983,19 @@
                 </div>
             </div>
         </main>
+        <dialog ref="deleteDialog" class="discovery-dialog" aria-labelledby="delete-card-title"
+                @cancel="deleteBusy && $event.preventDefault()" @close="deleteTarget = null">
+            <div v-if="deleteTarget" class="discovery-dialog-body">
+                <h2 id="delete-card-title">删除「{{ deleteTarget.name }}」？</h2>
+                <p v-if="deleteTarget.review_status === 'pending'">这张卡正在审核。删除后会退出审核队列，本周已用的投稿名额不会返还。</p>
+                <p>删除后无法恢复。</p>
+                <p v-if="deleteError" role="alert">{{ deleteError }}</p>
+                <div class="delete-confirm-actions">
+                    <button autofocus type="button" :disabled="deleteBusy" @click="deleteDialog.close()">取消</button>
+                    <button class="delete-confirm-danger" type="button" :disabled="deleteBusy" @click="confirmDeleteCard">{{ deleteBusy ? '删除中…' : '确认删除' }}</button>
+                </div>
+            </div>
+        </dialog>
         <dialog ref="blockDialog" class="discovery-dialog" aria-labelledby="discovery-block-title" @click.self="$event.currentTarget.close()" @keydown.esc.stop>
             <div class="discovery-dialog-body">
                 <header><h2 id="discovery-block-title">屏蔽设置</h2>
@@ -1183,7 +1212,20 @@
                 <div class="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex flex-col h-full">
                     <div v-if="contentSection !== 'uitemplates' && isLoggedIn" class="submission-quota" aria-live="polite">
                         <div><strong>本周已发新卡</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
-                        <p>{{ quotaFull ? '本周名额已用完。' : '' }}周一 00:00（北京时间）重置。修改或重提原卡不占名额。</p>
+                        <p><template v-if="submissionQuota?.extra">含 {{ submissionQuota.extra }} 张补档名额。</template>{{ quotaFull ? '本周名额已用完。' : '' }}周一 00:00（北京时间）重置。修改或重提原卡不占名额。</p>
+                        <template v-if="submissionQuota?.request">
+                            <p v-if="submissionQuota.request.status === 'pending'">已申请补档 {{ submissionQuota.request.requested }} 张，等待审核。</p>
+                            <p v-else-if="submissionQuota.request.status === 'approved'">上次申请已批准 {{ submissionQuota.request.granted }} 张。</p>
+                            <p v-else>补档申请已退回：{{ submissionQuota.request.reply }}</p>
+                        </template>
+                        <details v-if="quotaFull && submissionQuota?.request?.status !== 'pending'" class="quota-apply">
+                            <summary>申请补档名额</summary>
+                            <form @submit.prevent="submitQuotaRequest">
+                                <label>本周还需补档几张<input type="number" v-model.number="requestCount" min="1" step="1" required></label>
+                                <label>补档说明<textarea v-model.trim="requestReason" maxlength="500" required placeholder="要补哪些旧作？"></textarea></label>
+                                <button type="submit" :disabled="requestBusy">{{ requestBusy ? '提交中…' : '提交给审核员' }}</button>
+                            </form>
+                        </details>
                         <button v-if="quotaError" type="button" @click="refreshQuota">重试</button>
                     </div>
                     <div v-if="contentSection === 'uitemplates'" class="flex flex-col h-full">
@@ -1454,7 +1496,7 @@
                     <button v-if="isAdmin && selectedCard.review_status !== 'unreviewed'" @click.stop="toggleFeatured(selectedCard)" class="w-14 rounded-2xl flex items-center justify-center transition-colors" :class="selectedCard.is_featured ? 'bg-amber-50 text-amber-500' : 'bg-gray-50 text-gray-400'" :title="selectedCard.is_featured ? '取消精选' : '设为精选'">
                     <svg class="w-6 h-6" viewBox="0 0 24 24" :fill="selectedCard.is_featured ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
                 </button>
-                <button v-if="(isLoggedIn && currentUser && selectedCard.uploader_user_id === currentUser.id) || canModerate" @click="deleteCard(selectedCard); closeSelectedCard()" class="w-14 bg-red-50 text-red-500 rounded-2xl flex items-center justify-center">
+                <button v-if="(isLoggedIn && currentUser && selectedCard.uploader_user_id === currentUser.id) || canModerate" @click="deleteCard(selectedCard)" type="button" aria-label="删除角色卡" class="w-14 bg-red-50 text-red-500 rounded-2xl flex items-center justify-center">
                     <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                 </button>
             </div>
@@ -1502,7 +1544,7 @@
                         <button v-if="(isLoggedIn && currentUser && !currentUser.is_moderator && selectedCard.uploader_user_id === currentUser.id) || isAdmin" @click="startEditCard(selectedCard)" class="w-14 bg-blue-50 hover:bg-blue-100 text-blue-500 rounded-2xl flex items-center justify-center transition-colors" title="编辑">
                             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
                         </button>
-                        <button v-if="(isLoggedIn && currentUser && selectedCard.uploader_user_id === currentUser.id) || canModerate" @click="deleteCard(selectedCard); closeSelectedCard()" class="w-14 bg-red-50 hover:bg-red-100 text-red-500 rounded-2xl flex items-center justify-center transition-colors">
+                        <button v-if="(isLoggedIn && currentUser && selectedCard.uploader_user_id === currentUser.id) || canModerate" @click="deleteCard(selectedCard)" type="button" aria-label="删除角色卡" class="w-14 bg-red-50 hover:bg-red-100 text-red-500 rounded-2xl flex items-center justify-center transition-colors">
                             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                         </button>
                     </div>
@@ -4889,10 +4931,58 @@
                         const data = await response.json();
                         if (request !== quotaRequest) return;
                         submissionQuota.value = data;
-                        quotaTimer = setTimeout(refreshQuota, Math.max(1000, Date.parse(data.resets_at) - Date.now() + 250));
+                        const untilReset = Math.max(1000, Date.parse(data.resets_at) - Date.now() + 250);
+                        quotaTimer = setTimeout(refreshQuota, data.request?.status === 'pending' ? Math.min(30000, untilReset) : untilReset);
                     } catch { if (request === quotaRequest) quotaError.value = true; }
                 };
                 watch([showUploadModal, contentSection, userToken], refreshQuota);
+                const requestCount = ref(null), requestReason = ref(''), requestBusy = ref(false);
+                watch(userToken, () => { requestCount.value = null; requestReason.value = ''; });
+                const submitQuotaRequest = async () => {
+                    if (requestBusy.value) return;
+                    requestBusy.value = true;
+                    try {
+                        const resp = await fetch(API_BASE + '/api/user/submission-requests', {
+                            method: 'POST', headers: userAuthHeaders(),
+                            body: JSON.stringify({ requested: requestCount.value, reason: requestReason.value })
+                        });
+                        const data = await resp.json();
+                        if (!resp.ok) throw new Error(data.error || '提交失败');
+                        requestReason.value = ''; requestCount.value = null;
+                        showToast('补档申请已提交', 'success');
+                    } catch (err) { showToast(err.message || '提交失败', 'error'); }
+                    finally { requestBusy.value = false; refreshQuota(); }
+                };
+                const quotaInbox = ref([]), inboxError = ref(''), inboxLoading = ref(false);
+                let inboxRequest = 0;
+                const loadQuotaInbox = async () => {
+                    const request = ++inboxRequest;
+                    inboxLoading.value = true; inboxError.value = '';
+                    try {
+                        const resp = await fetch(API_BASE + '/api/moderation/submission-requests', { headers: moderationAuthHeaders(), cache: 'no-store' });
+                        const rows = await resp.json();
+                        if (!resp.ok) throw new Error(rows.error || '读取失败');
+                        if (request === inboxRequest) quotaInbox.value = rows.map(row => ({ ...row, amount: row.requested, busy: false }));
+                    } catch (err) { if (request === inboxRequest) inboxError.value = err.message || '读取失败'; }
+                    finally { if (request === inboxRequest) inboxLoading.value = false; }
+                };
+                watch([userToken, canModerate], () => { ++inboxRequest; quotaInbox.value = []; inboxError.value = ''; inboxLoading.value = false; });
+                const reviewQuotaRequest = async (row, status) => {
+                    if (row.busy) return;
+                    const reply = status === 'rejected' ? prompt('请填写退回原因，作者会在上传窗口看到。')?.trim() : '';
+                    if (status === 'rejected' && !reply) return;
+                    row.busy = true;
+                    try {
+                        const resp = await fetch(API_BASE + '/api/moderation/submission-requests/' + row.id, {
+                            method: 'PUT', headers: moderationAuthHeaders(),
+                            body: JSON.stringify({ status, granted: row.amount, reply })
+                        });
+                        const data = await resp.json();
+                        if (!resp.ok) throw new Error(data.error || '审核失败');
+                        showToast(status === 'approved' ? '已发放补档名额' : '申请已退回', 'success');
+                    } catch (err) { showToast(err.message || '审核失败', 'error'); }
+                    finally { row.busy = false; loadQuotaInbox(); }
+                };
                 const handleUploadClick = () => {
                     if (!isLoggedIn.value && !isAdmin.value) {
                         showUserAuthModal.value = true;
@@ -5235,9 +5325,19 @@
                     }
                 };
 
+                const deleteDialog = ref(null), deleteTarget = ref(null), deleteBusy = ref(false), deleteError = ref('');
                 const deleteCard = async (card) => {
-                    if (!confirm(`确定要删除角色卡 "${card.name}" 吗？此操作无法撤销。`)) return;
-                    
+                    if (!card || deleteTarget.value) return;
+                    deleteTarget.value = card;
+                    deleteError.value = '';
+                    await nextTick();
+                    deleteDialog.value.showModal();
+                };
+                const confirmDeleteCard = async () => {
+                    const card = deleteTarget.value;
+                    if (!card || deleteBusy.value) return;
+                    deleteBusy.value = true;
+                    deleteError.value = '';
                     try {
                         const headers = isAdmin.value ? adminAuthHeaders() : userAuthHeaders();
                         const resp = await fetch(API_BASE + '/api/cards/' + card.id, {
@@ -5258,15 +5358,14 @@
                             myUploadedIds.value = myUploadedIds.value.filter(id => id !== card.id);
                             safeStorage.setItem('my_uploaded_ids', JSON.stringify(myUploadedIds.value));
                         }
-                        // Refresh user credits (server deducted 3)
-                        await refreshUserCredits();
-
+                        deleteDialog.value.close();
+                        if (selectedCard.value?.id === card.id) closeSelectedCard();
                         showToast('删除成功', 'success');
                         fetchCards();
+                        refreshUserCredits();
                     } catch (err) {
-                        console.error('Delete error:', err);
-                        showToast('删除失败: ' + err.message, 'error');
-                    }
+                        deleteError.value = err.message || '删除失败，请重试';
+                    } finally { deleteBusy.value = false; }
                 };
 
                 const getCharacterDisplayName = (content = {}) => content.name || content.char_name || 'Character';
@@ -7049,6 +7148,7 @@
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
                     showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota,
+                    requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
@@ -7058,7 +7158,7 @@
                     selectedTemplate, selectedTemplateLoading, selectedTemplatePreviewItems, openTemplateDetail, closeTemplateDetail,
                     handleFileSelect, handleTemplateFileSelect, confirmUpload, confirmTemplateUpload, handleUploadClick,
                     downloadTemplate, reviewTemplate, deleteTemplate, toggleTemplateFeatured, formatFileSize, isTemplateOwnedByCurrentUser, canViewTemplateDownloads, computeTemplateHeat,
-                    selectedCard, previewCard, downloadCard, deleteCard, toggleFeatured, reviewCard, markCardThumbnailLoaded, markCardThumbnailError,
+                    selectedCard, previewCard, downloadCard, deleteCard, deleteDialog, deleteTarget, deleteBusy, deleteError, confirmDeleteCard, toggleFeatured, reviewCard, markCardThumbnailLoaded, markCardThumbnailError,
                     rphubImportOrigin, isDownloadingCard, isImportingCard, cardTransferProgress, cardTransferPercent, cardTransferLabel,
                     previewOpening, stopPreviewOpening, closeSelectedCard,
                     toasts, currentTab, contentSection, myUploadedIds, popularTags, visiblePopularTags, showPopularTagsToggle, modalPopularTags, searchTag,

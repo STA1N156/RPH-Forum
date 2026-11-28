@@ -5624,19 +5624,82 @@ app.get('/api/cards/:id', optionalUserAuth, (req, res) => {
 });
 
 const WEEKLY_CARD_LIMIT = 3;
-function cardSubmissionQuota(userId, now = Date.now()) {
+function submissionWeekStart(now) {
     // Monday 00:00 in UTC+8. Keep all persisted instants in UTC.
     const local = new Date(now + 8 * 3600000);
     local.setUTCHours(0, 0, 0, 0);
     local.setUTCDate(local.getUTCDate() - (local.getUTCDay() + 6) % 7);
-    const start = local.getTime() - 8 * 3600000;
+    return (local.getTime() - 8 * 3600000) / 1000;
+}
+function cardSubmissionQuota(userId, now = Date.now()) {
+    const start = submissionWeekStart(now);
     const { used } = db.prepare('SELECT COUNT(*) AS used FROM card_submissions WHERE user_id = ? AND submitted_at >= ? AND submitted_at < ?')
-        .get(userId, start / 1000, start / 1000 + 604800);
-    return { used, limit: WEEKLY_CARD_LIMIT, resets_at: new Date(start + 604800000).toISOString() };
+        .get(userId, start, start + 604800);
+    const { extra } = db.prepare(`SELECT COALESCE(SUM(granted), 0) AS extra FROM card_submission_requests
+        WHERE user_id = ? AND week_start = ? AND status = 'approved'`).get(userId, start);
+    return { used, extra, limit: WEEKLY_CARD_LIMIT + extra, resets_at: new Date((start + 604800) * 1000).toISOString() };
+}
+
+function authorQuota(userId, now) {
+    const request = db.prepare(`SELECT id, status, requested, granted, reply FROM card_submission_requests
+        WHERE user_id = ? AND week_start = ? ORDER BY id DESC LIMIT 1`).get(userId, submissionWeekStart(now));
+    return { ...cardSubmissionQuota(userId, now), request: request || null };
 }
 
 app.get('/api/user/card-submission-quota', authenticateUser, (req, res) => {
-    res.set('Cache-Control', 'no-store').json(cardSubmissionQuota(req.user.id));
+    res.set('Cache-Control', 'no-store').json(authorQuota(req.user.id, Date.now()));
+});
+
+app.post('/api/user/submission-requests', authenticateUser, (req, res) => {
+    const { requested, reason } = req.body || {};
+    if (!Number.isSafeInteger(requested) || requested < 1 || typeof reason !== 'string' ||
+        !reason.trim() || reason.length > 500) return res.status(400).json({ error: '请填写补档张数和说明（最多 500 字）' });
+    const userId = req.user.id;
+    const result = db.transaction(() => {
+        const now = Date.now();
+        const quota = authorQuota(userId, now);
+        if (quota.used < quota.limit) return { error: '当前仍有可用名额' };
+        if (quota.request?.status === 'pending') return { error: '已有补档申请等待审核' };
+        db.prepare('INSERT INTO card_submission_requests (user_id, week_start, requested, reason) VALUES (?, ?, ?, ?)')
+            .run(userId, submissionWeekStart(now), requested, reason.trim());
+        return authorQuota(userId, now);
+    }).immediate();
+    res.status(result.error ? 409 : 201).json(result);
+});
+
+app.get('/api/moderation/submission-requests', requireModeration, (req, res) => {
+    const rows = db.prepare(`SELECT r.id, r.user_id, u.username, r.requested, r.reason
+        FROM card_submission_requests r JOIN users u ON u.id = r.user_id
+        WHERE r.week_start = ? AND r.status = 'pending' ORDER BY r.id`).all(submissionWeekStart(Date.now()));
+    res.set('Cache-Control', 'no-store').json(rows);
+});
+
+app.put('/api/moderation/submission-requests/:id', requireModeration, (req, res) => {
+    const { status, granted, reply = '' } = req.body || {};
+    if (!['approved', 'rejected'].includes(status) || typeof reply !== 'string' || reply.length > 500 ||
+        (status === 'rejected' && !reply.trim()) ||
+        (status === 'approved' && (!Number.isSafeInteger(granted) || granted < 1))) {
+        return res.status(400).json({ error: '请填写批准张数或退回原因' });
+    }
+    const actor = getModerationActor(req);
+    const result = db.transaction(() => {
+        const row = db.prepare('SELECT * FROM card_submission_requests WHERE id = ?').get(req.params.id);
+        if (!row) return [404, { error: '申请不存在' }];
+        if (req.user?.id === row.user_id) return [403, { error: '自己的申请请交由其他审核员处理' }];
+        const now = Date.now();
+        if (row.status !== 'pending' || row.week_start !== submissionWeekStart(now)) {
+            return [409, { error: '申请已处理或本周已结束' }];
+        }
+        const amount = status === 'approved' ? granted : 0;
+        if (amount > row.requested || !Number.isSafeInteger(amount + cardSubmissionQuota(row.user_id, now).limit)) {
+            return [400, { error: '批准张数超出可用范围' }];
+        }
+        db.prepare(`UPDATE card_submission_requests SET status = ?, granted = ?, reply = ?,
+            reviewer_type = ?, reviewer_id = ?, reviewed_at = unixepoch() WHERE id = ?`)
+            .run(status, amount, reply.trim(), actor.reviewerType, actor.userId, row.id);
+        return [200, { status, granted: amount }];
+    }).immediate();
+    res.status(result[0]).json(result[1]);
 });
 
 app.post('/api/cards', requireUserOrAdmin, (req, res) => {
@@ -5698,7 +5761,7 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
         const createCard = db.transaction(() => {
             if (req.user) {
                 const quota = cardSubmissionQuota(req.user.id, Date.parse(now));
-                if (quota.used >= quota.limit) return quota;
+                if (quota.used >= quota.limit) return authorQuota(req.user.id, Date.parse(now));
                 db.prepare('INSERT INTO card_submissions (card_id, user_id, submitted_at) VALUES (?, ?, unixepoch(?))')
                     .run(id, req.user.id, now);
             }
