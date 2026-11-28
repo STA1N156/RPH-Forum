@@ -817,13 +817,12 @@
                     <div class="card-cover relative flex-shrink-0">
                         <div v-if="!card._thumbnailReady" class="skeleton-block absolute inset-0" aria-hidden="true"></div>
                         <img v-lazy-card-image="sizedThumbnailUrl(card.thumbnail_url, 480) || defaultAvatar" :data-card-id="card.id" decoding="async" :class="{ 'blur-lg': isR18Card(card) && !r18Confirmed }" class="absolute inset-0 w-full h-full object-cover transition-opacity duration-300" @load="markCardThumbnailLoaded(card, $event)" @error="markCardThumbnailError(card, $event)" style="opacity: 0">
-                        <div v-if="isUiTemplateCard(card) || card.tags?.length || (isDiscoveryList && (card.discovery_genre || card.effective_auto_meat))" :class="{ 'blur-sm select-none': isR18Card(card) && !r18Confirmed }" class="card-tags flex flex-nowrap sm:flex-wrap overflow-x-auto gap-1 no-scrollbar">
+                        <div v-if="isUiTemplateCard(card) || card.tags?.length || (isDiscoveryList && card.discovery_genre)" :class="{ 'blur-sm select-none': isR18Card(card) && !r18Confirmed }" class="card-tags flex flex-nowrap sm:flex-wrap overflow-x-auto gap-1 no-scrollbar">
                             <span v-if="isUiTemplateCard(card)"
                                   class="ui-badge leading-none flex-shrink-0 inline-flex items-center gap-1">
                                 {{ formatCardUiVariableBadge(card) }}
                             </span>
                             <span v-if="isDiscoveryList && card.discovery_genre && !card.tags?.includes(card.discovery_genre)" class="leading-none flex-shrink-0">{{ card.discovery_genre }}</span>
-                            <span v-if="isDiscoveryList && card.effective_auto_meat && !card.tags?.includes('肉卡')" class="leading-none flex-shrink-0">肉卡</span>
                             <span v-for="tag in card.tags" :key="tag"
                                   class="leading-none flex-shrink-0">
                                 {{ tag }}
@@ -991,10 +990,10 @@
                     </div>
                 </section>
                 <section v-else>
-                    <p class="block-description">评论或回复包含任意一个关键词时，跳过发给你的提醒邮件。</p>
+                    <p class="block-description">默认屏蔽「下载」「次数」。例如「下载后打不开」也会跳过邮件提醒。可删词或清空后保存。</p>
                     <form class="mail-keywords" @submit.prevent="updateMailKeywords(true)">
                         <label for="mail-keyword-draft">每行一个关键词</label>
-                        <textarea id="mail-keyword-draft" v-model="mailDraft" placeholder="获取下载次数&#10;求下载次数" rows="4" maxlength="5000" :disabled="!isLoggedIn || mailState !== 'ready'" @input="mailMessage = ''"></textarea>
+                        <textarea id="mail-keyword-draft" v-model="mailDraft" placeholder="下载&#10;次数" rows="4" maxlength="5000" :disabled="!isLoggedIn || mailState !== 'ready'" @input="mailMessage = ''"></textarea>
                         <div class="mail-actions"><small role="status">{{ mailMessage }}</small>
                             <button v-if="!isLoggedIn" type="button" @click="$refs.blockDialog.close(); userAuthMode = 'login'; showUserAuthModal = true">登录后设置</button>
                             <button v-else-if="mailState === 'error'" type="button" @click="updateMailKeywords(false)">重新加载</button>
@@ -2257,13 +2256,12 @@
                 const shuffleDiscovery = () => { discoverySeed.value = (discoverySeed.value + 1 + newSeed()) % 2147483647; };
                 const blockRules = [
                     { tag: 'R18', detail: '作品已有 R18 分级，可能涉及性、暴力或黑暗内容。' },
-                    { tag: '肉卡', detail: '作者自标肉向，或肉向小节占世界书有效正文至少 70%。已排除复核确认的误报。' }
                 ];
                 const blockStorageKey = 'plaza-blocked-tags-v1';
                 const readBlocks = () => {
                     try {
                         const saved = JSON.parse(safeStorage.getItem(blockStorageKey));
-                        return Array.isArray(saved) ? saved.filter(tag => typeof tag === 'string' && tag.trim()) : [];
+                        return Array.isArray(saved) ? saved.filter(tag => typeof tag === 'string' && tag.trim() && tag.trim().replace(/^#/, '') !== '肉卡') : [];
                     } catch { return []; }
                 };
                 const blockedTags = ref(readBlocks());
@@ -2322,6 +2320,7 @@
                 const addCustomBlock = () => {
                     const entry = blockEntry.value.trim().replace(/^#/, '').trim();
                     if (!entry) return;
+                    if (entry === '肉卡') { showToast('肉向分类正在复核，暂不提供屏蔽。'); return; }
                     const canonical = blockRules.find(rule => rule.tag.toLowerCase() === entry.toLowerCase())?.tag || entry;
                     if (!blockedTags.value.some(tag => tag.toLowerCase() === canonical.toLowerCase())) toggleBlockedTag(canonical);
                     blockEntry.value = '';

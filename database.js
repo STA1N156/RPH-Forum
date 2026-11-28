@@ -53,6 +53,7 @@ function initDatabase() {
             newapi_redeemed_cookies REAL DEFAULT 0,
             newapi_penalty_cookies REAL DEFAULT 0,
             comment_email_keywords TEXT NOT NULL DEFAULT '',
+            comment_email_keywords_custom INTEGER NOT NULL DEFAULT 0,
             comment_email_notifications INTEGER DEFAULT 1,
             password_hash TEXT NOT NULL,
             download_credits INTEGER DEFAULT 2,
@@ -378,6 +379,9 @@ function initDatabase() {
     try { db.exec('ALTER TABLE users ADD COLUMN newapi_user_id TEXT'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE users ADD COLUMN newapi_redeemed_cookies REAL DEFAULT 0'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE users ADD COLUMN newapi_penalty_cookies REAL DEFAULT 0'); } catch (e) { /* column exists */ }
+    if (!db.pragma('table_info(users)').some(column => column.name === 'comment_email_keywords_custom')) {
+        db.exec('ALTER TABLE users ADD COLUMN comment_email_keywords_custom INTEGER NOT NULL DEFAULT 0');
+    }
     if (!db.pragma('table_info(users)').some(column => column.name === 'comment_email_keywords')) {
         db.exec("ALTER TABLE users ADD COLUMN comment_email_keywords TEXT NOT NULL DEFAULT ''");
     }

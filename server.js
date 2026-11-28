@@ -1010,6 +1010,11 @@ function getCommentEmailBlockWords() {
     return parseCommentEmailBlockWords([...DEFAULT_COMMENT_EMAIL_BLOCK_WORDS, ...savedWords].join('\n'));
 }
 
+function personalCommentEmailKeywords(user) {
+    if (user.comment_email_keywords_custom || user.comment_email_keywords) return user.comment_email_keywords;
+    return '下载\n次数';
+}
+
 function isCommentEmailBlocked(content, recipientKeywords) {
     const text = normalizeCommentEmailBlockText(content);
     return isCommentHiddenFromDisplay(content)
@@ -1695,10 +1700,8 @@ function readDiscoveryFilter(query) {
         conditions.push('cd.genre = ?');
         params.push(genre);
     }
-    if (tags.has('肉卡')) {
-        conditions.push(`COALESCE(${EFFECTIVE_AUTO_MEAT_SQL}, 0) = 0`);
-        for (const explicitTag of ['纯肉卡', '肉向', '纯肉向', '纯肉', '全肉']) tags.add(explicitTag);
-    }
+    // Ignore the retired category switch, including preferences sent by older clients.
+    tags.delete('肉卡');
     const tagList = [...tags].sort();
     if (tagList.length) {
         conditions.push(`NOT EXISTS (SELECT 1 FROM character_card_tags blocked_tag
@@ -2200,8 +2203,8 @@ app.get('/api/user/me', authenticateUserAllowUnbound, (req, res) => {
 });
 
 app.get('/api/user/comment-email-keywords', authenticateUser, (req, res) => {
-    const row = db.prepare('SELECT comment_email_keywords FROM users WHERE id = ?').get(req.user.id);
-    res.set('Cache-Control', 'no-store').json({ keywords: row.comment_email_keywords });
+    const row = db.prepare('SELECT comment_email_keywords, comment_email_keywords_custom FROM users WHERE id = ?').get(req.user.id);
+    res.set('Cache-Control', 'no-store').json({ keywords: personalCommentEmailKeywords(row) });
 });
 
 app.put('/api/user/comment-email-keywords', authenticateUser, (req, res) => {
@@ -2211,7 +2214,7 @@ app.put('/api/user/comment-email-keywords', authenticateUser, (req, res) => {
     }
     const words = [...new Set(normalizeCommentEmailBlockText(raw).split(/\r?\n/).map(word => word.trim()).filter(Boolean))];
     const keywords = words.join('\n');
-    db.prepare('UPDATE users SET comment_email_keywords = ? WHERE id = ?').run(keywords, req.user.id);
+    db.prepare('UPDATE users SET comment_email_keywords = ?, comment_email_keywords_custom = 1 WHERE id = ?').run(keywords, req.user.id);
     res.set('Cache-Control', 'no-store').json({ keywords });
 });
 
@@ -6397,7 +6400,7 @@ app.post('/api/cards/:cardId/comments', authenticateUser, (req, res) => {
         }
         const card = db.prepare(
             `SELECT cc.id, cc.name, cc.uploader_user_id, cc.review_status,
-                    u.username, u.email, u.email_verified, u.comment_email_notifications, u.comment_email_keywords
+                    u.username, u.email, u.email_verified, u.comment_email_notifications, u.comment_email_keywords, u.comment_email_keywords_custom
              FROM character_cards cc
              LEFT JOIN users u ON cc.uploader_user_id = u.id
              WHERE cc.id = ? AND cc.review_status IN ('approved', 'unreviewed')`
@@ -6421,7 +6424,7 @@ app.post('/api/cards/:cardId/comments', authenticateUser, (req, res) => {
         let replyCommentAuthor = null;
         if (reply_to_id) {
             const replyComment = db.prepare(
-                `SELECT c.id, c.user_id, u.username, u.email, u.email_verified, u.comment_email_notifications, u.comment_email_keywords
+                `SELECT c.id, c.user_id, u.username, u.email, u.email_verified, u.comment_email_notifications, u.comment_email_keywords, u.comment_email_keywords_custom
                  FROM character_comments c
                  LEFT JOIN users u ON c.user_id = u.id
                  WHERE c.id = ? AND c.card_id = ?`
@@ -6472,7 +6475,7 @@ app.post('/api/cards/:cardId/comments', authenticateUser, (req, res) => {
         if (card.uploader_user_id && card.uploader_user_id !== userId && userEmailBound(card) && userCommentEmailNotificationsEnabled(card)) {
             sendCommentNotificationEmail({
                 to: card.email,
-                recipientKeywords: card.comment_email_keywords,
+                recipientKeywords: personalCommentEmailKeywords(card),
                 ownerName: card.username,
                 commenterName: user.username,
                 itemType: '角色卡',
@@ -6490,7 +6493,7 @@ app.post('/api/cards/:cardId/comments', authenticateUser, (req, res) => {
         ) {
             sendCommentReplyNotificationEmail({
                 to: replyCommentAuthor.email,
-                recipientKeywords: replyCommentAuthor.comment_email_keywords,
+                recipientKeywords: personalCommentEmailKeywords(replyCommentAuthor),
                 ownerName: replyCommentAuthor.username,
                 commenterName: user.username,
                 itemType: '角色卡',
@@ -6571,7 +6574,7 @@ app.post('/api/ui-templates/:templateId/comments', authenticateUser, (req, res) 
         }
         const template = db.prepare(
             `SELECT ut.id, ut.title, ut.uploader_user_id,
-                    u.username, u.email, u.email_verified, u.comment_email_notifications, u.comment_email_keywords
+                    u.username, u.email, u.email_verified, u.comment_email_notifications, u.comment_email_keywords, u.comment_email_keywords_custom
              FROM ui_templates ut
              LEFT JOIN users u ON ut.uploader_user_id = u.id
              WHERE ut.id = ? AND ut.review_status = 'approved'`
@@ -6594,7 +6597,7 @@ app.post('/api/ui-templates/:templateId/comments', authenticateUser, (req, res) 
         let replyCommentAuthor = null;
         if (reply_to_id) {
             const replyComment = db.prepare(
-                `SELECT c.id, c.user_id, u.username, u.email, u.email_verified, u.comment_email_notifications, u.comment_email_keywords
+                `SELECT c.id, c.user_id, u.username, u.email, u.email_verified, u.comment_email_notifications, u.comment_email_keywords, u.comment_email_keywords_custom
                  FROM ui_template_comments c
                  LEFT JOIN users u ON c.user_id = u.id
                  WHERE c.id = ? AND c.template_id = ?`
@@ -6641,7 +6644,7 @@ app.post('/api/ui-templates/:templateId/comments', authenticateUser, (req, res) 
         if (template.uploader_user_id && template.uploader_user_id !== userId && userEmailBound(template) && userCommentEmailNotificationsEnabled(template)) {
             sendCommentNotificationEmail({
                 to: template.email,
-                recipientKeywords: template.comment_email_keywords,
+                recipientKeywords: personalCommentEmailKeywords(template),
                 ownerName: template.username,
                 commenterName: user.username,
                 itemType: 'UI模板',
@@ -6659,7 +6662,7 @@ app.post('/api/ui-templates/:templateId/comments', authenticateUser, (req, res) 
         ) {
             sendCommentReplyNotificationEmail({
                 to: replyCommentAuthor.email,
-                recipientKeywords: replyCommentAuthor.comment_email_keywords,
+                recipientKeywords: personalCommentEmailKeywords(replyCommentAuthor),
                 ownerName: replyCommentAuthor.username,
                 commenterName: user.username,
                 itemType: 'UI模板',
