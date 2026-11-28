@@ -23,10 +23,16 @@ if (!isMainThread && workerData?.sqliteReadWorker) {
             || blockWords.some(word => text.includes(String(word).normalize('NFKC').toLowerCase()))
             ? 1 : 0;
     });
+    database.function('card_guess_genre', {deterministic:true}, require('./discovery-classifier').guessGenre);
+    const rank = database.transaction(require('./recommendations').createRanker(database));
     const statements = new Map();
 
     parentPort.on('message', ({ id, method, sql, params }) => {
         try {
+            if (method === 'recommend') {
+                parentPort.postMessage({id,result:rank(params)});
+                return;
+            }
             if (!statements.has(sql)) statements.set(sql, database.prepare(sql));
             const statement = statements.get(sql);
             const result = method === 'get' ? statement.get(...params) : statement.all(...params);

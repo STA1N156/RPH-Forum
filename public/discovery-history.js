@@ -1,14 +1,14 @@
 const discoveryHistory = (() => {
-    const storageKey = 'plaza-local-recommendations-v1';
+    const storageKey = 'plaza-recommendations-v2';
     let state;
     try {
         state = JSON.parse(sessionStorage.getItem(storageKey));
     } catch {}
     if (!state || !Array.isArray(state.seen) || !Array.isArray(state.opened))
         state = { version: '', seen: [], opened: [] };
-    let seen = new Set(state.seen);
+    const seen = new Set(state.seen.filter((i) => Number.isSafeInteger(i) && i >= 0));
     const observed = new Set(),
-        pending = new Set();
+        pending = new Map();
     let timer;
     function save() {
         state.seen = [...seen];
@@ -18,15 +18,15 @@ const discoveryHistory = (() => {
     }
     function flush() {
         if (!pending.size) return;
-        const indices = [...pending].slice(0, 100);
-        indices.forEach((i) => pending.delete(i));
-        fetch('/api/discovery/impressions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ version: state.version, indices }),
-            keepalive: true
-        }).catch(() => {});
-        if (pending.size) timer = setTimeout(flush, 250);
+        for (const [receipt, indices] of pending) {
+            fetch('/api/discovery/impressions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ receipt, indices }),
+                keepalive: true
+            }).catch(() => {});
+        }
+        pending.clear();
     }
     function remember(card) {
         if (!card?.recommendation_version) return false;
@@ -52,7 +52,9 @@ const discoveryHistory = (() => {
                           const index = item.target._recommendationIndex;
                           if (index === undefined || observed.has(index)) continue;
                           observed.add(index);
-                          pending.add(index);
+                          const receipt = item.target._recommendationReceipt;
+                          if (!pending.has(receipt)) pending.set(receipt, []);
+                          pending.get(receipt).push(index);
                           clearTimeout(timer);
                           timer = setTimeout(flush, 250);
                       }
@@ -64,6 +66,7 @@ const discoveryHistory = (() => {
         delete el._recommendationIndex;
         if (remember(card)) {
             el._recommendationIndex = card.recommendation_index;
+            el._recommendationReceipt = card.recommendation_receipt;
             observer?.observe(el);
         }
     }
@@ -87,8 +90,16 @@ const discoveryHistory = (() => {
         },
         snapshot(current = []) {
             if (!seen.size) return {};
-            const bytes = new Uint8Array((Math.max(...seen) >> 3) + 1);
-            for (const i of seen) bytes[i >> 3] |= 1 << (i % 8);
+            let maxIndex = 0;
+            for (const i of seen) maxIndex = Math.max(maxIndex, i);
+            // Keep at most 3 KiB of bits in the URL. The preceding page is always sent separately.
+            const lastByte = Math.floor(maxIndex / 8);
+            const base = Math.max(0, lastByte - 3071);
+            const bytes = new Uint8Array(lastByte - base + 1);
+            for (const i of seen) {
+                const offset = Math.floor(i / 8) - base;
+                if (offset >= 0) bytes[offset] |= 1 << (i % 8);
+            }
             const encoded = btoa(String.fromCharCode(...bytes))
                 .replace(/\+/g, '-')
                 .replace(/\//g, '_')
@@ -96,6 +107,7 @@ const discoveryHistory = (() => {
             return {
                 rv: state.version,
                 seen: encoded,
+                base: String(base),
                 opened: state.opened.join('.'),
                 last: current
                     .filter((c) => c.recommendation_version === state.version)

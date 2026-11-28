@@ -654,6 +654,7 @@
                         </div>
                     </div>
                     <button v-if="isDiscoveryList && cardSort === 'random'" type="button" class="discovery-shuffle" @click="shuffleDiscovery">换一批</button>
+                    <a v-if="isDiscoveryList && cardSort === 'random'" class="discovery-link" href="/recommendation-rules.html" target="_blank" rel="noopener">推荐规则</a>
                     <button v-if="contentSection !== 'uitemplates' && currentTab === 'all' && showPopularTagsToggle"
                             @click="tagsExpanded = !tagsExpanded"
                             class="tag-filter-toggle mt-1 flex items-center gap-0.5 text-xs font-bold text-gray-400 hover:text-primary-500 transition-colors flex-shrink-0">
@@ -3284,37 +3285,45 @@
                     }, 100);
                 };
 
+                const releaseSeenKey = 'rph_release_notice_seen_version';
+                let announcementSettings = {}, activeSeenKey = ANNOUNCEMENT_SEEN_KEY;
+                const acknowledgedHere = new Map();
                 const applyAnnouncementSettings = (settings = {}) => {
-                    const enabled = String(settings.announcement_enabled || 'false') === 'true';
-                    const title = String(settings.announcement_title || '').trim() || '网站公告';
-                    const content = String(settings.announcement_content || '').trim();
-                    const version = String(settings.announcement_version || '').trim();
+                    announcementSettings = settings;
+                    const release = settings.release_notice;
+                    const unreadRelease = release?.version && release.content
+                        && safeStorage.getItem(releaseSeenKey) !== release.version && acknowledgedHere.get(releaseSeenKey) !== release.version;
+                    activeSeenKey = unreadRelease ? releaseSeenKey : ANNOUNCEMENT_SEEN_KEY;
+                    const enabled = unreadRelease || String(settings.announcement_enabled || 'false') === 'true';
+                    const title = unreadRelease ? release.title : String(settings.announcement_title || '').trim() || '网站公告';
+                    const content = unreadRelease ? release.content : String(settings.announcement_content || '').trim();
+                    const version = unreadRelease ? release.version : String(settings.announcement_version || '').trim();
                     announcement.enabled = enabled;
                     announcement.title = title;
                     announcement.content = content;
                     announcement.version = version;
 
-                    if (!enabled || !content || !version) {
+                    if (!enabled || !content || !version || acknowledgedHere.get(activeSeenKey) === version || safeStorage.getItem(activeSeenKey) === version) {
                         showAnnouncementModal.value = false;
                         clearAnnouncementConfirmDelay();
                         return;
                     }
 
-                    if (safeStorage.getItem(ANNOUNCEMENT_SEEN_KEY) !== version) {
-                        if (!showAnnouncementModal.value || announcementCountdownVersion !== version) {
-                            startAnnouncementConfirmDelay(version);
-                        }
-                        showAnnouncementModal.value = true;
+                    if (!showAnnouncementModal.value || announcementCountdownVersion !== version) {
+                        startAnnouncementConfirmDelay(version);
                     }
+                    showAnnouncementModal.value = true;
                 };
 
                 const closeAnnouncement = () => {
                     if (announcementConfirmCountdown.value > 0) return;
                     if (announcement.version) {
-                        safeStorage.setItem(ANNOUNCEMENT_SEEN_KEY, announcement.version);
+                        safeStorage.setItem(activeSeenKey, announcement.version);
+                        acknowledgedHere.set(activeSeenKey, announcement.version);
                     }
                     showAnnouncementModal.value = false;
                     clearAnnouncementConfirmDelay();
+                    applyAnnouncementSettings(announcementSettings);
                 };
 
                 const applyPublicSettings = (settings) => {

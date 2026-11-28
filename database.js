@@ -905,6 +905,8 @@ function cleanupLoginAttempts() {
 
 // Cleanup old logs periodically
 function cleanupOldLogs() {
+    db.prepare("DELETE FROM recommendation_impressions WHERE day < unixepoch()/86400-7").run();
+    db.prepare("DELETE FROM recommendation_edits WHERE at < unixepoch('now','-29 days')").run();
     db.prepare("DELETE FROM card_submissions WHERE submitted_at < unixepoch('now', '-8 days')").run();
     db.prepare("DELETE FROM operation_logs WHERE created_at < datetime('now', '-90 days')").run();
     db.prepare("DELETE FROM page_views WHERE created_at < datetime('now', '-30 days')").run();

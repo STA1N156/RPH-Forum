@@ -19,7 +19,7 @@ try {
 }
 const { db, DB_PATH, initDatabase, cleanupLoginAttempts, cleanupOldLogs } = require('./database');
 const { SqliteReadPool } = require('./sqlite-read-pool');
-const { computeCardDiscovery } = require('./discovery-classifier');
+const { computeCardDiscovery, catalogGenreSql } = require('./discovery-classifier');
 
 const app = express();
 let sqliteReadPool = null;
@@ -28,8 +28,13 @@ const PORT = parseInt(process.env.PORT) || 9191;
 const HOST = process.env.HOST || '0.0.0.0';
 const SERVER_DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const discoveryPreview = process.env.DISCOVERY_PREVIEW_FILE && HOST === '127.0.0.1'
-    ? require('./discovery-preview')(process.env.DISCOVERY_PREVIEW_FILE) : null;
+const recommendations = require('./recommendations');
+const releaseNotice = require('./release-notice.json');
+const publicReleaseNotice = {
+    version: releaseNotice.version,
+    title: releaseNotice.title,
+    content: [...releaseNotice.paragraphs, '[查看完整推荐规则](/recommendation-rules.html)'].join('\n\n')
+};
 const TRUST_PROXY_SETTING = process.env.TRUST_PROXY === 'false'
     ? false
     : (process.env.TRUST_PROXY === 'true' || !process.env.TRUST_PROXY ? true : process.env.TRUST_PROXY);
@@ -1610,11 +1615,11 @@ function cardPeriodHeatExpr(cardAlias, periodModifier) {
     const cutoff = `datetime('now', '${periodModifier}')`;
     return `(
         (SELECT COUNT(*) FROM content_view_events cve
-         WHERE cve.content_type = 'card' AND cve.content_id = ${cardAlias}.id AND cve.created_at >= ${cutoff}) * ${VIEW_HEAT_WEIGHT}
+         WHERE cve.content_type = 'card' AND cve.content_id = ${cardAlias}.id AND cve.created_at >= date(${cutoff}) AND julianday(cve.created_at) >= julianday(${cutoff})) * ${VIEW_HEAT_WEIGHT}
         + (SELECT COUNT(*) FROM character_comments cmt
-           WHERE cmt.card_id = ${cardAlias}.id AND cmt.created_at >= ${cutoff}) * ${COMMENT_HEAT_WEIGHT}
+           WHERE cmt.card_id = ${cardAlias}.id AND cmt.created_at >= date(${cutoff}) AND julianday(cmt.created_at) >= julianday(${cutoff})) * ${COMMENT_HEAT_WEIGHT}
         + (SELECT COUNT(*) FROM card_downloads cd
-           WHERE cd.card_id = ${cardAlias}.id AND cd.created_at >= ${cutoff}) * ${DOWNLOAD_HEAT_WEIGHT}
+           WHERE cd.card_id = ${cardAlias}.id AND cd.created_at >= date(${cutoff}) AND julianday(cd.created_at) >= julianday(${cutoff})) * ${DOWNLOAD_HEAT_WEIGHT}
     )`;
 }
 
@@ -1696,7 +1701,7 @@ function readDiscoveryFilter(query) {
     const conditions = [];
     const params = [];
     if (genre) {
-        conditions.push('cd.genre = ?');
+        conditions.push(`${catalogGenreSql} = ?`);
         params.push(genre);
     }
     // Ignore the retired category switch, including preferences sent by older clients.
@@ -2669,6 +2674,27 @@ function stableStringify(obj) {
 function hashCardData(data) {
     if (!data) return null;
     return crypto.createHash('sha256').update(stableStringify(data)).digest('hex');
+}
+
+// Ignore public listing edits when deciding whether a replaced card is a new playable revision.
+function recommendationContentHash(raw) {
+    const parsed = parseStoredCardData(raw);
+    if (!parsed) return null;
+    const content = { ...(parsed.data || parsed) };
+    for (const key of [
+        'name',
+        'char_name',
+        'creator_notes',
+        'avatar',
+        'avatar_url',
+        'tags',
+        'character_version'
+    ])
+        delete content[key];
+    // The listing editor mirrors its description into these fields.
+    delete content.description;
+    delete content.char_persona;
+    return hashCardData(content);
 }
 
 function parseStoredCardData(data) {
@@ -3697,10 +3723,6 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
         }
         const from = `FROM character_card_catalog cc ${DISCOVERY_JOIN}`;
         const filtered = discovery.conditions.map(condition => ` AND ${condition}`).join('');
-        if (discoveryPreview && req.query.sort === 'random') {
-            reviewedWhere += ' AND cc.id IN (SELECT value FROM json_each(?))';
-            params.push(discoveryPreview.publicIds);
-        }
         const reviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE ${reviewedWhere}${filtered}`, [...params, ...discovery.params]);
         const unreviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE review_status = 'unreviewed'${filtered}`, discovery.params);
         let templateWhere = "review_status = 'approved'";
@@ -3778,14 +3800,61 @@ app.get('/api/cards/tags', optionalUserAuth, async (req, res) => {
     }
 });
 
-if (discoveryPreview) {
-    app.post('/api/discovery/impressions', (req, res) => {
-        if (req.body?.version !== discoveryPreview.version || !Array.isArray(req.body.indices) || req.body.indices.length > 100) {
-            return res.sendStatus(400);
-        }
-        discoveryPreview.record(req.body.indices);
-        res.sendStatus(204);
-    });
+// Each receipt accepts impressions only for cards issued on that page.
+const recommendationReceipts = new Map();
+const recommendationDecks = new Map();
+let recommendationIndexVersion;
+function rememberBounded(map, key, value, limit) {
+    map.set(key, value);
+    if (map.size > limit) map.delete(map.keys().next().value);
+}
+function issueRecommendationReceipt(page) {
+    const token = crypto.randomBytes(16).toString('hex');
+    rememberBounded(
+        recommendationReceipts,
+        token,
+        { expires: Date.now() + 600000, indices: new Set(page.map((r) => r.index)) },
+        4096
+    );
+    return token;
+}
+
+app.post('/api/discovery/impressions', (req, res) => {
+    const { receipt, indices } = req.body || {};
+    const issued = recommendationReceipts.get(receipt);
+    if (!Array.isArray(indices) || indices.length > 100) return res.sendStatus(400);
+    if (!issued || issued.expires < Date.now()) return res.sendStatus(204);
+    const valid = [...new Set(indices)].filter((i) => issued.indices.has(i));
+    if (valid.length) {
+        const add = db.prepare(`INSERT INTO recommendation_impressions(day,idx,views)
+            SELECT unixepoch()/86400,idx,1 FROM recommendation_publications WHERE idx=?
+            ON CONFLICT(day,idx) DO UPDATE SET views=views+1`);
+        db.transaction(() => {
+            for (const i of valid) add.run(i);
+        })();
+        for (const i of valid) issued.indices.delete(i);
+    }
+    if (!issued.indices.size) recommendationReceipts.delete(receipt);
+    return res.sendStatus(204);
+});
+
+function recommendationHistory(query) {
+    const list = (raw, limit) =>
+        typeof raw === 'string' && raw.length <= 1000 && /^\d+(?:\.\d+)*$/.test(raw)
+            ? raw.split('.').slice(-limit).map(Number).filter(Number.isSafeInteger)
+            : [];
+    if (query.rv !== recommendationIndexVersion) return { seen: '', base: 0, last: [], opened: [] };
+    const seen =
+        typeof query.seen === 'string' && query.seen.length <= 4096 && /^[\w-]*$/.test(query.seen)
+            ? query.seen
+            : '';
+    const base = Number(query.base || 0);
+    return {
+        seen,
+        base: Number.isSafeInteger(base) && base >= 0 ? base : 0,
+        last: list(query.last, 100),
+        opened: list(query.opened, 30)
+    };
 }
 
 app.get('/api/cards', optionalUserAuth, async (req, res) => {
@@ -3833,6 +3902,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const orderParams = [];
         let joinClause = DISCOVERY_JOIN;
         const latestPublic = sortMode === 'latest' && zone === 'reviewed' && !mineOnly && !authorId;
+        const publicRecommendations = sortMode === 'random' && zone === 'reviewed' && !mineOnly && !authorId;
         // Signed-in viewers can also see pending or rejected entries. Keep them after public releases.
         let latestOrder = 'cc.created_at DESC, cc.id DESC';
         if (latestPublic) {
@@ -3849,6 +3919,8 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             params.push(authorId);
         } else if (zone === 'unreviewed') {
             whereParts.push("cc.review_status = 'unreviewed'");
+        } else if (publicRecommendations) {
+            whereParts.push("cc.review_status = 'approved'");
         } else if (req.admin || isModeratorUser(req.user)) {
             // Admins and front-end moderators can review every status.
             whereParts.push("cc.review_status != 'unreviewed'");
@@ -3923,20 +3995,36 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             && (sortMode === 'latest' || sortMode === 'featured');
         const readGet = useFastLane ? sqliteReadPool.fastGet.bind(sqliteReadPool) : sqliteReadPool.get.bind(sqliteReadPool);
         const readAll = useFastLane ? sqliteReadPool.fastAll.bind(sqliteReadPool) : sqliteReadPool.all.bind(sqliteReadPool);
-        let previewDeck = null;
-        let previewPage = [];
-        if (discoveryPreview && sortMode === 'random' && zone === 'reviewed' && !mineOnly && !authorId) {
-            const key = JSON.stringify([filterHash, seed, cardListCacheRevision, req.query.rv, req.query.seen, req.query.last, req.query.opened]);
-            const columns = 'cc.id, cc.creator_notes, cd.genre';
-            previewDeck = await discoveryPreview.deck(key, seed, req.query,
-                () => readAll(`SELECT ${columns} FROM character_card_catalog cc ${joinClause} ${whereClause}`, [...joinParams, ...params]),
-                ids => readAll(`SELECT ${columns} FROM character_card_catalog cc ${DISCOVERY_JOIN}
-                    WHERE cc.review_status = 'approved' AND cc.id IN (SELECT value FROM json_each(?))`, [JSON.stringify(ids)]));
-            res.set('Cache-Control', 'no-store');
-            if (idsOnly) return res.json(previewDeck.map(row => row.id));
-            previewPage = previewDeck.slice(offset, offset + limit);
+        let rankedDeck = null,
+            rankedPage = [];
+        if (publicRecommendations) {
+            const history = recommendationHistory(req.query);
+            const key = JSON.stringify([filterHash, seed, cardListCacheRevision, history]);
+            let cachedDeck = recommendationDecks.get(key);
+            if (
+                !cachedDeck ||
+                (offset === 0 && Math.floor(Date.now() / 60000) !== Math.floor(cachedDeck.at / 60000))
+            ) {
+                const pending = sqliteReadPool.run('recommend', null, {
+                    sql: `SELECT cc.id FROM character_card_catalog cc ${joinClause} ${whereClause}`,
+                    params: [...joinParams, ...params],
+                    seed,
+                    history,
+                    revision: cardListCacheRevision,
+                    heat: cardPeriodHeatExpr('cc', '-7 days')
+                });
+                cachedDeck = { pending, at: Date.now() };
+                rememberBounded(recommendationDecks, key, cachedDeck, 64);
+                pending.catch(() => {
+                    if (recommendationDecks.get(key) === cachedDeck) recommendationDecks.delete(key);
+                });
+            }
+            rankedDeck = await cachedDeck.pending;
+            if (idsOnly) return res.set('Cache-Control', 'no-store').json(rankedDeck.map((row) => row.id));
+            rankedPage = rankedDeck.slice(offset, offset + limit);
         }
-        const totalQuery = previewDeck ? Promise.resolve({count: previewDeck.length}) : idsOnly
+
+        const totalQuery = rankedDeck ? Promise.resolve({ count: rankedDeck.length }) : idsOnly
             ? Promise.resolve({ count: 0 })
             : readGet(
                 `SELECT COUNT(*) AS count
@@ -3947,7 +4035,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             );
         const selectColumns = idsOnly
             ? 'cc.id'
-            : `cc.id, cc.name, cc.description, cc.creator_notes, cd.genre AS discovery_genre,
+            : `cc.id, cc.name, cc.description, cc.creator_notes, ${catalogGenreSql} AS discovery_genre,
                     cc.downloads_count, cc.uploader_user_id, cc.created_at, cc.latest_rank_at, cc.updated_at,
                     cc.views_count, cc.is_featured, cc.review_status, cc.audience,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
@@ -3956,10 +4044,10 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
                     COALESCE(cc.ui_template_variable_count, 0) AS ui_template_variable_count,
                     ${commentCountSql} AS comment_count,
                     ${commentHeatCountSql} AS comment_heat_count`;
-        const cardsQuery = previewDeck ? readAll(
+        const cardsQuery = rankedDeck ? readAll(
             `SELECT ${selectColumns} FROM json_each(?) page
              JOIN character_card_catalog cc ON cc.id = page.value ${joinClause} ${whereClause}
-             ORDER BY CAST(page.key AS INTEGER)`, [JSON.stringify(previewPage.map(r => r.id)), ...joinParams, ...params]
+             ORDER BY CAST(page.key AS INTEGER)`, [JSON.stringify(rankedPage.map(r => r.id)), ...joinParams, ...params]
         ) : readAll(
             `SELECT ${selectColumns}
              FROM character_card_catalog cc
@@ -3978,13 +4066,15 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             markPerf(req, 'cards-cache-store', { rows: ids.length, bytes: newCache.body.length, gzipBytes: newCache.gzipBody.length, idsOnly: true });
             return sendCardListCache(req, res, newCache);
         }
-        const reasons = new Map(previewPage.map(r => [r.id, r]));
+        const receipt = rankedPage.length ? issueRecommendationReceipt(rankedPage) : null;
+        const reasons = new Map(rankedPage.map(r => [r.id, r]));
         const cards = rawCards.map(card => {
-            if (previewDeck) {
+            if (rankedDeck) {
                 const row = reasons.get(card.id);
                 card.recommendation_reason = row.reason;
                 card.recommendation_index = row.index;
-                card.recommendation_version = discoveryPreview.version;
+                card.recommendation_version = recommendationIndexVersion;
+                card.recommendation_receipt = receipt;
             }
             return sanitizeCharacterCardForClient(
                 attachUiTemplateSummary(card),
@@ -5609,6 +5699,7 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
                 uiSummary.has_ui_templates, uiSummary.ui_template_count, uiSummary.ui_template_variable_count,
                 creator_notes || '', uploaderUserId, dataHash, reviewStatus, reviewedBy, reviewedAt, uploaderIp, now, now, now, audience
             );
+            if (reviewStatus === 'approved') recommendations.approve(db, id, now);
             syncCardTags(id, creator_notes || '');
             syncCardDiscovery(id, sanitizedCardData, name, description, creator_notes);
             return null;
@@ -5856,6 +5947,13 @@ app.put('/api/cards/:id', (req, res) => {
         values.push(req.params.id);
         const updateCard = db.transaction(() => {
             db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+            if (shouldRefreshLatestRank) {
+                recommendations.replace(db, card.id,
+                    recommendationContentHash(card.data), recommendationContentHash(detailPreviewDataSource));
+                if (decoded.role === 'admin' && card.review_status === 'approved') {
+                    recommendations.approve(db, card.id, editTime);
+                }
+            }
             if (creator_notes !== undefined) syncCardTags(req.params.id, nextCreatorNotes || '');
             if (hasReviewContentUpdate || creator_notes !== undefined) {
                 let preserveExclusion = (nextName || '') === (card.name || '')
@@ -7061,6 +7159,7 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
                  WHERE id = ?`
             ).run(status, req.admin?.id || null, now, status === 'rejected' ? reason : null, id);
 
+            if (status === 'approved') recommendations.approve(db, id, now);
             if (status === 'approved' && card.review_status !== 'approved' && card.uploader_user_id) {
                 db.prepare('UPDATE users SET download_credits = download_credits + 3 WHERE id = ?').run(card.uploader_user_id);
             }
@@ -7667,6 +7766,7 @@ app.get('/api/settings', (req, res) => {
         const turnstile = getTurnstileConfig();
         result.turnstile_site_key = turnstile.siteKey && turnstile.secretKey ? turnstile.siteKey : '';
         result.tips_enabled = isNewApiConfigured();
+        result.release_notice = publicReleaseNotice;
         markPerf(req, 'settings-filter', { publicKeys: Object.keys(result).length });
         res.json(result);
         markPerf(req, 'settings-response-json');
@@ -8474,6 +8574,8 @@ function logDatabaseHealth() {
 
 // ============== Initialize & Start ==============
 initDatabase();
+recommendations.initialize(db);
+recommendationIndexVersion = getSettingValue('recommendation_index_version');
 sqliteReadPool = new SqliteReadPool(DB_PATH);
 console.log(`[DB] SQLite read pool started with ${sqliteReadPool.size} workers (${sqliteReadPool.fastSize} reserved for homepage)`);
 

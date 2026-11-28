@@ -76,4 +76,6 @@ function computeCardDiscovery(rawCard, name, description, notes) {
     return { genre: guessGenre(name, description, notes), adult_chars: total ? adult : null, effective_chars: total || null };
 }
 
-module.exports = { computeCardDiscovery, guessGenre };
+// Existing reviewed classifications win, including an explicitly unknown genre.
+const catalogGenreSql = 'CASE WHEN cd.card_id IS NULL THEN card_guess_genre(cc.name,cc.description,cc.creator_notes) ELSE cd.genre END';
+module.exports = { computeCardDiscovery, guessGenre, catalogGenreSql };
