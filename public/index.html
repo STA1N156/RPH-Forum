@@ -226,7 +226,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261129-cover-metrics">
+    <link rel="stylesheet" href="/modern.css?v=20261130-card-shelves">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -360,19 +360,35 @@
                 </div>
             </div>
         </header>
-        <dialog ref="favoritesDialog" class="showcase-dialog" aria-labelledby="favorites-title" @click.self="$event.currentTarget.close()" @keydown.esc.stop>
+        <dialog ref="favoritesDialog" class="showcase-dialog favorites-dialog" aria-labelledby="favorites-title" @click.self="$event.currentTarget.close()" @keydown.esc.stop>
             <section class="showcase-catalog">
                 <header class="showcase-catalog-header">
-                    <h2 id="favorites-title">我的收藏</h2>
-                    <button type="button" aria-label="关闭我的收藏" @click="$refs.favoritesDialog.close()">×</button>
+                    <svg class="shelf-emblem" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 5h16v23l-8-5-8 5z"/><path d="M12 11h8m-8 4h5"/></svg>
+                    <div>
+                        <h2 id="favorites-title">我的收藏</h2>
+                        <p v-if="!favoriteShelf.loading && !favoriteShelf.error">已收藏 {{ favoriteShelf.total }} 张作品</p>
+                    </div>
+                    <button class="shelf-close" type="button" aria-label="关闭我的收藏" autofocus @click="$refs.favoritesDialog.close()">×</button>
                 </header>
                 <p v-if="favoriteShelf.loading" class="favorite-note" role="status">正在读取收藏…</p>
-                <p v-else-if="favoriteShelf.error" class="favorite-note">{{ favoriteShelf.error }} <button @click="loadFavorites(favoriteShelf.page)">重试</button></p>
-                <p v-else-if="!favoriteShelf.items.length" class="favorite-note">还没有收藏。打开角色卡，点标题旁的 ☆ 即可收藏并接收更新提醒。</p>
+                <p v-else-if="favoriteShelf.error" class="favorite-note" role="alert">{{ favoriteShelf.error }} <button @click="loadFavorites(favoriteShelf.page)">重试</button></p>
+                <div v-else-if="!favoriteShelf.items.length" class="favorite-note">
+                    <strong>还没有收藏作品</strong>
+                    <p>在角色卡详情里点 ☆ 收藏，之后可以在这里找到它。</p>
+                </div>
                 <ul v-else class="favorite-list">
                     <li v-for="item in favoriteShelf.items" :key="item.id">
-                        <a v-if="item.name" :href="'/card/' + item.id" @click.exact.prevent="$refs.favoritesDialog.close(); openCardFromLink(item.id)">
-                            <strong>{{ item.name }}</strong><span v-if="item.has_update">有更新</span>
+                        <a v-if="item.name" class="favorite-entry" :href="'/card/' + encodeURIComponent(item.id)" @click.exact.prevent="$refs.favoritesDialog.close(); openCardFromLink(item.id)">
+                            <span class="favorite-cover">
+                                <span v-if="item.is_r18 && !r18Confirmed">R18</span>
+                                <img v-else :src="sizedThumbnailUrl(buildCardAssetUrl(item.id, 'thumbnail', item.updated_at), 240)" alt="" loading="lazy" @error.once="$event.target.src = defaultAvatar">
+                            </span>
+                            <span class="favorite-copy">
+                                <strong>{{ item.name }}</strong>
+                                <span v-if="item.uploader_username" class="shelf-byline">{{ item.uploader_username }}</span>
+                                <small><span v-if="item.has_update" class="favorite-update">有更新</span><time v-if="item.saved_at" :datetime="item.saved_at">{{ new Date(item.saved_at).toLocaleDateString('zh-CN') }} 收藏</time></small>
+                            </span>
+                            <span class="favorite-arrow" aria-hidden="true">›</span>
                         </a>
                         <div v-else class="favorite-unavailable">
                             <span>作品暂不可查看</span><button @click="removeUnavailableFavorite(item.id)">取消收藏</button>
@@ -425,17 +441,23 @@
                             @click.self="$event.currentTarget.close()" @keydown.esc.stop>
                         <div class="showcase-catalog" v-if="showcaseCatalogOpen">
                             <header class="showcase-catalog-header">
-                                <h2 id="showcase-list-title">本期推荐</h2>
-                                <span>共 {{ showcase.cards.length }} 张</span>
-                                <button type="button" aria-label="关闭推荐详情" autofocus @click="$refs.showcaseDialog.close()">×</button>
+                                <svg class="shelf-emblem" viewBox="0 0 32 32" aria-hidden="true"><path d="m16 3 2.9 8.1L27 14l-8.1 2.9L16 25l-2.9-8.1L5 14l8.1-2.9zM26 22v6m-3-3h6"/></svg>
+                                <div>
+                                    <h2 id="showcase-list-title">本期推荐</h2>
+                                    <p>{{ showcaseSourceSummary }} · {{ showcase.cards.length }} 张作品</p>
+                                </div>
+                                <button class="shelf-close" type="button" aria-label="关闭推荐详情" autofocus @click="$refs.showcaseDialog.close()">×</button>
                             </header>
                             <ul class="showcase-catalog-list">
                                 <li v-for="card in showcase.cards" :key="card.id">
-                                    <a :href="'/card/' + encodeURIComponent(card.id)"
+                                    <a :href="'/card/' + encodeURIComponent(card.id)" :title="card.name"
                                        @click.exact.prevent="$refs.showcaseDialog.close(); openCardFromLink(card.id)">
-                                        <img :src="card.thumbnail_url" alt="" loading="lazy" decoding="async" @error.once="$event.target.src = defaultAvatar">
+                                        <span class="catalog-cover">
+                                            <img :src="sizedThumbnailUrl(buildCardAssetUrl(card.id, 'thumbnail', card.updated_at), 480)" alt="" loading="lazy" decoding="async" @error.once="$event.target.src = defaultAvatar">
+                                            <small v-if="card.source === 'manual'">编辑推荐</small>
+                                        </span>
                                         <strong>{{ card.name }}</strong>
-                                        <small :class="{ 'is-manual': card.source === 'manual' }">{{ showcaseSourceLabel(card) }}</small>
+                                        <span v-if="card.uploader_username" class="shelf-byline">{{ card.uploader_username }}</span>
                                     </a>
                                 </li>
                             </ul>
@@ -3913,6 +3935,11 @@
                 };
                 const showcaseHelpOpen = ref(false);
                 const showcaseSourceLabel = card => card.source === 'manual' ? '手动推荐' : '近七天热门';
+                const showcaseSourceSummary = computed(() => {
+                    const cards = showcase.value.cards;
+                    if (cards.every(card => card.source === 'manual')) return '编辑推荐';
+                    return cards.some(card => card.source === 'manual') ? '近七天热门与编辑推荐' : '近七天热门';
+                });
                 const showcaseWindow = ref(null);
                 const showcaseOverflows = ref(false);
                 let nextShowcaseCards = null;
@@ -7488,9 +7515,9 @@
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
                     openFavorites, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
-                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox, rejectionHistory, moderationAuthHeaders,
+                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, showcaseSourceSummary, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox, rejectionHistory, moderationAuthHeaders,
                     requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
-                    viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
+                    viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl, buildCardAssetUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
                     TIP_PRESETS, tipsEnabled, canTipAuthor, showTipModal, danmakuItems, removeDanmaku, tipCookies, tipMessage, tipCookiesValid, tipSubmitting, openTipModal, submitTip, receivedTips, authorHueStyle, formatJoinDate, isSelf, followBusy, toggleFollow, pickAvatar, currentAudienceLabel, pickAudience, leaveAudience, loading, searchQuery, selectedTag, clearCardFilters, filteredCards, filteredUiTemplates, pagedCards, pagedUiTemplates, defaultAvatar,

@@ -3656,13 +3656,16 @@ function publicFavoriteCount(cardId) {
 app.get('/api/user/favorites', authenticateUser, (req, res) => {
     const pageSize = 12;
     const requested = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const source = `FROM card_favorites f JOIN character_cards cc ON cc.id = f.card_id
-        WHERE f.user_id = ?`;
-    const total = db.prepare('SELECT COUNT(*) AS n ' + source).get(req.user.id).n;
+    const total = db.prepare('SELECT COUNT(*) AS n FROM card_favorites WHERE user_id = ?').get(req.user.id).n;
     const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
-    const items = db.prepare(`SELECT cc.id, CASE WHEN cc.review_status = 'approved' THEN cc.name END AS name,
-        cc.review_status = 'approved' AND f.unread_approval IS NOT NULL AS has_update
-        ${source} ORDER BY f.created_at DESC, f.card_id LIMIT ? OFFSET ?`)
+    const items = db.prepare(`SELECT f.card_id AS id, cc.name, cc.updated_at, u.username AS uploader_username,
+        strftime('%Y-%m-%dT%H:%M:%SZ', f.created_at) AS saved_at,
+        cc.id IS NOT NULL AND f.unread_approval IS NOT NULL AS has_update,
+        EXISTS (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = 'r18') AS is_r18
+        FROM card_favorites f
+        LEFT JOIN character_cards cc ON cc.id = f.card_id AND cc.review_status = 'approved'
+        LEFT JOIN users u ON u.id = cc.uploader_user_id
+        WHERE f.user_id = ? ORDER BY f.created_at DESC, f.card_id LIMIT ? OFFSET ?`)
         .all(req.user.id, pageSize, (page - 1) * pageSize);
     res.set('Cache-Control', 'private, no-store').json({ items, page, total, pageSize });
 });
@@ -7973,7 +7976,7 @@ app.get('/api/showcase', async (req, res, next) => {
         const heatOrder = 'weekly_heat DESC, total_heat DESC, downloads_count DESC, created_at DESC, id DESC';
         const rows = await sqliteReadPool.all(`
             WITH candidates AS (
-                SELECT cc.id, cc.name, cc.updated_at, cc.created_at, cc.downloads_count,
+                SELECT cc.id, cc.name, cc.updated_at, cc.created_at, cc.downloads_count, cc.uploader_user_id,
                        ${manual} AS manual, ${cardPeriodHeatExpr('cc', getRankingPeriodModifier('weekly'))} AS weekly_heat,
                        ${cardHeatOrderExpr('cc')} AS total_heat
                 FROM character_card_catalog cc ${DISCOVERY_JOIN} WHERE ${filteredWhere}
@@ -7981,7 +7984,9 @@ app.get('/api/showcase', async (req, res, next) => {
                 SELECT * FROM candidates WHERE weekly_heat > 0 OR manual
                 ORDER BY manual DESC, ${heatOrder} LIMIT 24
             )
-            SELECT id, name, updated_at FROM selection ORDER BY ${heatOrder}`, [...pins, ...discovery.params]);
+            SELECT id, name, updated_at,
+                (SELECT username FROM users WHERE users.id = selection.uploader_user_id) AS uploader_username
+            FROM selection ORDER BY ${heatOrder}`, [...pins, ...discovery.params]);
         const cards = rows.map(row => ({ ...row, source: pins.includes(row.id) ? 'manual' : 'weekly' }));
         const activity = active ? { title: config.title, url: config.url, ends_at: config.end } : null;
         return sendCardListCache(req, res, setCardListCache(key, { cards, activity }, cards.length));
