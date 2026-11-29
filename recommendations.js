@@ -15,7 +15,7 @@ const labels = {
     explore: '自由探索'
 };
 
-function rankTier(rows, output) {
+function* rankTier(rows) {
     const pools = {};
     for (const source of reservationOrder) {
         const eligible = rows.filter((r) => source === 'explore' || r[source]);
@@ -72,7 +72,7 @@ function rankTier(rows, output) {
             if (alternate) group[i] = take(alternate, authors, false) || take(alternate, authors, true);
             if (!group[i]) group[i] = take('explore', authors, false) || take('explore', authors, true);
         }
-        output.push(...group.filter(Boolean));
+        yield group.filter(Boolean);
     }
 }
 
@@ -229,7 +229,7 @@ function shuffle(seed, key) {
 // Runs in a read-only worker. All users share the catalog, each tab supplies its own brief interest history.
 function createRanker(db) {
     let catalog, generation;
-    return ({ sql, params, seed, revision, heat, history }) => {
+    function prepare({ sql, params, seed, revision, heat, history }) {
         const now = Math.floor(Date.now() / 1000);
         const next = revision + ':' + Math.floor(now / 60);
         if (generation !== next) {
@@ -272,9 +272,30 @@ function createRanker(db) {
                 authorShuffle: author.shuffle
             });
         }
-        const deck = [];
-        for (const tier of tiers) if (tier.length) rankTier(tier, deck);
-        return deck;
+        function* batches() {
+            for (const tier of tiers) if (tier.length) yield* rankTier(tier);
+        }
+        return { batches: batches(), rows: [], total: candidates.length, minute: Math.floor(now / 60) };
+    }
+
+    // Each seed stays on the same worker. Reuse its original candidates and cursors on later pages.
+    const decks = new Map();
+    return request => {
+        const { key, offset = 0, limit } = request;
+        let deck = decks.get(key);
+        if (!deck || (offset === 0 && deck.minute !== Math.floor(Date.now() / 60000))) {
+            deck = prepare(request);
+        }
+        if (key) {
+            decks.delete(key);
+            if (decks.size >= 8) decks.delete(decks.keys().next().value);
+            decks.set(key, deck);
+        }
+        const end = limit == null ? deck.total : Math.min(offset + limit, deck.total);
+        while (deck.rows.length < end) deck.rows.push(...deck.batches.next().value);
+        if (deck.rows.length === deck.total) deck.batches = null;
+        if (!key) return deck.rows;
+        return { rows: deck.rows.slice(offset, end), total: deck.total };
     };
 }
 module.exports = { initialize, approve, replace, createRanker };

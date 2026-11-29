@@ -96,6 +96,18 @@ function initDatabase() {
             FOREIGN KEY (uploader_user_id) REFERENCES users(id) ON DELETE SET NULL
         );
 
+        CREATE TABLE IF NOT EXISTS card_thumbnail_keys (
+            card_id TEXT NOT NULL REFERENCES character_cards(id) ON DELETE CASCADE,
+            width INTEGER NOT NULL,
+            cache_version TEXT NOT NULL,
+            cache_key TEXT NOT NULL,
+            PRIMARY KEY (card_id, width)
+        ) WITHOUT ROWID;
+        CREATE TRIGGER IF NOT EXISTS invalidate_card_thumbnail_keys
+        AFTER UPDATE OF avatar_url, name ON character_cards BEGIN
+            DELETE FROM card_thumbnail_keys WHERE card_id = NEW.id;
+        END;
+
         CREATE TABLE IF NOT EXISTS character_card_tags (
             card_id TEXT NOT NULL,
             tag TEXT NOT NULL,

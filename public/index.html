@@ -413,7 +413,7 @@
                                 <a v-for="card in showcase.cards" :key="card.id" class="showcase-entry" :href="'/card/' + encodeURIComponent(card.id)"
                                    :aria-label="showcaseHelpOpen ? card.name + '，' + showcaseSourceLabel(card) : card.name" :tabindex="copy === 2 ? -1 : undefined" @click.exact.prevent="openCardFromLink(card.id)">
                                     <span class="showcase-poster">
-                                        <img :src="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
+                                        <img v-lazy-card-image="card.thumbnail_url" alt="" decoding="async" @error.once="$event.target.src = defaultAvatar">
                                         <span v-if="showcaseHelpOpen" class="showcase-source" aria-hidden="true">{{ showcaseSourceLabel(card) }}</span>
                                         <span class="showcase-caption" aria-hidden="true">{{ card.name }}</span>
                                     </span>
@@ -2409,9 +2409,11 @@
                 const viewingAuthor = ref(null);
                 const currentAudienceLabel = computed(() => GATE_AUDIENCES.find(option => option.value === cardAudience.value).label);
                 const pickAudience = (value) => {
+                    const sameList = cardAudience.value === value && contentSection.value === 'all';
                     cardAudience.value = value;
                     contentSection.value = 'all';
                     audiencePicked.value = true;
+                    if (sameList) fetchCards({ page: 1 });
                 };
                 const leaveAudience = () => {
                     audiencePicked.value = false;
@@ -3715,8 +3717,6 @@
                     card.avatar_url = API_BASE + '/api/cards/' + card.id + '/avatar';
                     return card;
                 });
-                // The gate previews each audience with the covers of its weekly top three, public cards only.
-                // The server leaves R18 cards out, so the next ones move up and one request per audience is enough.
                 const showcase = ref({ cards: [], activity: null });
                 const showcaseDialog = ref(null);
                 const showcaseCatalogOpen = ref(false);
@@ -3769,19 +3769,24 @@
                 };
                 const audiencePreviews = reactive({ all: [], general: [], male: [], female: [] });
                 let previewGeneration = 0;
-                const loadAudienceCovers = async (audience, generation) => {
-                    const params = new URLSearchParams({ sort: 'weekly', zone: 'reviewed', audience, limit: '3', exclude_r18: '1' });
-                    applyDiscoveryFilters(params);
-                    const resp = await fetch(API_BASE + '/api/cards?' + params);
-                    if (!resp.ok) return;
-                    const items = await resp.json();
-                    if (generation === previewGeneration) audiencePreviews[audience] = prepareCardList(items);
-                };
-                const loadAudiencePreviews = () => {
+                let coversLoaded = false;
+                // All four groups come from the same public weekly ranking.
+                const loadAudiencePreviews = async () => {
+                    if (coversLoaded) return;
                     const generation = ++previewGeneration;
-                    for (const { value } of GATE_AUDIENCES) {
-                        if (!audiencePreviews[value].length) loadAudienceCovers(value, generation).catch(() => {});
-                    }
+                    try {
+                        const params = applyDiscoveryFilters(new URLSearchParams());
+                        const response = await fetch(API_BASE + '/api/discovery/covers?' + params);
+                        if (!response.ok || generation !== previewGeneration) return;
+                        const groups = await response.json();
+                        if (generation !== previewGeneration) return;
+                        for (const { value } of GATE_AUDIENCES) {
+                            audiencePreviews[value] = groups[value].map(card => ({
+                                id: card.id, thumbnail_url: buildCardAssetUrl(card.id, 'thumbnail', card.version)
+                            }));
+                        }
+                        coversLoaded = true;
+                    } catch { /* The audience picker remains usable offline. */ }
                 };
                 // Covers fan out from the middle one: --k is the offset (-1, 0, 1), --k2 its square for the dip.
                 const audienceCoverStyle = (count, index) => {
@@ -3810,6 +3815,7 @@
                     } catch {}
                 };
                 const fetchCards = async (options = {}) => {
+                    if (showAudienceGate.value) return;
                     const { page = 1 } = options;
                     const force = options.force ?? Object.keys(options).length === 0;
                     uiTemplatesRequestController?.abort();
@@ -3824,7 +3830,7 @@
                     const requestedAuthor = currentTab.value === 'author' ? viewingAuthor.value?.id || '' : '';
                     const requestedPage = Math.max(1, Number(page) || 1);
                     const requestedScope = getCatalogScope();
-                    fetchCardSectionCounts();
+                    if (requestedPage === 1 || force) fetchCardSectionCounts();
                     const requestId = ++cardsRequestId;
                     cardRequestController?.abort();
                     if (force) {
@@ -3911,7 +3917,7 @@
                 const fetchUiTemplates = async (options = {}) => {
                     const { page = 1 } = options;
                     const force = options.force ?? Object.keys(options).length === 0;
-                    fetchCardSectionCounts();
+                    if (page === 1 || force) fetchCardSectionCounts();
                     cardRequestController?.abort();
                     cardRequestController = null;
                     cardsRequestId += 1;
@@ -4111,6 +4117,7 @@
 
                 const preparePreviewAsset = async (card, { waitForLoad = false } = {}) => {
                     clearPreviewAsset();
+                    if (windowWidth.value < 768) return;
                     previewAsset.cardId = card.id;
                     const candidates = [
                         { url: card.thumbnail_url, source: 'thumbnail' },
@@ -7068,6 +7075,7 @@
                 });
                 watch([blockedTags, discoveryGenre], () => {
                     ++previewGeneration;
+                    coversLoaded = false;
                     ++showcaseRequest;
                     nextShowcaseCards = null;
                     showcase.value.cards = [];
@@ -7190,7 +7198,6 @@
                     // A shared address opens once the session is known, so permissions and the R18 choice are the visitor's own.
                     Promise.allSettled([checkAdminToken(), checkUserToken()]).then(applyLocationRoute);
                     window.addEventListener('popstate', applyLocationRoute);
-                    fetchCards({ page: 1 });
                     trackVisit();
                     fetchVisits();
                     announcementPollTimer = setInterval(() => {
@@ -7350,7 +7357,7 @@
                 const source = String(binding.value || '');
                 if (source === element.dataset.lazySource) return;
                 element.dataset.lazySource = source;
-                element.style.opacity = '0';
+                if (element.hasAttribute('data-card-id')) element.style.opacity = '0';
                 if (cardImageObserver) cardImageObserver.observe(element);
                 else loadCardImage(element);
             },

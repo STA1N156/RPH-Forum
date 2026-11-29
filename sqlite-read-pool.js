@@ -89,7 +89,9 @@ if (!isMainThread && workerData?.sqliteReadWorker) {
 
         run(method, sql, params = [], fast = false) {
             const workers = fast ? this.fastWorkers : this.bulkWorkers;
-            const state = workers.reduce((best, item) => item.pending < best.pending ? item : best);
+            const state = method === 'recommend'
+                ? workers[(params.seed >>> 0) % workers.length]
+                : workers.reduce((best, item) => item.pending < best.pending ? item : best);
             const id = this.nextId++;
             state.pending += 1;
             return new Promise((resolve, reject) => {

@@ -1678,6 +1678,7 @@ const CARD_LIST_CACHE_TTL_MS = Math.max(1000, parseInt(process.env.CARD_LIST_CAC
 const CARD_LIST_CACHE_MAX_ENTRIES = Math.max(3, parseInt(process.env.CARD_LIST_CACHE_MAX_ENTRIES || '256', 10) || 256);
 const cardListCache = new Map();
 let cardListCacheRevision = 1;
+let recommendationRevision = 1;
 
 function extractCardTags(creatorNotes) {
     const tags = [];
@@ -1806,7 +1807,8 @@ function sendCardListCache(req, res, cached) {
     return res.send(cached.body);
 }
 
-function clearCardListCache(reason = '') {
+function clearCardListCache(reason = '', invalidateRecommendations = true) {
+    if (invalidateRecommendations) recommendationRevision++;
     cardListCacheRevision += 1;
     cardListCache.clear();
     if (reason) console.info(`[CardsCache] cleared reason=${reason} revision=${cardListCacheRevision}`);
@@ -3639,13 +3641,13 @@ app.put('/api/user/favorites/:id', authenticateUser, (req, res) => {
     });
     const changed = add.immediate();
     if (changed === null) return res.status(404).json({ error: '这张卡暂不可收藏' });
-    if (changed) clearCardListCache('favorite-added');
+    if (changed) clearCardListCache('favorite-added', false);
     res.json({ favorite: true, favorite_count: publicFavoriteCount(req.params.id) });
 });
 
 app.delete('/api/user/favorites/:id', authenticateUser, (req, res) => {
     const { changes } = db.prepare('DELETE FROM card_favorites WHERE user_id = ? AND card_id = ?').run(req.user.id, req.params.id);
-    if (changes) clearCardListCache('favorite-removed');
+    if (changes) clearCardListCache('favorite-removed', false);
     res.json({ favorite: false, favorite_count: publicFavoriteCount(req.params.id) });
 });
 
@@ -3898,7 +3900,7 @@ app.get('/api/cards/tags', optionalUserAuth, async (req, res) => {
 
 // Each receipt accepts impressions only for cards issued on that page.
 const recommendationReceipts = new Map();
-const recommendationDecks = new Map();
+
 let recommendationIndexVersion;
 function rememberBounded(map, key, value, limit) {
     map.set(key, value);
@@ -4095,32 +4097,18 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             rankedPage = [];
         if (publicRecommendations) {
             const history = recommendationHistory(req.query);
-            const key = JSON.stringify([filterHash, seed, cardListCacheRevision, history]);
-            let cachedDeck = recommendationDecks.get(key);
-            if (
-                !cachedDeck ||
-                (offset === 0 && Math.floor(Date.now() / 60000) !== Math.floor(cachedDeck.at / 60000))
-            ) {
-                const pending = sqliteReadPool.run('recommend', null, {
-                    sql: `SELECT cc.id FROM character_card_catalog cc ${joinClause} ${whereClause}`,
-                    params: [...joinParams, ...params],
-                    seed,
-                    history,
-                    revision: cardListCacheRevision,
-                    heat: cardPeriodHeatExpr('cc', '-7 days')
-                });
-                cachedDeck = { pending, at: Date.now() };
-                rememberBounded(recommendationDecks, key, cachedDeck, 64);
-                pending.catch(() => {
-                    if (recommendationDecks.get(key) === cachedDeck) recommendationDecks.delete(key);
-                });
-            }
-            rankedDeck = await cachedDeck.pending;
-            if (idsOnly) return res.set('Cache-Control', 'no-store').json(rankedDeck.map((row) => row.id));
-            rankedPage = rankedDeck.slice(offset, offset + limit);
+            const key = JSON.stringify([filterHash, seed, recommendationRevision, history]);
+            rankedDeck = await sqliteReadPool.run('recommend', null, {
+                sql: `SELECT cc.id FROM character_card_catalog cc ${joinClause} ${whereClause}`,
+                params: [...joinParams, ...params], seed, history, revision: recommendationRevision,
+                heat: cardPeriodHeatExpr('cc', '-7 days'), key,
+                offset: idsOnly ? 0 : offset, limit: idsOnly ? null : limit
+            });
+            rankedPage = rankedDeck.rows;
+            if (idsOnly) return res.set('Cache-Control', 'no-store').json(rankedPage.map(row => row.id));
         }
 
-        const totalQuery = rankedDeck ? Promise.resolve({ count: rankedDeck.length }) : idsOnly
+        const totalQuery = rankedDeck ? Promise.resolve({ count: rankedDeck.total }) : idsOnly
             ? Promise.resolve({ count: 0 })
             : readGet(
                 `SELECT COUNT(*) AS count
@@ -5390,31 +5378,32 @@ app.get('/api/cards/:id/thumbnail', async (req, res) => {
         const memoryKey = width === 800 ? cardId : `${cardId}@w${width}`;
         markPerf(req, 'thumbnail-start', { cardId, width });
 
-        // Hot path: edits/deletes clear this memory cache, so repeated list renders
-        // should not touch SQLite or sharp at all.
-        const hotCached = getCachedThumbnail(memoryKey);
-        if (hotCached) {
-            const cached = hotCached;
-            markPerf(req, 'thumbnail-memory-hit', { bytes: cached.body.length });
-            res.set('Content-Type', cached.contentType);
-            res.set('Cache-Control', cached.cacheControl);
-            return res.send(cached.body);
-        }
-
-        const row = db.prepare('SELECT avatar_url, name FROM character_cards WHERE id = ?').get(cardId);
-        markPerf(req, 'thumbnail-db-read', { found: Boolean(row) });
-        if (!row) return res.status(404).end();
-        const safeAvatarUrl = sanitizeAvatarUrl(row.avatar_url, cardId);
-        const cacheKey = makeThumbnailCacheKey(cardId, row, width);
-
-        // Check memory cache
-        const cached = getCachedThumbnail(memoryKey, cacheKey);
+        let cacheKey = db.prepare(
+            'SELECT cache_key FROM card_thumbnail_keys WHERE card_id = ? AND width = ? AND cache_version = ?'
+        ).pluck().get(cardId, width, THUMBNAIL_CACHE_VERSION);
+        const cached = cacheKey && getCachedThumbnail(memoryKey, cacheKey);
         if (cached) {
             markPerf(req, 'thumbnail-memory-hit', { bytes: cached.body.length });
             res.set('Content-Type', cached.contentType);
             res.set('Cache-Control', cached.cacheControl);
             return res.send(cached.body);
         }
+
+        // Old thumbnails retain their content-addressed filenames across this migration.
+        let row;
+        function loadSource() {
+            row = db.prepare('SELECT avatar_url, name FROM character_cards WHERE id = ?').get(cardId);
+            markPerf(req, 'thumbnail-db-read', { found: Boolean(row) });
+            if (!row) return false;
+            const sourceKey = makeThumbnailCacheKey(cardId, row, width);
+            if (sourceKey !== cacheKey) {
+                db.prepare('INSERT OR REPLACE INTO card_thumbnail_keys (card_id, width, cache_version, cache_key) VALUES (?, ?, ?, ?)')
+                    .run(cardId, width, THUMBNAIL_CACHE_VERSION, sourceKey);
+                cacheKey = sourceKey;
+            }
+            return true;
+        }
+        if (!cacheKey && !loadSource()) return res.status(404).end();
 
         const diskCached = await readThumbnailFromDisk(cacheKey);
         if (diskCached) {
@@ -5424,6 +5413,8 @@ app.get('/api/cards/:id/thumbnail', async (req, res) => {
             res.set('Cache-Control', diskCached.cacheControl);
             return res.send(diskCached.body);
         }
+
+        if (!row && !loadSource()) return res.status(404).end();
 
         if (thumbnailBuildPromises.has(cacheKey)) {
             markPerf(req, 'thumbnail-wait-existing-build');
@@ -5435,6 +5426,7 @@ app.get('/api/cards/:id/thumbnail', async (req, res) => {
         }
 
         const buildThumbnail = async () => {
+            const safeAvatarUrl = sanitizeAvatarUrl(row.avatar_url, cardId);
             // No avatar data — generate placeholder thumbnail with first character
             if (!safeAvatarUrl) {
                 const svg = buildPlaceholderSvg(row.name, cardId, width, Math.round(width * 4 / 3), Math.round(width * 0.4));
@@ -7872,6 +7864,34 @@ app.get('/api/admin/newapi-redemptions', authenticateAdmin, (req, res) => {
 // Only cards suitable for a public, pre-audience landing page can appear here.
 const SHOWCASE_ELIGIBLE = `cc.review_status = 'approved' AND NOT EXISTS
     (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = 'r18')`;
+
+app.get('/api/discovery/covers', async (req, res, next) => {
+    try {
+        const discovery = readDiscoveryFilter(req.query);
+        if (!discovery) return res.status(400).json({ error: '屏蔽设置格式无效' });
+        const key = 'audience-covers:' + discovery.cacheSuffix;
+        const cached = getFreshCardListCache(key);
+        if (cached) return sendCardListCache(req, res, cached);
+        const revision = cardListCacheRevision;
+        const order = 'weekly DESC, heat DESC, created_at DESC, id';
+        const rows = await sqliteReadPool.all(`WITH scores AS MATERIALIZED (
+            SELECT cc.id, cc.audience, cc.created_at, COALESCE(cc.updated_at,cc.created_at) AS version,
+                ${cardPeriodHeatExpr('cc', '-7 days')} AS weekly, ${cardHeatOrderExpr('cc')} AS heat
+            FROM character_card_catalog cc ${DISCOVERY_JOIN}
+            WHERE ${[SHOWCASE_ELIGIBLE, ...discovery.conditions].join(' AND ')}
+        ), ranks AS (
+            SELECT id, audience, version, ROW_NUMBER() OVER (ORDER BY ${order}) AS overall,
+                ROW_NUMBER() OVER (PARTITION BY audience ORDER BY ${order}) AS within_audience FROM scores
+        ) SELECT * FROM ranks WHERE overall <= 3 OR within_audience <= 3 ORDER BY overall`, discovery.params);
+        const groups = Object.fromEntries(['all', ...CARD_AUDIENCES].map(group => [group, []]));
+        for (const row of rows) {
+            const cover = { id: row.id, version: row.version };
+            if (row.overall <= 3) groups.all.push(cover);
+            if (row.within_audience <= 3 && CARD_AUDIENCES.includes(row.audience)) groups[row.audience].push(cover);
+        }
+        return sendCardListCache(req, res, setCardListCache(revision === cardListCacheRevision ? key : null, groups, rows.length));
+    } catch (err) { next(err); }
+});
 
 app.put('/api/admin/showcase', authenticateAdmin, (req, res) => {
     const { pins, title, url, start, end } = req.body;
