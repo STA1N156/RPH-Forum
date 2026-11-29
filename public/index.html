@@ -5951,12 +5951,9 @@
                     return /<!doctype|<html|<iframe|<script|<style|<div|<section|<table/i.test(candidateText);
                 });
 
-                const canDownloadSelectedCard = computed(() => {
-                    if (!selectedCard.value || previewOpening.active || previewAsset.loading || !previewAsset.ready || selectedCardDetailLoading.value || isDownloadingCard.value) {
-                        return false;
-                    }
-                    return true;
-                });
+                const canDownloadSelectedCard = computed(() =>
+                    Boolean(selectedCard.value) && !selectedCardDetailLoading.value && !isDownloadingCard.value
+                );
 
                 const downloadButtonLabel = computed(() => {
                     if (selectedCard.value) {
@@ -5968,7 +5965,6 @@
                         if (isFreeDownload) return '下载角色卡';
                     }
                     if (isDownloadingCard.value) return '下载中…';
-                    if (previewAsset.loading) return '图片加载中...';
                     return '下载角色卡';
                 });
 
