@@ -18,6 +18,7 @@ try {
     console.warn('[Server] sharp unavailable, image compression disabled:', err.message);
 }
 const { db, DB_PATH, initDatabase, cleanupLoginAttempts, cleanupOldLogs } = require('./database');
+const { PNG_SIGNATURE, buildCardPng } = require('./card-png');
 const { SqliteReadPool } = require('./sqlite-read-pool');
 const { computeCardDiscovery, catalogGenreSql } = require('./discovery-classifier');
 
@@ -4958,25 +4959,6 @@ async function resolveAvatarAsset(avatarUrl) {
     return fetchRemoteAvatarAsset(avatarUrl);
 }
 
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-const PNG_IHDR_END_OFFSET = 33;
-const crc32Table = new Uint32Array(256);
-for (let i = 0; i < 256; i++) {
-    let current = i;
-    for (let bit = 0; bit < 8; bit++) {
-        current = (current & 1) ? (0xEDB88320 ^ (current >>> 1)) : (current >>> 1);
-    }
-    crc32Table[i] = current >>> 0;
-}
-
-function crc32(buffer) {
-    let crc = 0xFFFFFFFF;
-    for (const value of buffer) {
-        crc = (crc >>> 8) ^ crc32Table[(crc ^ value) & 0xFF];
-    }
-    return (crc ^ 0xFFFFFFFF) >>> 0;
-}
-
 function sanitizeDownloadFilename(name) {
     const normalizedName = String(name || 'character-card')
         .trim()
@@ -4996,82 +4978,6 @@ function createAttachmentDisposition(filename) {
     return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
-function buildCardMetadataChunk(cardData) {
-    const sanitized = sanitizeCardDataForStorage(cardData).value;
-    const payload = Buffer.from(JSON.stringify(sanitized ?? null), 'utf8').toString('base64');
-    const chunkData = Buffer.concat([
-        Buffer.from('chara\0', 'latin1'),
-        Buffer.from(payload, 'utf8')
-    ]);
-    const chunkType = Buffer.from('tEXt', 'ascii');
-    const chunkLength = Buffer.alloc(4);
-    chunkLength.writeUInt32BE(chunkData.length, 0);
-    const chunkCrc = Buffer.alloc(4);
-    chunkCrc.writeUInt32BE(crc32(Buffer.concat([chunkType, chunkData])), 0);
-    return Buffer.concat([chunkLength, chunkType, chunkData, chunkCrc]);
-}
-
-const CARD_METADATA_CHUNK_KEYS = new Set([
-    'chara',
-    'ccv2',
-    'ccv3',
-    'character',
-    'character_card',
-    'character-card'
-]);
-
-function getPngTextChunkKeyword(type, chunkData) {
-    if (!['tEXt', 'zTXt', 'iTXt'].includes(type)) return '';
-    const splitIndex = chunkData.indexOf(0);
-    if (splitIndex < 0) return '';
-    return chunkData.subarray(0, splitIndex).toString('latin1').trim().toLowerCase();
-}
-
-function stripExistingCardMetadataChunks(pngBuffer) {
-    const source = Buffer.isBuffer(pngBuffer) ? pngBuffer : Buffer.from(pngBuffer);
-    if (source.length < PNG_IHDR_END_OFFSET || !source.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-        throw new Error('下载图片不是有效的 PNG 文件');
-    }
-
-    const parts = [source.subarray(0, PNG_SIGNATURE.length)];
-    let offset = PNG_SIGNATURE.length;
-    while (offset + 8 <= source.length) {
-        const length = source.readUInt32BE(offset);
-        const type = source.subarray(offset + 4, offset + 8).toString('ascii');
-        const chunkStart = offset;
-        const chunkEnd = offset + 12 + length;
-        if (chunkEnd > source.length) {
-            throw new Error('PNG 文件结构不完整');
-        }
-
-        const chunkData = source.subarray(offset + 8, offset + 8 + length);
-        const keyword = getPngTextChunkKeyword(type, chunkData);
-        const shouldStrip = keyword && CARD_METADATA_CHUNK_KEYS.has(keyword);
-        if (!shouldStrip) {
-            parts.push(source.subarray(chunkStart, chunkEnd));
-        }
-
-        offset = chunkEnd;
-        if (type === 'IEND') break;
-    }
-
-    return Buffer.concat(parts);
-}
-
-function injectCardMetadataIntoPng(pngBuffer, cardData) {
-    const source = stripExistingCardMetadataChunks(pngBuffer);
-    if (source.length < PNG_IHDR_END_OFFSET || !source.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-        throw new Error('下载图片不是有效的 PNG 文件');
-    }
-
-    const metadataChunk = buildCardMetadataChunk(cardData);
-    return Buffer.concat([
-        source.subarray(0, PNG_IHDR_END_OFFSET),
-        metadataChunk,
-        source.subarray(PNG_IHDR_END_OFFSET)
-    ]);
-}
-
 async function buildCardDownloadFile(card) {
     const safeAvatarUrl = sanitizeAvatarUrl(card.avatar_url, card.id);
     let pngBuffer = null;
@@ -5085,8 +4991,8 @@ async function buildCardDownloadFile(card) {
     } else {
         const asset = await resolveAvatarAsset(safeAvatarUrl);
         const contentType = String(asset.contentType || '').toLowerCase();
-        if (contentType.includes('png') && Buffer.from(asset.buffer).subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-            pngBuffer = Buffer.from(asset.buffer);
+        if (contentType.includes('png') && asset.buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+            pngBuffer = asset.buffer;
         } else if (sharp) {
             pngBuffer = await sharp(asset.buffer).png().toBuffer();
         } else {
@@ -5094,10 +5000,10 @@ async function buildCardDownloadFile(card) {
         }
     }
 
-    return injectCardMetadataIntoPng(pngBuffer, card.data);
+    return buildCardPng(pngBuffer, sanitizeCardDataForStorage(card.data).value);
 }
 
-const CARD_DOWNLOAD_CACHE_VERSION = 'card-download-v1';
+const CARD_DOWNLOAD_CACHE_VERSION = 'card-download-v2';
 const CARD_DOWNLOAD_CACHE_DIR = path.join(SERVER_DATA_DIR, 'card-download-cache');
 const CARD_DOWNLOAD_MEMORY_MAX = 50;
 const cardDownloadCache = new Map();
@@ -6459,7 +6365,7 @@ app.post('/api/cards/:id/download', requireUserOrAdmin, (req, res) => {
     try {
         const { id } = req.params;
         const card = db.prepare(
-            `SELECT cc.id, cc.name, cc.uploader_user_id, cc.review_status, cc.downloads_count,
+            `SELECT cc.id, cc.name, cc.uploader_user_id, cc.review_status, cc.downloads_count, cc.updated_at,
                     u.username, u.email, u.email_verified
              FROM character_cards cc
              LEFT JOIN users u ON cc.uploader_user_id = u.id
@@ -6521,7 +6427,7 @@ app.post('/api/cards/:id/download', requireUserOrAdmin, (req, res) => {
             downloads_count: latestDownloads,
             free_download: isFreeDownload,
             previously_downloaded: previouslyDownloaded,
-            download_url: `/api/cards/${encodeURIComponent(id)}/download/file`
+            download_url: `/api/cards/${encodeURIComponent(id)}/download/file?v=${CARD_DOWNLOAD_CACHE_VERSION}&revision=${encodeURIComponent(card.updated_at || '')}`
         });
     } catch (err) {
         if (err.statusCode) {
