@@ -85,6 +85,7 @@ const NEWAPI_QUOTA_PER_COOKIE = Math.max(1, parseInt(process.env.NEWAPI_QUOTA_PE
 const VIEW_HEAT_WEIGHT = 1.0;
 const COMMENT_HEAT_WEIGHT = 2;
 const DOWNLOAD_HEAT_WEIGHT = 2.5;
+const WEEKLY_FAVORITE_WEIGHT = 2;
 const REGISTRATION_DOWNLOAD_CREDITS = 2;
 const COMMENT_REWARD_CREDITS = 2;
 const DAILY_CREDIT_COMMENT_LIMIT = 3;
@@ -1050,6 +1051,17 @@ function personalCommentEmailKeywords(user) {
     return '下载\n次数';
 }
 
+function getPersonalCommentKeywords(userId) {
+    if (!userId) return '';
+    const row = db.prepare('SELECT comment_email_keywords, comment_email_keywords_custom FROM users WHERE id = ?').get(userId);
+    return row ? personalCommentEmailKeywords(row) : '';
+}
+
+function commentWordsForViewer(userId) {
+    const personal = getPersonalCommentKeywords(userId).split('\n').filter(Boolean);
+    return [...new Set([...getCommentEmailBlockWords(), ...personal])];
+}
+
 function isCommentEmailBlocked(content, recipientKeywords) {
     const text = normalizeCommentEmailBlockText(content);
     return isCommentHiddenFromDisplay(content)
@@ -1632,6 +1644,11 @@ function cardHeatOrderExpr(cardAlias) {
 
 function cardPeriodHeatExpr(cardAlias, periodModifier) {
     const cutoff = `datetime('now', '${periodModifier}')`;
+    const favorites = periodModifier === getRankingPeriodModifier('weekly') ? `
+        + (SELECT COUNT(*) FROM card_favorite_history h
+           WHERE h.card_id = ${cardAlias}.id AND h.first_at BETWEEN unixepoch(${cutoff}) AND unixepoch('now')
+             AND EXISTS (SELECT 1 FROM card_favorites f WHERE f.user_id = h.user_id AND f.card_id = h.card_id))
+          * ${WEEKLY_FAVORITE_WEIGHT}` : '';
     return `(
         (SELECT COUNT(*) FROM content_view_events cve
          WHERE cve.content_type = 'card' AND cve.content_id = ${cardAlias}.id AND cve.created_at >= date(${cutoff}) AND julianday(cve.created_at) >= julianday(${cutoff})) * ${VIEW_HEAT_WEIGHT}
@@ -1639,6 +1656,7 @@ function cardPeriodHeatExpr(cardAlias, periodModifier) {
            WHERE cmt.card_id = ${cardAlias}.id AND cmt.created_at >= date(${cutoff}) AND julianday(cmt.created_at) >= julianday(${cutoff})) * ${COMMENT_HEAT_WEIGHT}
         + (SELECT COUNT(*) FROM card_downloads cd
            WHERE cd.card_id = ${cardAlias}.id AND cd.created_at >= date(${cutoff}) AND julianday(cd.created_at) >= julianday(${cutoff})) * ${DOWNLOAD_HEAT_WEIGHT}
+        ${favorites}
     )`;
 }
 
@@ -1709,13 +1727,22 @@ function syncCardDiscovery(id, data, name, description, notes, meatExcluded = fa
 
 const DISCOVERY_JOIN = 'LEFT JOIN card_discovery cd ON cd.card_id = cc.id';
 
+function parseDiscoveryList(raw, valid) {
+    if (raw === undefined) return [];
+    if (typeof raw !== 'string') return null;
+    try {
+        const values = JSON.parse(raw);
+        return Array.isArray(values) && values.every(valid) ? values : null;
+    } catch { return null; }
+}
+
 function readDiscoveryFilter(query) {
-    let blocked = [];
-    if (query.blocked !== undefined) {
-        if (typeof query.blocked !== 'string') return null;
-        try { blocked = JSON.parse(query.blocked); } catch { return null; }
-        if (!Array.isArray(blocked) || blocked.some(tag => typeof tag !== 'string')) return null;
-    }
+    const blocked = parseDiscoveryList(query.blocked, tag => typeof tag === 'string');
+    const ids = parseDiscoveryList(query.blocked_authors, id => Number.isSafeInteger(id) && id > 0);
+    const words = parseDiscoveryList(query.blocked_titles, word => typeof word === 'string');
+    if (!blocked || !ids || !words) return null;
+    const authors = [...new Set(ids)].sort((a, b) => a - b);
+    const titles = [...new Set(words.map(word => word.trim()).filter(Boolean))].sort();
     const genre = String(query.genre || '').trim();
     const tags = new Set(blocked.map(tag => tag.trim().replace(/^#/, '').toLowerCase()).filter(Boolean));
     const conditions = [];
@@ -1732,7 +1759,15 @@ function readDiscoveryFilter(query) {
             WHERE blocked_tag.card_id = cc.id AND blocked_tag.tag_key IN (SELECT value FROM json_each(?)))`);
         params.push(JSON.stringify(tagList));
     }
-    return { conditions, params, cacheSuffix: JSON.stringify([genre, tagList]) };
+    if (authors.length) {
+        conditions.push('(cc.uploader_user_id IS NULL OR cc.uploader_user_id NOT IN (SELECT value FROM json_each(?)))');
+        params.push(JSON.stringify(authors));
+    }
+    if (titles.length) {
+        conditions.push('NOT EXISTS (SELECT 1 FROM json_each(?) WHERE instr(lower(cc.name), lower(value)) > 0)');
+        params.push(JSON.stringify(titles));
+    }
+    return { conditions, params, cacheSuffix: JSON.stringify([genre, tagList, authors, titles]) };
 }
 
 function getCardListCacheKey(req, sortMode, zone, representation = 'full') {
@@ -2228,8 +2263,7 @@ app.get('/api/user/me', authenticateUserAllowUnbound, (req, res) => {
 });
 
 app.get('/api/user/comment-email-keywords', authenticateUser, (req, res) => {
-    const row = db.prepare('SELECT comment_email_keywords, comment_email_keywords_custom FROM users WHERE id = ?').get(req.user.id);
-    res.set('Cache-Control', 'no-store').json({ keywords: personalCommentEmailKeywords(row) });
+    res.set('Cache-Control', 'no-store').json({ keywords: getPersonalCommentKeywords(req.user.id) });
 });
 
 app.put('/api/user/comment-email-keywords', authenticateUser, (req, res) => {
@@ -3663,6 +3697,19 @@ app.post('/api/user/favorites/:id/seen', authenticateUser, (req, res) => {
     res.set('Cache-Control', 'private, no-store').json({ favorite });
 });
 
+app.get('/api/authors/search', async (req, res, next) => {
+    const term = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!term || term.length > 80) return res.json([]);
+    try {
+        const authors = await sqliteReadPool.all(`SELECT u.id, u.username FROM users u
+            WHERE instr(lower(u.username), lower(?)) > 0 AND EXISTS (
+                SELECT 1 FROM character_card_catalog cc WHERE cc.uploader_user_id = u.id
+                AND cc.review_status IN ('approved','unreviewed')
+            ) ORDER BY (u.username = ? COLLATE NOCASE) DESC, length(u.username), u.id LIMIT 12`, [term, term]);
+        res.json(authors);
+    } catch (err) { next(err); }
+});
+
 app.get('/api/authors/:id', optionalUserAuth, (req, res) => {
     try {
         const authorId = parseAuthorId(req.params.id);
@@ -3813,7 +3860,7 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
             }
         }
         const discovery = readDiscoveryFilter(req.query);
-        if (!discovery) return res.status(400).json({ error: '屏蔽标签须为字符串数组' });
+        if (!discovery) return res.status(400).json({ error: '屏蔽设置格式无效' });
         const audience = parseCardAudience(req.query.audience);
         if (audience) {
             discovery.conditions.push('cc.audience = ?');
@@ -3959,7 +4006,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
     try {
         const sortMode = req.query.sort || 'latest';
         const discovery = readDiscoveryFilter(req.query);
-        if (!discovery) return res.status(400).json({ error: '屏蔽标签须为字符串数组' });
+        if (!discovery) return res.status(400).json({ error: '屏蔽设置格式无效' });
         const seed = req.query.seed === undefined ? Math.floor(Date.now() / 86400000) : Number(req.query.seed);
         if (sortMode === 'random' && !Number.isSafeInteger(seed)) return res.status(400).json({ error: '随机种子须为整数' });
         const zone = req.query.zone === 'unreviewed' ? 'unreviewed' : 'reviewed';
@@ -6556,6 +6603,48 @@ function getCommentRateRetryAfter(userId) {
 }
 
 // ============== Comment Routes ==============
+// Only surface comments whose original thread still exists and is visible.
+function visibleFeatureCandidates(cardId, words, candidateId = null) {
+    const candidates = "SELECT id FROM character_comments WHERE card_id = ? AND featured_at IS NOT NULL";
+    const rows = db.prepare(`WITH RECURSIVE candidates(id) AS (
+        ${candidates} UNION SELECT id FROM character_comments WHERE id = ? AND card_id = ?
+    ), ancestors(candidate, id, parent) AS (
+        SELECT c.id, c.id, c.reply_to_id FROM candidates JOIN character_comments c USING (id)
+        WHERE comment_is_hidden(c.content, ?) = 0
+        UNION
+        SELECT a.candidate, p.id, p.reply_to_id FROM ancestors a JOIN character_comments p ON p.id = a.parent
+        WHERE p.card_id = ?
+    ) SELECT candidate AS id FROM ancestors JOIN character_comments c ON c.id = ancestors.id
+      WHERE ancestors.parent IS NULL AND comment_is_hidden(c.content, ?) = 0`)
+        .all(cardId, candidateId, cardId, words, cardId, words);
+    return rows.map(row => row.id);
+}
+
+app.put('/api/cards/:cardId/comments/:id/feature', authenticateUser, (req, res) => {
+    const { cardId, id } = req.params;
+    const featured = req.body?.featured;
+    if (typeof featured !== 'boolean') return res.status(400).json({ error: '精选状态无效' });
+    const change = db.transaction(() => {
+        const card = db.prepare('SELECT uploader_user_id FROM character_cards WHERE id = ?').get(cardId);
+        if (!card || card.uploader_user_id !== req.user.id) return [403, { error: '只有这张卡的作者可以精选评论' }];
+        const comment = db.prepare('SELECT featured_at FROM character_comments WHERE card_id = ? AND id = ?').get(cardId, id);
+        if (!comment) return [404, { error: '评论不存在' }];
+        if (featured && !comment.featured_at) {
+            const visible = visibleFeatureCandidates(cardId, JSON.stringify(getCommentEmailBlockWords()), id);
+            if (!visible.includes(id)) return [404, { error: '这条评论目前不可见' }];
+            if (visible.length > 3) return [409, { error: '每张卡最多精选 3 条评论，请先取消一条' }];
+            // Release slots left behind by removed threads or moderation.
+            db.prepare(`UPDATE character_comments SET featured_at = NULL WHERE card_id = ? AND featured_at IS NOT NULL
+                AND id NOT IN (SELECT value FROM json_each(?))`).run(cardId, JSON.stringify(visible));
+        }
+        db.prepare('UPDATE character_comments SET featured_at = ? WHERE card_id = ? AND id = ?')
+            .run(featured ? (comment.featured_at || Date.now()) : null, cardId, id);
+        return [200, { featured }];
+    });
+    const [status, result] = change.immediate();
+    res.status(status).json(result);
+});
+
 async function getVisibleComments(req, options) {
     const {
         commentTable, likesTable, targetColumn, targetId,
@@ -6563,16 +6652,21 @@ async function getVisibleComments(req, options) {
     } = options;
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
-    const blockWords = getCommentEmailBlockWords();
+    const blockWords = commentWordsForViewer(userId);
     const blockWordsJson = JSON.stringify(blockWords);
+    const isCard = commentTable === 'character_comments';
+    const pins = isCard ? visibleFeatureCandidates(targetId, blockWordsJson) : [];
+    const pinList = JSON.stringify(pins);
+    const roots = pins.length ? '(c.reply_to_id IS NULL OR c.id IN (SELECT value FROM json_each(?)))' : 'c.reply_to_id IS NULL';
+    const rootParams = pins.length ? [targetId, pinList, blockWordsJson] : [targetId, blockWordsJson];
     const pageRoots = await sqliteReadPool.all(
         `SELECT c.id
          FROM ${commentTable} c
-         WHERE c.${targetColumn} = ? AND c.reply_to_id IS NULL
+         WHERE c.${targetColumn} = ? AND ${roots}
            AND comment_is_hidden(c.content, ?) = 0
-         ORDER BY c.created_at DESC, c.id DESC
+         ORDER BY ${pins.length ? 'c.featured_at DESC, ' : ''}c.created_at DESC, c.id DESC
          LIMIT ? OFFSET ?`,
-        [targetId, blockWordsJson, limit, offset]
+        [...rootParams, limit, offset]
     );
     const rootIds = pageRoots.map(row => row.id);
     let pageTree = [];
@@ -6586,14 +6680,15 @@ async function getVisibleComments(req, options) {
                 FROM ${commentTable} child
                 JOIN comment_tree parent ON child.reply_to_id = parent.id
                 WHERE child.${targetColumn} = ?
+                  ${pins.length ? 'AND child.id NOT IN (SELECT value FROM json_each(?))' : ''}
              )
              SELECT c.*, u.username AS author_name, owner.uploader_user_id AS ${ownerAlias}
              FROM comment_tree tree
              JOIN ${commentTable} c ON c.id = tree.id
              LEFT JOIN users u ON c.user_id = u.id
              LEFT JOIN ${ownerTable} owner ON owner.id = c.${targetColumn}
-             ORDER BY c.created_at DESC, c.id DESC`,
-            [...rootIds, targetId]
+             ORDER BY ${pins.length ? 'c.featured_at DESC, ' : ''}c.created_at DESC, c.id DESC`,
+            [...rootIds, targetId, ...(pins.length ? [pinList] : [])]
         );
     }
 
@@ -6610,9 +6705,9 @@ async function getVisibleComments(req, options) {
 
     const rootTotalQuery = sqliteReadPool.get(
         `SELECT COUNT(*) AS count FROM ${commentTable} c
-         WHERE c.${targetColumn} = ? AND c.reply_to_id IS NULL
+         WHERE c.${targetColumn} = ? AND ${roots}
            AND comment_is_hidden(c.content, ?) = 0`,
-        [targetId, blockWordsJson]
+        rootParams
     );
     const totalQuery = sqliteReadPool.get(
         `SELECT COUNT(*) AS count FROM ${commentTable} WHERE ${targetColumn} = ?`,
@@ -6671,7 +6766,7 @@ app.get('/api/cards/:cardId/comments', optionalUserAuth, async (req, res) => {
             userId
         });
         markPerf(req, 'comments-visible', { rows: Array.isArray(result) ? result.length : result.comments.length, total: result.total });
-        res.json(result);
+        res.set('Cache-Control', 'private, no-store').json(result);
     } catch (err) {
         console.error('Fetch comments error:', err);
         res.status(500).json({ error: '获取评论失败' });
@@ -6813,7 +6908,7 @@ app.post('/api/cards/:cardId/comments', authenticateUser, (req, res) => {
         }
         res.json({
             comment,
-            comment_hidden: isCommentHiddenFromDisplay(comment.content),
+            comment_hidden: isCommentHiddenFromDisplay(comment.content, commentWordsForViewer(userId)),
             new_credits: updatedUser.download_credits,
             credits_earned: canEarnCredits,
             card_metrics: getCardMetrics(req.params.cardId, { viewer: { user: req.user } })
@@ -6848,7 +6943,7 @@ app.get('/api/ui-templates/:templateId/comments', optionalUserAuth, async (req, 
             userId
         });
         markPerf(req, 'ui-comments-visible', { rows: Array.isArray(result) ? result.length : result.comments.length, total: result.total });
-        res.json(result);
+        res.set('Cache-Control', 'private, no-store').json(result);
     } catch (err) {
         console.error('Fetch UI template comments error:', err);
         res.status(500).json({ error: '获取评论失败' });
@@ -6982,7 +7077,7 @@ app.post('/api/ui-templates/:templateId/comments', authenticateUser, (req, res) 
         }
         res.json({
             comment,
-            comment_hidden: isCommentHiddenFromDisplay(comment.content),
+            comment_hidden: isCommentHiddenFromDisplay(comment.content, commentWordsForViewer(userId)),
             new_credits: updatedUser.download_credits,
             credits_earned: canEarnCredits,
             template_metrics: getUiTemplateMetrics(req.params.templateId, { viewer: { user: req.user } })
@@ -7929,7 +8024,7 @@ app.get('/api/showcase', async (req, res, next) => {
         const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
         const active = config.title && (!config.start || today >= config.start) && (!config.end || today <= config.end);
         const discovery = readDiscoveryFilter(req.query);
-        if (!discovery) return res.status(400).json({ error: '屏蔽标签须为字符串数组' });
+        if (!discovery) return res.status(400).json({ error: '屏蔽设置格式无效' });
         const filteredWhere = [SHOWCASE_ELIGIBLE, ...discovery.conditions].join(' AND ');
         const key = `showcase:${today}:${cardListCacheRevision}:${discovery.cacheSuffix}`;
         const cached = getFreshCardListCache(key);

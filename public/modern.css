@@ -1736,6 +1736,14 @@ body.forum-shell {
 .block-sections button { flex: 1; padding: 7px 9px; border-radius: 7px; color: var(--c-text-2); font-size: 14px; }
 .block-sections button[aria-pressed="true"] { background: var(--c-accent-soft); color: var(--c-accent-text); font-weight: 650; }
 .discovery-dialog .block-description { margin: 12px 0; }
+.comment-feature-label { color: var(--c-accent-text); font-size: 11px; font-weight: 600; }
+.block-title-form, .block-author-options { margin-top: 16px; }
+.block-author-options { border-top: 1px solid var(--c-border); padding-top: 10px; }
+.block-author-options summary { cursor: pointer; padding: 6px 0; color: var(--c-text-2); font-size: 14px; }
+.block-author-options .discovery-custom { border: 0; padding: 0; }
+.block-author-results > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.block-author-results button { color: var(--c-accent-text); padding: 6px 8px; }
+.block-author-results small, .block-author-results button:disabled { color: var(--c-text-2); }
 .mail-keywords { display: grid; gap: 8px; }
 .mail-keywords label { font-size: 14px; font-weight: 600; }
 .mail-keywords textarea { width: 100%; resize: vertical; min-height: 82px; border: 1px solid var(--c-border-strong); border-radius: 8px; padding: 8px 10px; background: var(--c-surface); color: var(--c-text); font-size: 16px; line-height: 1.5; }
@@ -1788,6 +1796,7 @@ body.forum-shell {
     .reader-back { align-self:flex-start; display:inline-flex; align-items:center; gap:2px; padding:0 14px; min-height:44px; color:var(--c-text-2); font-size:14px; }
     .reader-scroll { overflow-y:auto; overscroll-behavior:contain; padding:4px max(18px,env(safe-area-inset-right)) 28px max(18px,env(safe-area-inset-left)); }
     .reader-scroll .character-reader-body { display:flex; flex-direction:column; }
+    .reader-card-title { margin: 0 0 12px; font-size: 21px; line-height: 1.35; font-weight: 650; color: var(--c-text); overflow-wrap: anywhere; }
     .reader-heading .detail-byline { padding:0; margin:0; gap:8px; border:0; background:none; }
     .reader-heading .detail-author { gap:8px; }
     .reader-heading .detail-author-avatar { width:30px; height:30px; font-size:13px; }

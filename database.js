@@ -433,6 +433,10 @@ function initDatabase() {
     try { db.exec('CREATE INDEX IF NOT EXISTS idx_cards_likes_count ON character_cards(likes_count DESC)'); } catch (e) { /* index exists */ }
     try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_data_hash_unique ON character_cards (data_hash) WHERE data_hash IS NOT NULL'); } catch (e) { /* index exists */ }
     try { db.exec('ALTER TABLE character_comments ADD COLUMN reply_to_id TEXT'); } catch (e) { /* column exists */ }
+    if (!db.prepare('PRAGMA table_info(character_comments)').all().some(column => column.name === 'featured_at')) {
+        db.exec('ALTER TABLE character_comments ADD COLUMN featured_at INTEGER');
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS idx_comments_featured ON character_comments(card_id, featured_at DESC) WHERE featured_at IS NOT NULL');
     try { db.exec('ALTER TABLE character_comments ADD COLUMN reply_to_name TEXT'); } catch (e) { /* column exists */ }
     try { db.exec('CREATE INDEX IF NOT EXISTS idx_comments_reply ON character_comments(reply_to_id)'); } catch (e) { /* index exists */ }
     try { db.exec('ALTER TABLE ui_template_comments ADD COLUMN reply_to_id TEXT'); } catch (e) { /* column exists */ }
@@ -481,6 +485,26 @@ function initDatabase() {
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
     `);
+    // The shelf records the latest add. Weekly ranking keeps the first add even after removal.
+    db.transaction(() => {
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='card_favorite_history'").get()) return;
+        db.exec(`
+            CREATE TABLE card_favorite_history (
+                card_id TEXT NOT NULL REFERENCES character_cards(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                first_at INTEGER NOT NULL,
+                PRIMARY KEY (card_id, user_id)
+            ) WITHOUT ROWID;
+            CREATE INDEX idx_card_favorite_history_week ON card_favorite_history(card_id, first_at);
+            INSERT INTO card_favorite_history (card_id, user_id, first_at)
+                SELECT card_id, user_id, COALESCE(unixepoch(created_at), 0) FROM card_favorites;
+            CREATE TRIGGER record_first_card_favorite AFTER INSERT ON card_favorites BEGIN
+                INSERT INTO card_favorite_history (card_id, user_id, first_at)
+                VALUES (NEW.card_id, NEW.user_id, unixepoch(NEW.created_at))
+                ON CONFLICT (card_id, user_id) DO NOTHING;
+            END;
+        `);
+    }).immediate();
     try { db.exec('ALTER TABLE users ADD COLUMN avatar_updated_at TEXT'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE users ADD COLUMN username_changed_at TEXT'); } catch (e) { /* column exists */ }
     try { db.exec("ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''"); } catch (e) { /* column exists */ }

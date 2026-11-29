@@ -405,7 +405,7 @@
                         </button>
                     </header>
                     <p v-show="showcaseHelpOpen" id="showcase-help" class="showcase-help">
-                        这里收录近七天的热门角色卡和管理员手动推荐的作品，按同期浏览、评论和下载产生的热度排序。
+                        这里收录近七天的热门角色卡和管理员手动推荐的作品，按近七天的有效浏览、评论、下载和新增收藏排序。
                     </p>
                     <div ref="showcaseWindow" class="showcase-window">
                         <div class="showcase-track" :style="{ '--reel-time': showcase.cards.length * 6 + 's' }" @animationiteration.self="finishShowcaseLap">
@@ -451,7 +451,7 @@
             <div class="discovery-gate-heading">
                 <h1>选择分区</h1>
                 <button type="button" class="discovery-link" aria-haspopup="dialog" @click="openBlockSettings()">
-                    屏蔽设置<span v-if="blockedTags.length"> · {{ blockedTags.length }}</span>
+                    屏蔽设置<span v-if="blockCount"> · {{ blockCount }}</span>
                 </button>
             </div>
             <button v-if="discoveryGenre" type="button" class="discovery-gate-genre" :aria-label="'取消题材筛选：' + discoveryGenre" @click="discoveryGenre = ''">{{ discoveryGenre }} ×</button>
@@ -630,7 +630,7 @@
                     <div class="discovery-genres" role="group" aria-label="小说题材">
                         <button v-for="genre in discoveryGenres" :key="genre" type="button" :aria-pressed="discoveryGenre === genre" @click="discoveryGenre = genre">{{ genre || '不限题材' }}</button>
                     </div>
-                    <button type="button" class="discovery-link" aria-haspopup="dialog" @click="openBlockSettings()">屏蔽设置<span v-if="blockedTags.length"> · {{ blockedTags.length }}</span></button>
+                    <button type="button" class="discovery-link" aria-haspopup="dialog" @click="openBlockSettings()">屏蔽设置<span v-if="blockCount"> · {{ blockCount }}</span></button>
                 </div>
                 <div class="tag-filter-layout flex items-start gap-2" :class="{ 'tags-expanded': tagsExpanded }">
                     <!-- Sort dropdown -->
@@ -1032,11 +1032,11 @@
                     <button type="button" class="discovery-close" aria-label="关闭屏蔽设置" @click="$refs.blockDialog.close()">×</button>
                 </header>
                 <div class="block-sections" role="group" aria-label="屏蔽设置分类">
-                    <button type="button" :aria-pressed="blockSection === 'tags'" @click="selectBlockSection('tags')">卡片标签</button>
+                    <button type="button" :aria-pressed="blockSection === 'tags'" @click="selectBlockSection('tags')">广场卡片</button>
                     <button type="button" :aria-pressed="blockSection === 'mail'" @click="selectBlockSection('mail')">评论关键词</button>
                 </div>
                 <section v-if="blockSection === 'tags'">
-                    <p class="block-description">广场和推荐栏会隐藏带有所选标签的卡。偏好保存在当前浏览器。</p>
+                    <p class="block-description">以下设置用于广场卡片列表和推荐栏，保存在当前浏览器。</p>
                     <label class="discovery-rule" v-for="rule in blockRules" :key="rule.tag">
                         <span><strong>{{ rule.tag }}</strong><small>{{ rule.detail }}</small></span>
                         <input type="checkbox" :aria-label="'屏蔽 ' + rule.tag" :checked="blockedTags.includes(rule.tag)" @change="toggleBlockedTag(rule.tag)">
@@ -1050,9 +1050,37 @@
                     <div v-if="customBlockedTags.length" class="discovery-chips">
                         <button v-for="tag in customBlockedTags" :key="tag" type="button" :aria-label="'取消屏蔽 ' + tag" @click="toggleBlockedTag(tag)">{{ tag }} <span aria-hidden="true">×</span></button>
                     </div>
+                    <form class="discovery-custom block-title-form" @submit.prevent="addTitleWord">
+                        <label for="block-title-word">标题关键词</label>
+                        <div><input id="block-title-word" v-model="titleDraft" type="text" maxlength="80" autocomplete="off" placeholder="隐藏标题里含这个词的卡" @keydown.enter="$event.isComposing && $event.preventDefault()">
+                            <button type="submit" :disabled="!titleDraft.trim()">添加</button></div>
+                    </form>
+                    <div v-if="titleWords.length" class="discovery-chips">
+                        <button v-for="word in titleWords" :key="word" type="button" :aria-label="'移除标题关键词 ' + word" @click="removeTitleWord(word)">{{ word }} ×</button>
+                    </div>
+                    <details class="block-author-options">
+                        <summary>按作者隐藏<span v-if="blockedAuthors.length"> · {{ blockedAuthors.length }}</span></summary>
+                        <form class="discovery-custom" @submit.prevent="searchBlockAuthors">
+                            <label class="sr-only" for="block-author-query">作者昵称</label>
+                            <div><input id="block-author-query" v-model="authorQuery" type="search" maxlength="80" autocomplete="off" placeholder="输入作者昵称" @input="resetAuthorResults" @keydown.enter="$event.isComposing && $event.preventDefault()">
+                                <button type="submit" :disabled="!authorQuery.trim() || authorSearchState === 'loading'">搜索</button></div>
+                        </form>
+                        <div class="block-author-results" aria-live="polite">
+                            <small v-if="authorSearchState === 'loading'">正在搜索…</small>
+                            <small v-if="authorSearchState === 'error'">搜索失败，请重试。</small>
+                            <small v-if="authorSearchState === 'done' && !authorResults.length">未找到有公开角色卡的作者</small>
+                            <div v-for="author in authorResults" :key="author.id">
+                                <span>{{ author.username }}</span>
+                                <button type="button" :disabled="isBlockedAuthor(author.id)" @click="toggleAuthorBlock(author)">{{ isBlockedAuthor(author.id) ? '已隐藏' : '隐藏' }}</button>
+                            </div>
+                        </div>
+                        <div v-if="blockedAuthors.length" class="discovery-chips">
+                            <button v-for="author in blockedAuthors" :key="author.id" type="button" :aria-label="'取消隐藏 ' + author.username" @click="toggleAuthorBlock(author)">{{ author.username }} ×</button>
+                        </div>
+                    </details>
                 </section>
                 <section v-else>
-                    <p class="block-description">默认屏蔽「下载」「次数」。例如「下载后打不开」也会跳过邮件提醒。可删词或清空后保存。</p>
+                    <p class="block-description">含这些词的评论和回复会在你的评论区隐藏，也不会给你发邮件。默认是「下载」「次数」，可删词或清空后保存。</p>
                     <form class="mail-keywords" @submit.prevent="updateMailKeywords(true)">
                         <label for="mail-keyword-draft">每行一个关键词</label>
                         <textarea id="mail-keyword-draft" v-model="mailDraft" placeholder="下载&#10;次数" rows="4" maxlength="5000" :disabled="!isLoggedIn || mailState !== 'ready'" @input="mailMessage = ''"></textarea>
@@ -2114,16 +2142,18 @@
                                     <button v-if="root.user_id" type="button" class="comment-author is-link" @click="openAuthor(root.user_id)">{{ root.author_name || root.nickname }}</button>
                                     <span v-else class="comment-author">{{ root.author_name || root.nickname }}</span>
                                     <span v-if="root.user_id && root.user_id === authorId" class="text-[10px] font-bold text-white bg-primary-500 px-1.5 py-0.5 rounded-md">作者</span>
+                                    <span v-if="root.featured_at" class="comment-feature-label">作者精选</span>
                                     <span class="text-[10px] text-gray-400">{{ formatDate(root.created_at) }}</span>
                                 </div>
                                 <button v-if="canDeleteComment(root)" @click="deleteComment(root.id)" class="comment-delete text-xs">删除</button>
                             </div>
-                            <p class="text-gray-600 text-sm leading-relaxed whitespace-pre-wrap mt-1">{{ root.content }}</p>
+                            <p class="text-gray-600 text-sm leading-relaxed whitespace-pre-wrap mt-1"><span v-if="root.featured_at && root.reply_to_name" class="text-gray-400">回复 {{ root.reply_to_name }}：</span>{{ root.content }}</p>
                             <div class="flex items-center gap-3 mt-2">
                                 <button @click="likeComment(root)" class="flex items-center gap-1 text-xs transition-all active:scale-95" :class="root.user_liked ? 'text-pink-500' : 'text-gray-400 hover:text-pink-400'">
                                     <svg class="w-4 h-4" :fill="root.user_liked ? 'currentColor' : 'none'" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"></path></svg>
                                     {{ root.likes_count || 0 }}
                                 </button>
+                                <button v-if="root.card_id && isSelf(authorId)" type="button" class="text-xs text-gray-400 hover:text-primary-500" :disabled="featureBusy" @click="setCommentFeatured(root)">{{ root.featured_at ? '取消精选' : '精选' }}</button>
                                 <button @click="replyToComment(root)" class="flex items-center gap-1 text-xs text-gray-400 hover:text-primary-500 transition-all active:scale-95">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"></path></svg>
                                     回复
@@ -2149,7 +2179,8 @@
                                                 <svg class="w-3.5 h-3.5" :fill="reply.user_liked ? 'currentColor' : 'none'" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"></path></svg>
                                                 {{ reply.likes_count || 0 }}
                                             </button>
-                                            <button @click="replyToComment(reply)" class="flex items-center gap-1 text-xs text-gray-400 hover:text-primary-500 transition-all active:scale-95">
+                                            <button v-if="reply.card_id && isSelf(authorId)" type="button" class="text-xs text-gray-400 hover:text-primary-500" :disabled="featureBusy" @click="setCommentFeatured(reply)">{{ reply.featured_at ? '取消精选' : '精选' }}</button>
+                                <button @click="replyToComment(reply)" class="flex items-center gap-1 text-xs text-gray-400 hover:text-primary-500 transition-all active:scale-95">
                                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"></path></svg>
                                                 回复
                                             </button>
@@ -2193,9 +2224,9 @@
             template: `
                 <div class="character-reader-body">
                     <div class="reader-heading">
-                        <div v-if="!mobile">
-                            <h2 class="detail-title">{{ selectedCard.name }}</h2>
-                            <p v-if="selectedCard.worldbook_entry_count != null" class="card-book-count">世界书 {{ selectedCard.worldbook_entry_count }} 条</p>
+                        <div>
+                            <h2 :class="mobile ? 'reader-card-title' : 'detail-title'">{{ selectedCard.name }}</h2>
+                            <p v-if="!mobile && selectedCard.worldbook_entry_count != null" class="card-book-count">世界书 {{ selectedCard.worldbook_entry_count }} 条</p>
                         </div>
                         <div v-if="selectedCard.uploader_username" class="detail-byline" :style="authorHueStyle(selectedCard.uploader_user_id)">
                             <button type="button" class="detail-author" @click="openAuthor(selectedCard.uploader_user_id)">
@@ -2334,6 +2365,67 @@
                     } catch { return []; }
                 };
                 const blockedTags = ref(readBlocks());
+                const authorBlockKey = 'plaza-blocked-authors-v1';
+                const readBlockedAuthors = () => {
+                    try {
+                        const saved = JSON.parse(safeStorage.getItem(authorBlockKey));
+                        return Array.isArray(saved) ? saved.filter(a => a && Number.isSafeInteger(a.id) && a.id > 0 && typeof a.username === 'string') : [];
+                    } catch { return []; }
+                };
+                const blockedAuthors = ref(readBlockedAuthors());
+                const titleStorageKey = 'plaza-blocked-titles-v1';
+                const readTitleWords = () => {
+                    try {
+                        const saved = JSON.parse(safeStorage.getItem(titleStorageKey));
+                        return Array.isArray(saved) ? saved.filter(word => typeof word === 'string' && word.trim()) : [];
+                    } catch { return []; }
+                };
+                const titleWords = ref(readTitleWords());
+                const titleDraft = ref('');
+                const addTitleWord = () => {
+                    const word = titleDraft.value.trim();
+                    if (!word) return;
+                    if (!titleWords.value.some(existing => existing.toLowerCase() === word.toLowerCase())) {
+                        titleWords.value = [...titleWords.value, word];
+                    }
+                    titleDraft.value = '';
+                };
+                const removeTitleWord = word => { titleWords.value = titleWords.value.filter(item => item !== word); };
+                watch(titleWords, words => safeStorage.setItem(titleStorageKey, JSON.stringify(words)));
+                const authorQuery = ref('');
+                const authorResults = ref([]);
+                const authorSearchState = ref('idle');
+                let authorSearchId = 0;
+                const resetAuthorResults = () => {
+                    ++authorSearchId;
+                    authorResults.value = [];
+                    authorSearchState.value = 'idle';
+                };
+                const searchBlockAuthors = async () => {
+                    const term = authorQuery.value.trim();
+                    if (!term) return;
+                    const request = ++authorSearchId;
+                    authorSearchState.value = 'loading';
+                    try {
+                        const response = await fetch(API_BASE + '/api/authors/search?' + new URLSearchParams({ q: term }));
+                        if (!response.ok) throw Error();
+                        const results = await response.json();
+                        if (request !== authorSearchId) return;
+                        authorResults.value = results;
+                        authorSearchState.value = 'done';
+                    } catch {
+                        if (request === authorSearchId) authorSearchState.value = 'error';
+                    }
+                };
+                const blockCount = computed(() => blockedTags.value.length + blockedAuthors.value.length + titleWords.value.length);
+                const isBlockedAuthor = id => blockedAuthors.value.some(a => a.id === id);
+                const toggleAuthorBlock = ({ id, username }) => {
+                    if (!Number.isSafeInteger(id) || id <= 0) return;
+                    const removing = isBlockedAuthor(id);
+                    blockedAuthors.value = removing ? blockedAuthors.value.filter(a => a.id !== id) : [...blockedAuthors.value, { id, username }];
+                    safeStorage.setItem(authorBlockKey, JSON.stringify(blockedAuthors.value));
+                    showToast(removing ? '已取消屏蔽' : '已在广场隐藏该作者的角色卡', 'success');
+                };
                 const blockEntry = ref('');
                 const blockDialog = ref(null);
                 const blockSection = ref('tags');
@@ -2359,6 +2451,7 @@
                         mailDraft.value = data.keywords;
                         mailState.value = 'ready';
                         mailMessage.value = save ? '已保存到当前账号' : '';
+                        if (save) refreshOpenComments();
                     } catch (error) {
                         if (request !== mailRequest || token !== userToken.value) return;
                         mailState.value = save ? 'ready' : 'error';
@@ -2377,6 +2470,11 @@
                 };
                 const openBlockSettings = (section = 'tags') => {
                     blockEntry.value = '';
+                    titleDraft.value = '';
+                    authorQuery.value = '';
+                    resetAuthorResults();
+                    const options = blockDialog.value?.querySelector('.block-author-options');
+                    if (options) options.open = false;
                     resetMailForm();
                     selectBlockSection(section);
                     blockDialog.value?.showModal();
@@ -2398,6 +2496,8 @@
                 const applyDiscoveryFilters = params => {
                     if (discoveryGenre.value) params.set('genre', discoveryGenre.value);
                     if (blockedTags.value.length) params.set('blocked', JSON.stringify(blockedTags.value));
+                    if (titleWords.value.length) params.set('blocked_titles', JSON.stringify(titleWords.value));
+                    if (blockedAuthors.value.length) params.set('blocked_authors', JSON.stringify(blockedAuthors.value.map(a => a.id)));
                     return params;
                 };
                 // Every visit starts in the general audience; the choice is deliberately not remembered.
@@ -2569,7 +2669,7 @@
                     all.forEach(c => byId[c.id] = c);
                     // Find root ancestor of a comment
                     function findRoot(c, visited) {
-                        if (!c.reply_to_id) return c.id;
+                        if (c.featured_at || !c.reply_to_id) return c.id;
                         if (visited.has(c.id)) return c.id;
                         visited.add(c.id);
                         const parent = byId[c.reply_to_id];
@@ -2579,7 +2679,7 @@
                     const roots = [];
                     const repliesMap = {};
                     all.forEach(c => {
-                        if (!c.reply_to_id) {
+                        if (c.featured_at || !c.reply_to_id) {
                             roots.push(c);
                             if (!repliesMap[c.id]) repliesMap[c.id] = [];
                         } else {
@@ -2588,6 +2688,7 @@
                             repliesMap[rootId].push(c);
                         }
                     });
+                    roots.sort((a, b) => (b.featured_at || 0) - (a.featured_at || 0));
                     return roots.map(r => ({
                         ...r,
                         replies: (repliesMap[r.id] || []).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
@@ -3532,7 +3633,7 @@
                             ? '换个关键词试试，或清空搜索看看全部模板。'
                             : '上传独立的 UI 模板文件后，会显示在这个专属分区。';
                     }
-                    if (isDiscoveryList.value && (discoveryGenre.value || blockedTags.value.length)) return '可以换个题材，或在「屏蔽设置」里调整偏好。';
+                    if (isDiscoveryList.value && (discoveryGenre.value || blockCount.value)) return '可以换个题材，或在「屏蔽设置」里调整偏好。';
                     return '换个关键词试试，或上传您的第一张角色卡！';
                 });
 
@@ -3856,7 +3957,7 @@
                             for (const [key,value] of Object.entries(discoveryHistoryQuery)) params.set(key,value);
                         }
                     }
-                    const queryKey = JSON.stringify(['cards', requestedScope, requestedSort, requestedZone, requestedAudience, requestedQuery, requestedTag, requestedMine, requestedAuthor, params.get('genre'), params.get('blocked'), params.get('seed')]);
+                    const queryKey = JSON.stringify(['cards', requestedScope, requestedSort, requestedZone, requestedAudience, requestedQuery, requestedTag, requestedMine, requestedAuthor, params.get('genre'), params.get('blocked'), params.get('blocked_authors'), params.get('blocked_titles'), params.get('seed')]);
                     const cached = !force ? getFreshCatalogPage(cardPageCache, queryKey, requestedPage) : null;
                     if (cached) {
                         cards.value = cached.items;
@@ -6034,6 +6135,12 @@
                     }
                 };
 
+                const refreshOpenComments = () => {
+                    const { type, id } = commentTarget;
+                    const open = type === 'template' ? selectedTemplate.value : selectedCard.value;
+                    if (id && open?.id === id) fetchComments(id, type);
+                };
+                watch(userToken, refreshOpenComments);
                 const loadMoreComments = () => {
                     if (!commentsHasMore.value || loadingMoreComments.value) return;
                     fetchComments(commentTarget.id, commentTarget.type, { append: true });
@@ -6096,7 +6203,7 @@
                                 const byId = {};
                                 comments.value.forEach(c => byId[c.id] = c);
                                 function findRoot(c, visited) {
-                                    if (!c.reply_to_id) return c.id;
+                                    if (c.featured_at || !c.reply_to_id) return c.id;
                                     if (visited.has(c.id)) return c.id;
                                     visited.add(c.id);
                                     const parent = byId[c.reply_to_id];
@@ -6276,6 +6383,24 @@
                     }
                 };
 
+                const featureBusy = ref(false);
+                const setCommentFeatured = async comment => {
+                    if (featureBusy.value) return;
+                    featureBusy.value = true;
+                    try {
+                        const response = await fetch(API_BASE + '/api/cards/' + encodeURIComponent(comment.card_id)
+                            + '/comments/' + encodeURIComponent(comment.id) + '/feature', {
+                            method: 'PUT', headers: userAuthHeaders(), body: JSON.stringify({ featured: !comment.featured_at })
+                        });
+                        const result = await response.json();
+                        if (!response.ok) throw Error(result.error || '修改精选失败');
+                        if (selectedCard.value?.id === comment.card_id && commentTarget.type === 'card') {
+                            await fetchComments(comment.card_id);
+                            showToast(result.featured ? '评论已精选置顶' : '已取消精选', 'success');
+                        }
+                    } catch (err) { showToast(err.message, 'error'); }
+                    finally { featureBusy.value = false; }
+                };
                 const canDeleteComment = (comment) => {
                     return isAdmin.value || (isLoggedIn.value && currentUser.value && comment && comment.user_id === currentUser.value.id);
                 };
@@ -7073,7 +7198,7 @@
                         else fetchCards({ page: 1 });
                     }, 180);
                 });
-                watch([blockedTags, discoveryGenre], () => {
+                watch([blockedTags, blockedAuthors, titleWords, discoveryGenre], () => {
                     ++previewGeneration;
                     coversLoaded = false;
                     ++showcaseRequest;
@@ -7256,7 +7381,7 @@
                 provide('commentSection', {
                     comments, loadingComments, loadingMoreComments, commentTotal, commentsHasMore, commentTree, expandedComments,
                     newComment, isLoggedIn, formatDate, submitComment, cancelReply, replyToComment, toggleReplies,
-                    likeComment, canDeleteComment, deleteComment, openAuthor,
+                    likeComment, canDeleteComment, deleteComment, openAuthor, isSelf, featureBusy, setCommentFeatured,
                     setCommentsSentinel: element => { commentsLoadSentinel.value = element; },
                     openLogin: () => { showUserAuthModal.value = true; userAuthMode.value = 'login'; }
                 });
@@ -7272,7 +7397,8 @@
 
                 return {
                     isDark, themeFollowsParent, toggleTheme,
-                    isDiscoveryList, discoveryGenres, discoveryGenre, shuffleDiscovery, blockRules, blockedTags, blockDialog, openBlockSettings,
+                    isDiscoveryList, discoveryGenres, discoveryGenre, shuffleDiscovery, blockRules, blockedTags, blockedAuthors, blockCount, isBlockedAuthor, toggleAuthorBlock, titleDraft, titleWords, addTitleWord, removeTitleWord,
+                    authorQuery, authorResults, authorSearchState, resetAuthorResults, searchBlockAuthors, blockDialog, openBlockSettings,
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
                     openFavorites, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
