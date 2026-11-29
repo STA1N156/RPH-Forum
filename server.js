@@ -5806,6 +5806,38 @@ app.post('/api/user/submission-requests', authenticateUser, (req, res) => {
     res.status(result.request_paused_until ? 429 : result.error ? 409 : 201).json(result);
 });
 
+// A Beijing review day begins at 04:00, or 20:00 UTC on the preceding date.
+function reviewDayStart(now) {
+    const day = 24 * 3600000;
+    const offset = 4 * 3600000;
+    return Math.floor((now + offset) / day) * day - offset;
+}
+
+app.get('/api/moderation/card-rejections', requireModeration, async (req, res, next) => {
+    const day = req.query.day ?? 'today';
+    if (!['summary', 'today', 'previous'].includes(day)) return res.status(400).json({ error: '审核日期无效' });
+    res.set('Cache-Control', 'private, no-store');
+    try {
+        const now = Date.now();
+        const dayMs = 24 * 3600000;
+        const todayStart = reviewDayStart(now);
+        const start = day === 'previous' ? todayStart - dayMs : todayStart;
+        const bounds = from => [new Date(from).toISOString(), new Date(from + dayMs).toISOString()];
+        const where = `l.target_type = 'card' AND l.action IN ('admin_reject_card','moderator_reject_card')
+            AND julianday(l.created_at) >= julianday(?) AND julianday(l.created_at) < julianday(?)`;
+        const rows = day === 'summary' ? [] : await sqliteReadPool.all(`
+            SELECT l.id, l.target_id AS card_id, strftime('%Y-%m-%dT%H:%M:%fZ', l.created_at) AS created_at, l.username AS reviewer,
+                   COALESCE(json_extract(l.details,'$.name'), c.name) AS name,
+                   json_extract(l.details,'$.reason') AS reason,
+                   json_extract(l.details,'$.pause_hours') AS pause_hours, c.review_status AS current_status
+            FROM operation_logs l LEFT JOIN character_card_catalog c ON c.id = l.target_id
+            WHERE ${where} ORDER BY julianday(l.created_at) DESC, l.id DESC`, bounds(start));
+        const todayCount = day === 'today' ? rows.length : (await sqliteReadPool.get(
+            `SELECT COUNT(*) AS n FROM operation_logs l WHERE ${where}`, bounds(todayStart))).n;
+        res.json({ rows, todayCount, todayStart, start, resetInMs: Math.max(0, todayStart + dayMs - Date.now()) });
+    } catch (err) { next(err); }
+});
+
 app.get('/api/moderation/submission-requests', requireModeration, (req, res) => {
     const rows = db.prepare(`SELECT r.id, r.user_id, u.username, r.requested, r.reason
         FROM card_submission_requests r JOIN users u ON u.id = r.user_id

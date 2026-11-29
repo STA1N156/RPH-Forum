@@ -489,6 +489,9 @@
                     </form>
                 </article>
             </details>
+            <rejection-history v-if="currentTab === 'mine' && canModerate && contentSection === 'all'"
+                id="rejection-inbox" ref="rejectionHistory" :key="isAdmin ? 'admin' : currentUser.id" :auth-headers="moderationAuthHeaders"
+                @open-card="openCardFromLink"></rejection-history>
             <!-- Credits Banner (Only in Mine Tab) -->
             <div v-if="currentTab === 'mine'" class="credits-banner mb-6 p-4 sm:p-5 animate-fade-in relative overflow-hidden">
                 <div class="absolute right-0 top-0 w-32 h-32 bg-blue-50 rounded-full -mr-10 -mt-10 blur-2xl opacity-60 group-hover:opacity-100 transition-opacity duration-500"></div>
@@ -2323,8 +2326,91 @@
             `
         };
 
+        const RejectionHistory = {
+            props: { authHeaders: { type: Function, required: true } },
+            emits: ['open-card'],
+            setup(props) {
+                const open = ref(false), day = ref('today'), report = ref(null), error = ref('');
+                const onlyPending = ref(false);
+                const rows = computed(() => (report.value?.rows || []).filter(row => !onlyPending.value || row.current_status === 'pending'));
+                const timeZone = 'Asia/Shanghai';
+                const reviewDate = new Intl.DateTimeFormat('zh-CN', { timeZone, month: 'long', day: 'numeric' });
+                const reviewTime = new Intl.DateTimeFormat('zh-CN', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+                const formatTime = value => reviewTime.format(new Date(value));
+                const statusLabel = { rejected: '已退回', pending: '已重新送审', approved: '已过审', unreviewed: '免审核' };
+                let controller, timer;
+                function cancel() {
+                    clearTimeout(timer);
+                    controller?.abort();
+                }
+                async function refresh() {
+                    cancel();
+                    if (document.hidden) return;
+                    const request = new AbortController();
+                    controller = request;
+                    let delay = 30000;
+                    try {
+                        const range = open.value ? day.value : 'summary';
+                        const res = await fetch('/api/moderation/card-rejections?day=' + range, {
+                            headers: props.authHeaders(), signal: request.signal, cache: 'no-store'
+                        });
+                        if (!res.ok) throw Error('读取退回记录失败');
+                        const data = await res.json();
+                        if (request.signal.aborted) return;
+                        if (day.value === 'previous' && report.value && data.todayStart !== report.value.todayStart) {
+                            day.value = 'today';
+                            return;
+                        }
+                        report.value = data;
+                        error.value = '';
+                        delay = Math.min(delay, data.resetInMs + 100);
+                    } catch (err) {
+                        if (!request.signal.aborted) error.value = '读取退回记录失败，请重试';
+                    } finally {
+                        if (!request.signal.aborted) timer = setTimeout(refresh, delay);
+                    }
+                }
+                watch([day, open], () => { report.value = null; error.value = ''; refresh(); });
+                onMounted(() => { refresh(); document.addEventListener('visibilitychange', refresh); });
+                onUnmounted(() => { cancel(); document.removeEventListener('visibilitychange', refresh); });
+                return { open, day, report, error, rows, onlyPending, formatTime, formatDate: reviewDate.format, statusLabel, refresh };
+            },
+            template: `
+                <details class="rejection-history" @toggle="open = $event.currentTarget.open">
+                    <summary>
+                        <svg class="rejection-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a9 9 0 1 1 2.5 8M3 5v5h5m4-4v6l4 2"/></svg>
+                        <strong>今日退回</strong><span v-if="report" class="rejection-count">{{ report.todayCount }}</span>
+                        <svg class="rejection-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 8 5 5 5-5"/></svg>
+                    </summary>
+                    <div class="rejection-toolbar">
+                        <div class="rejection-days" role="group" aria-label="审核日">
+                            <button type="button" :aria-pressed="day === 'today'" @click="day = 'today'">今天</button>
+                            <button type="button" :aria-pressed="day === 'previous'" @click="day = 'previous'">上一天</button>
+                        </div>
+                        <small class="rejection-date"><template v-if="report">{{ formatDate(report.start) }} · </template>北京时间 04:00 换日</small>
+                        <label><input type="checkbox" v-model="onlyPending">只看重新送审</label>
+                    </div>
+                    <p v-if="error" class="rejection-message" role="alert">{{ error }} <button type="button" @click="refresh">重试</button></p>
+                    <p v-else-if="!report" class="rejection-message" role="status">正在读取退回记录…</p>
+                    <p v-else-if="!rows.length" class="rejection-message" role="status">{{ onlyPending && report.rows.length ? '这一天退回的卡中，暂无重新送审的作品。' : '这个审核日没有退回记录。' }}</p>
+                    <article v-for="row in rows" :key="row.id">
+                        <time :datetime="row.created_at" :title="formatDate(new Date(row.created_at))">{{ formatTime(row.created_at) }}<small v-if="formatDate(new Date(row.created_at)) !== formatDate(report.start)">次日</small></time>
+                        <div class="rejection-entry">
+                            <div class="rejection-heading">
+                                <a v-if="row.current_status" :href="'/card/' + encodeURIComponent(row.card_id)"
+                                    @click.exact.prevent="$emit('open-card', row.card_id)">{{ row.name || '未命名角色卡' }}</a>
+                                <strong v-else>{{ row.name || '未命名角色卡' }}</strong>
+                                <span class="rejection-status" :class="{ 'is-pending': row.current_status === 'pending' }">{{ statusLabel[row.current_status] || '作品已移除' }}</span>
+                            </div>
+                            <p class="rejection-reason">{{ row.reason || '未记录退回原因' }}</p>
+                            <div class="rejection-attribution"><span>{{ row.reviewer || '审核员' }} 退回</span><span v-if="row.pause_hours">当时暂停新卡投稿 {{ row.pause_hours }} 小时</span></div>
+                        </div>
+                    </article>
+                </details>`
+        };
+
         const app = createApp({
-            components: { CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, AudiencePicker, UserAvatar, FollowButton, FeaturedBadge },
+            components: { RejectionHistory, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, AudiencePicker, UserAvatar, FollowButton, FeaturedBadge },
             setup() {
                 const defaultAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==';
                 
@@ -5157,20 +5243,24 @@
                     } catch (err) { showToast(err.message || '提交失败', 'error'); }
                     finally { requestBusy.value = false; refreshQuota(); }
                 };
+                const rejectionHistory = ref(null);
                 const archiveInbox = ref(null);
-                const openQuotaInbox = async () => {
+                const openReviewInbox = async (type) => {
                     showUserMenu.value = false;
                     contentSection.value = 'all';
                     currentTab.value = 'mine';
                     await nextTick();
-                    if (archiveInbox.value) {
-                        archiveInbox.value.open = true;
-                        archiveInbox.value.querySelector('summary').focus();
-                        archiveInbox.value.scrollIntoView({ block: 'nearest' });
+                    const inbox = type === 'rejections' ? rejectionHistory.value?.$el : archiveInbox.value;
+                    if (inbox) {
+                        inbox.open = true;
+                        inbox.querySelector('summary').focus({ preventScroll: true });
+                        inbox.scrollIntoView({ block: 'start' });
                     }
                 };
-                if (new URLSearchParams(location.search).get('review') === 'archives') {
-                    const stop = watch(canModerate, allowed => { if (allowed) { stop(); openQuotaInbox(); } });
+                const openQuotaInbox = () => openReviewInbox('archives');
+                const requestedInbox = new URLSearchParams(location.search).get('review');
+                if (['archives', 'rejections'].includes(requestedInbox)) {
+                    const stop = watch(canModerate, allowed => { if (allowed) { stop(); openReviewInbox(requestedInbox); } });
                 }
                 const quotaInbox = ref([]), inboxError = ref(''), inboxLoading = ref(false);
                 let inboxRequest = 0;
@@ -5535,6 +5625,7 @@
                                 cards.value[idx] = updated;
                             }
                         }
+                        rejectionHistory.value?.refresh();
                         showToast(status === 'approved' ? '已通过审核' : '已拒绝该卡片', status === 'approved' ? 'success' : 'warning');
                         fetchCards();
                     } catch (err) {
@@ -7398,7 +7489,7 @@
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
                     openFavorites, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
-                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox,
+                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox, rejectionHistory, moderationAuthHeaders,
                     requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,

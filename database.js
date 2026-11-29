@@ -341,6 +341,8 @@ function initDatabase() {
         CREATE INDEX IF NOT EXISTS idx_login_attempts_ip_time ON login_attempts(ip_address, attempt_time);
         CREATE INDEX IF NOT EXISTS idx_operation_logs_created_at ON operation_logs(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_operation_logs_action ON operation_logs(action);
+        CREATE INDEX IF NOT EXISTS idx_card_rejections_time ON operation_logs(julianday(created_at) DESC, id DESC)
+            WHERE target_type = 'card' AND action IN ('admin_reject_card','moderator_reject_card');
         CREATE INDEX IF NOT EXISTS idx_page_views_created_at ON page_views(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_account_view_limits_lookup ON account_view_limits(content_type, content_id, user_id);
         CREATE INDEX IF NOT EXISTS idx_account_view_limits_last ON account_view_limits(last_view_at);
