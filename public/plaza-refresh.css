@@ -53,15 +53,15 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
 
 /* ========== 2. 栏目导航 ========== */
 .plaza-home .catalog-navigation {
-    align-items: stretch;
+    align-items: center;
     gap: 12px;
-    margin: 6px 0 18px;
+    margin: 0 0 14px;
     border-bottom: 1px solid var(--p-line);
 }
 .plaza-home .catalog-tabs { display: flex; }
 .plaza-home .catalog-tabs > div {
     align-items: stretch;
-    gap: clamp(14px, 2.2vw, 30px) !important;
+    gap: 24px !important;
     padding: 0;
     overflow: visible;
     border: 0;
@@ -70,47 +70,46 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
     align-items: center;
     line-height: 1.2;
     padding: 0 !important;
-    min-height: 56px;
-    font-size: clamp(18px, 2.1vw, 27px) !important;
-    font-weight: 650 !important;
-    letter-spacing: -.035em;
+    min-height: 48px;
+    font-size: 15px !important;
+    font-weight: 500 !important;
     color: var(--p-ink-2) !important;
 }
-.plaza-home .catalog-tabs button svg { display: none; }
+.plaza-home .catalog-tabs button svg { display: inline-block; width: 14px; height: 14px; }
 .plaza-home .catalog-tabs button[aria-pressed="true"] {
-    color: var(--p-ink) !important;
-    font-weight: 750 !important;
+    color: var(--p-accent-ink) !important;
+    font-weight: 650 !important;
 }
 .plaza-home .catalog-tabs button[aria-pressed="true"]::after {
     right: auto;
-    width: 24px;
-    height: 3px;
+    width: 20px;
+    height: 2px;
     background: var(--p-accent);
 }
 .plaza-home .catalog-tabs button > span {
     color: var(--p-ink-2);
+    font-weight: 450;
     font-variant-numeric: tabular-nums;
-    letter-spacing: 0;
 }
 .home-cup-banner {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
-    margin-block: 3px 10px;
+    gap: 8px;
+    margin-left: auto;
     min-height: 44px;
     color: var(--p-ink);
     text-decoration: none;
 }
 .home-cup-banner img {
-    width: 40px;
-    height: 50px;
+    width: 26px;
+    height: 34px;
     object-fit: cover;
-    border-radius: 5px;
+    border-radius: 4px;
 }
-.cup-entry-copy { display: grid; gap: 2px; white-space: nowrap; }
-.cup-entry-copy strong { font: 650 16px/1.35 "Songti SC", "Noto Serif CJK SC", SimSun, serif; }
+.cup-entry-copy { display: grid; white-space: nowrap; }
+.cup-entry-copy strong { font: 600 14px/1.35 "Songti SC", "Noto Serif CJK SC", SimSun, serif; }
 .cup-entry-copy time { color: var(--p-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-.home-cup-banner svg { width: 16px; height: 16px; color: var(--p-ink-2); }
+.home-cup-banner svg { width: 13px; height: 13px; color: var(--p-ink-2); }
 .home-cup-banner:hover strong { color: var(--p-accent-ink); }
 .plaza-home .catalog-navigation :is(button, a):focus-visible { outline: 2px solid var(--p-accent); outline-offset: 2px; }
 
@@ -312,6 +311,7 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
 .updates-desk .shelf-heading { margin-bottom: 0; padding-bottom: 12px; border-bottom: 1px solid var(--p-line-2); }
 .updates-list { gap: 0 clamp(24px, 3vw, 44px); }
 .update-item {
+    position: relative;
     grid-template-columns: clamp(88px, 7vw, 102px) minmax(0, 1fr);
     align-items: start; gap: clamp(12px, 1.3vw, 20px); padding: 16px 0;
     border-bottom: 1px solid var(--p-line);
@@ -323,7 +323,12 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
     color: var(--p-ink); font-size: clamp(16px, 1.2vw, 18px); font-weight: 650; line-height: 1.4;
 }
-.update-title:hover { color: var(--p-accent-ink); }
+/* Stretch the native title link over the entry; the author keeps a separate link above it. */
+.update-title::after { content: ""; position: absolute; inset: 0; z-index: 1; }
+.update-byline .work-byline { position: relative; z-index: 2; }
+.update-title:hover, .update-title:focus-visible { color: var(--p-accent-ink); }
+.discovery-home .update-title:focus-visible { outline: none; }
+.update-title:focus-visible::after { outline: 2px solid var(--p-accent); outline-offset: -2px; }
 .update-byline { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; max-width: 100%; }
 .update-byline time { color: var(--p-ink-2); font-size: 11.5px; white-space: nowrap; }
 .update-excerpt { color: var(--p-ink-2); }
@@ -467,12 +472,14 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
 
 /* ========== 12. 手机 ========== */
 @media (max-width: 767px) {
-    .plaza-home .catalog-navigation { flex-wrap: wrap; gap: 0 8px; margin: 0 0 12px; }
-    .plaza-home .catalog-tabs button { min-height: 52px; }
-    .home-cup-banner { gap: 5px; margin: 2px 0 5px auto; }
-    .home-cup-banner img { width: 28px; height: 35px; border-radius: 4px; }
-    .cup-entry-copy { gap: 0; }
-    .cup-entry-copy strong { font-size: 13px; }
+    .plaza-home .catalog-navigation { flex-wrap: wrap; gap: 0 8px; margin-bottom: 9px; }
+    .plaza-home .catalog-tabs > div { gap: 13px !important; }
+    .plaza-home .catalog-tabs button { min-height: 44px; }
+    .plaza-home .catalog-tabs button svg { width: 12px; height: 12px; }
+    .plaza-home .catalog-tabs button > span { font-size: 11px !important; }
+    .home-cup-banner { gap: 5px; }
+    .home-cup-banner img { width: 21px; height: 27px; }
+    .cup-entry-copy strong { font-size: 12px; }
     .cup-entry-copy time { font-size: 11px; }
     .home-cup-banner svg { width: 12px; height: 12px; }
 
@@ -509,6 +516,6 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
 
 @media (max-width: 360px) {
     .plaza-home .catalog-tabs > div { gap: 10px !important; }
-    .plaza-home .catalog-tabs button { gap: 4px !important; font-size: 16px !important; }
+    .plaza-home .catalog-tabs button { gap: 4px !important; }
     .home-cup-banner img { display: none; }
 }

@@ -232,8 +232,8 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261201-plaza-nav">
-    <link rel="stylesheet" href="/plaza-refresh.css?v=20261201-plaza-nav">
+    <link rel="stylesheet" href="/modern.css?v=20261201-catalog-b">
+    <link rel="stylesheet" href="/plaza-refresh.css?v=20261201-catalog-b">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -566,8 +566,8 @@
                 </div>
             </div>
                 <a v-if="currentTab === 'all'" class="home-cup-banner" href="/events/typhon" @click.exact.prevent="enterCup">
-                    <img src="/events/typhon/cup.webp" alt="" width="40" height="50">
-                    <span class="cup-entry-copy"><strong>第一届提丰杯</strong><time datetime="2027-01-31">1 月 31 日截稿</time></span>
+                    <img src="/events/typhon/cup.webp" alt="" width="26" height="34">
+                    <span class="cup-entry-copy"><strong>第一届提丰杯</strong><time datetime="2027-01-31">1月31日截稿</time></span>
                     <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path stroke-linecap="round" stroke-linejoin="round" d="m8 5 5 5-5 5"/></svg>
                 </a>
             </div>
@@ -733,12 +733,9 @@
                     <ol v-if="front.updates.length" class="updates-list" data-byline-shelf="updates">
                         <li v-for="card in front.updates" :key="card.id" class="update-item">
                             <div class="update-cover">
-                                <a class="absolute inset-0 grid place-items-center" tabindex="-1" aria-hidden="true"
-                                   :href="'/card/' + encodeURIComponent(card.id)" @click.exact.prevent="openFrontCard(card, $event.currentTarget)">
-                                    <span v-if="isFrontLocked(card)">R18</span>
-                                    <img v-else :src="frontCover(card, 240) || defaultAvatar" alt="" loading="lazy" decoding="async"
-                                         @error.once="$event.target.src = defaultAvatar">
-                                </a>
+                                <span v-if="isFrontLocked(card)">R18</span>
+                                <img v-else :src="frontCover(card, 240) || defaultAvatar" alt="" loading="lazy" decoding="async"
+                                     @error.once="$event.target.src = defaultAvatar">
                                 <work-cover-counts v-if="!isFrontLocked(card)" :card="card"></work-cover-counts>
                             </div>
                             <div class="update-copy">
@@ -2325,12 +2322,12 @@
             template: `
                 <div class="character-reader-body">
                     <div class="reader-heading">
-                        <div>
+                        <div class="reader-title-group">
+                            <h2 :class="mobile ? 'reader-card-title' : 'detail-title'">{{ selectedCard.name }}</h2>
                             <div v-if="(selectedCard.is_featured && selectedCard.review_status !== 'unreviewed') || selectedCard.discovery_genre || selectedCard.tags?.length || selectedCard.is_r18" class="detail-meta">
                                 <featured-badge v-if="selectedCard.is_featured && selectedCard.review_status !== 'unreviewed'"></featured-badge>
                                 <work-tags full :card="selectedCard"></work-tags>
                             </div>
-                            <h2 :class="mobile ? 'reader-card-title' : 'detail-title'">{{ selectedCard.name }}</h2>
                             <work-cover-counts v-if="mobile" class="reader-counts" :card="selectedCard"></work-cover-counts>
                         </div>
                         <div v-if="selectedCard.uploader_username" class="detail-byline" :style="authorHueStyle(selectedCard.uploader_user_id)">
