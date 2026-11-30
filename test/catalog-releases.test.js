@@ -1,0 +1,229 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const Database = require('better-sqlite3');
+
+async function startForum(t) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forum-releases-'));
+    const host = '127.0.0.1';
+    const listener = net.createServer().listen(0, host);
+    await once(listener, 'listening');
+    const { port } = listener.address();
+    await new Promise(resolve => listener.close(resolve));
+    const env = { DATA_DIR: dir, HOST: host, PORT: String(port), NODE_PATH: process.env.NODE_PATH || '', ADMIN_PASSWORD: 'fixture-only' };
+    const child = spawn(process.execPath, [require.resolve('../server')], {
+        env,
+        stdio: ['ignore', 'ignore', 'pipe']
+    });
+    const exited = once(child, 'exit');
+    let errors = '';
+    child.stderr.on('data', chunk => { errors += chunk; });
+    let db;
+    t.after(async () => {
+        child.kill();
+        await exited;
+        db?.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+    const base = 'http://' + host + ':' + port;
+    const deadline = Date.now() + 10000;
+    while (!(await fetch(base + '/health').then(r => r.ok, () => false))) {
+        if (child.exitCode !== null || Date.now() > deadline) throw new Error('Forum did not start: ' + errors);
+        await delay(50);
+    }
+    db = new Database(path.join(dir, 'forum.db'));
+    return { db, base, password: env.ADMIN_PASSWORD };
+}
+
+test('the public release timeline paginates file replacements in timestamp order', async t => {
+    const { db, base } = await startForum(t);
+    const insert = db.prepare(`INSERT INTO character_cards
+        (id, name, created_at, latest_rank_at, updated_at, review_status, reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+    const early = '2026-11-02T09:00:00Z', later = '2026-11-02 20:00:00';
+    const release = '2026-11-04T10:00:00Z', note = '2026-11-11T15:00:00Z';
+    function work(id, created, replaced, edited, status = 'approved') {
+        insert.run(id, id, created, replaced, edited, status, status === 'approved' ? edited : null);
+    }
+    work('edition-a', later, release, release);
+    work('edition-z', early, '2026-11-04 10:00:00', release);
+    work('edition-older', early, '2026-11-04T08:00:00Z', note);
+    work('private', early, release, note, 'pending');
+    work('adult', early, release, note);
+    db.prepare("INSERT INTO character_card_tags(card_id,tag,tag_key) VALUES ('adult','R18','r18')").run();
+    for (let i = 0; i < 80; i++) work('note-' + i, early, early, note);
+
+    async function page(params) {
+        const response = await fetch(base + '/api/cards?' + new URLSearchParams({ zone: 'reviewed', ...params }));
+        assert.equal(response.status, 200);
+        return { ids: (await response.json()).map(row => row.id), count: Number(response.headers.get('X-Total-Count')) };
+    }
+    assert.deepEqual(await page({ sort: 'releases', limit: 2 }), { ids: ['edition-z', 'edition-a'], count: 3 });
+    assert.deepEqual(await page({ sort: 'releases', limit: 2, offset: 2 }), { ids: ['edition-older'], count: 3 });
+    assert.deepEqual(await page({ sort: 'releases', q: 'older' }), { ids: ['edition-older'], count: 1 });
+    assert.deepEqual((await page({ sort: 'newest', q: 'edition' })).ids, ['edition-a', 'edition-z', 'edition-older']);
+    assert.equal((await page({ sort: 'updated', q: 'note-' })).count, 80);
+});
+
+async function adminCardEditor(base, password) {
+    const login = await fetch(base + '/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password })
+    });
+    assert.equal(login.status, 200);
+    return (id, data) => fetch(base + '/api/cards/' + id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', origin: base, cookie: login.headers.get('set-cookie').split(';')[0] },
+        body: JSON.stringify({ data, reupload_replace: true })
+    });
+}
+
+test('replacing a card during the timeline cooldown still records its approved recommendation revision', async t => {
+    const { db, base, password } = await startForum(t);
+    const now = new Date().toISOString();
+    const previous = { name: 'Harbor', first_mes: 'Old opening' };
+    db.prepare(`INSERT INTO character_cards (id, name, data, created_at, latest_rank_at, updated_at, reviewed_at, review_status)
+        VALUES ('harbor', ?, ?, ?, ?, ?, ?, 'approved')`).run(previous.name, JSON.stringify(previous), now, now, now, now);
+    db.prepare("INSERT INTO recommendation_publications(card_id, first_at) VALUES ('harbor', unixepoch(?))").run(now);
+    const replace = await adminCardEditor(base, password);
+    assert.equal((await replace('harbor', { ...previous, first_mes: 'New opening' })).status, 200);
+    assert.equal(db.prepare("SELECT latest_rank_at FROM character_cards WHERE id = 'harbor'").pluck().get(), now);
+    assert.equal(db.prepare("SELECT count(*) FROM recommendation_edits WHERE card_id = 'harbor'").pluck().get(), 1);
+});
+
+test('reuploading identical legacy data does not bump it when the editor fills absent listing fields', async t => {
+    const { db, base, password } = await startForum(t);
+    const published = '2025-01-01 00:00:00';
+    const raw = { data: { name: 'Lake', first_mes: 'At the lake.' } };
+    db.prepare(`INSERT INTO character_cards(id, name, data, review_status, reviewed_at, created_at, latest_rank_at, updated_at)
+        VALUES ('lake', 'Lake', ?, 'approved', ?, ?, ?, ?)`).run(JSON.stringify(raw), published, published, published, published);
+    const replace = await adminCardEditor(base, password);
+    assert.equal((await replace('lake', raw)).status, 200);
+    const rank = db.prepare("SELECT latest_rank_at FROM character_cards WHERE id = 'lake'").pluck();
+    assert.equal(rank.get(), published);
+    assert.equal((await replace('lake', { data: { ...raw.data, first_mes: 'Across the lake.' } })).status, 200);
+    assert.notEqual(rank.get(), published);
+});
+
+test('public featured pages are the featured subset of newest, even after reselection and edits', async t => {
+    const { db, base, password } = await startForum(t);
+    const memberId = db.prepare(`
+        INSERT INTO users(username, password_hash) SELECT 'member', password_hash FROM admin_users LIMIT 1
+    `).run().lastInsertRowid;
+    const add = db.prepare(`INSERT INTO character_cards
+        (id, name, created_at, updated_at, is_featured, views_count, review_status, reviewed_at, uploader_user_id)
+        VALUES (@id, @id, @created, @created, @featured, @views, @status, @reviewed, @owner)`);
+    function work(id, created, { featured = 1, views = 0, status = 'approved' } = {}) {
+        add.run({ id, created, featured, views, status, reviewed: status === 'approved' ? created : null, owner: memberId });
+    }
+    work('old', '2020-01-01', { featured: 0, views: 9000 });
+    work('early', '2026-11-12T03:00:00Z');
+    work('late-a', '2026-11-12 22:00:00');
+    work('late-z', '2026-11-12T22:00:00Z');
+    work('other', '2026-11-14', { featured: 0 });
+    work('pending', '2026-11-15', { status: 'pending' });
+    work('adult', '2026-11-15');
+    db.prepare("INSERT INTO character_card_tags(card_id,tag,tag_key) VALUES ('adult','R18','r18')").run();
+
+    async function page(params, headers = {}) {
+        const r = await fetch(base + '/api/cards?' + new URLSearchParams({ sort: 'featured', limit: 20, ...params }), { headers });
+        assert.equal(r.status, 200);
+        return { total: Number(r.headers.get('X-Total-Count')), rows: await r.json() };
+    }
+    const post = (url, body) => fetch(base + url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const login = await post('/api/auth/login', { password });
+    assert.equal(login.status, 200);
+    const admin = { origin: base, cookie: login.headers.get('set-cookie').split(';')[0] };
+    const user = await post('/api/user/login', { username: 'member', password });
+    assert.equal(user.status, 200);
+    const member = { authorization: 'Bearer ' + (await user.json()).token };
+    db.prepare("UPDATE character_cards SET updated_at = '2026-11-30', latest_rank_at = '2026-11-30' WHERE id = 'old'").run();
+    const selected = await fetch(base + '/api/cards/old/feature', { method: 'PUT', headers: admin });
+    assert.equal(selected.status, 200);
+
+    const order = ['late-z', 'late-a', 'early', 'old'];
+    assert.deepEqual((await page({ sort: 'newest' })).rows.filter(c => c.is_featured).map(c => c.id), order);
+    const first = await page({ limit: 2 });
+    assert.equal(first.total, 4);
+    assert.deepEqual(first.rows.map(c => c.id), order.slice(0, 2));
+    assert.deepEqual((await page({ limit: 2, offset: 2 })).rows.map(c => c.id), order.slice(2));
+    assert.deepEqual((await page({ blocked_titles: JSON.stringify(['late']) })).rows.map(c => c.id), ['early', 'old']);
+    for (const viewer of [member, admin]) {
+        assert.deepEqual((await page({}, viewer)).rows.map(c => c.id), ['adult', ...order]);
+    }
+    assert.ok((await page({ mine: 1 }, member)).rows.some(c => c.id === 'pending'));
+});
+
+test('the weekly board ignores the uploader and counts each commenter once', async t => {
+    const { db, base } = await startForum(t);
+    const hash = db.prepare('SELECT password_hash FROM admin_users LIMIT 1').get().password_hash;
+    const user = name => db.prepare('INSERT INTO users(username, password_hash) VALUES (?, ?)').run(name, hash).lastInsertRowid;
+    const [owner, other, fan, a, b, c, d] = ['owner', 'other', 'fan', 'a', 'b', 'c', 'd'].map(user);
+    const now = new Date().toISOString();
+    const add = db.prepare(`INSERT INTO character_cards (id, name, created_at, updated_at, review_status, reviewed_at, uploader_user_id)
+        VALUES (?, ?, ?, ?, 'approved', ?, ?)`);
+    add.run('self-promoted', 'self-promoted', now, now, now, owner);
+    add.run('read-by-others', 'read-by-others', now, now, now, other);
+    add.run('one-chatty-fan', 'one-chatty-fan', now, now, now, other);
+    const view = db.prepare("INSERT INTO content_view_events (content_type, content_id, user_id, created_at) VALUES ('card', ?, ?, ?)");
+    const comment = db.prepare('INSERT INTO character_comments (id, card_id, user_id, content, created_at) VALUES (?, ?, ?, ?, ?)');
+    let n = 0;
+    // The uploader views, downloads and comments on their own card many times: none of it counts.
+    for (let i = 0; i < 10; i++) { view.run('self-promoted', owner, now); comment.run('c' + n++, 'self-promoted', owner, 'up', now); }
+    db.prepare('INSERT INTO card_downloads (card_id, user_id, created_at) VALUES (?, ?, ?)').run('self-promoted', owner, now);
+    view.run('self-promoted', fan, now);
+    // Four different readers: 4 heat.
+    for (const reader of [a, b, c, d]) view.run('read-by-others', reader, now);
+    // One reader posts five comments: one commenter (2 heat) plus their view = 3 heat.
+    // Counted per comment it would be 11 and lead the board.
+    for (let i = 0; i < 5; i++) comment.run('c' + n++, 'one-chatty-fan', fan, 'hi', now);
+    view.run('one-chatty-fan', fan, now);
+
+    const response = await fetch(base + '/api/cards?' + new URLSearchParams({ zone: 'reviewed', sort: 'weekly', limit: 10 }));
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).map(row => row.id), ['read-by-others', 'one-chatty-fan', 'self-promoted']);
+});
+
+test('favorite cards expose the same tag and cover metadata as the catalog only while approved', async t => {
+    const { db, base, password } = await startForum(t);
+    const { lastInsertRowid: member } = db.prepare(
+        "INSERT INTO users(username, password_hash, email, email_verified) SELECT 'reader', password_hash, '123456789@qq.com', 1 FROM admin_users LIMIT 1"
+    ).run();
+    const add = db.prepare(`INSERT INTO character_cards
+        (id, name, review_status, reviewed_at, creator_notes, worldbook_entry_count, ui_template_count, ui_template_variable_count)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP, '#西幻#剧情 一段备注，详见 https://example.org/map#route', 41, 1, 9)`);
+    for (const [id, status] of [['public-work', 'approved'], ['returned-work', 'rejected']]) {
+        add.run(id, id, status);
+        db.prepare('INSERT INTO card_favorites (user_id, card_id) VALUES (?, ?)').run(member, id);
+    }
+    const login = await fetch(base + '/api/user/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'reader', password })
+    });
+    assert.equal(login.status, 200);
+    const r = await fetch(base + '/api/user/favorites', {
+        headers: { authorization: 'Bearer ' + (await login.json()).token }
+    });
+    assert.equal(r.status, 200);
+    const { items, total } = await r.json();
+    assert.equal(total, 2);
+    const work = items.find(item => item.id === 'public-work');
+    const unavailable = items.find(item => item.id === 'returned-work');
+    assert.deepEqual(work.tags, ['西幻', '剧情']);
+    assert.equal(work.discovery_genre, '西幻');
+    assert.equal(work.worldbook_entry_count, 41);
+    assert.equal(work.ui_template_count, 1);
+    assert.equal(work.ui_template_variable_count, 9);
+    assert.equal('creator_notes' in work, false);
+    assert.equal(unavailable.name, null);
+    assert.deepEqual(unavailable.tags, []);
+    for (const field of ['discovery_genre', 'worldbook_entry_count', 'ui_template_count', 'ui_template_variable_count']) {
+        assert.equal(unavailable[field], null);
+    }
+});

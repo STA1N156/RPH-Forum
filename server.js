@@ -19,8 +19,12 @@ try {
 }
 const { db, DB_PATH, initDatabase, cleanupLoginAttempts, cleanupOldLogs } = require('./database');
 const { PNG_SIGNATURE, buildCardPng } = require('./card-png');
+const { CARD_DETAIL_PREVIEW_VERSION, buildCardDetailPreviewJson, parseCardDetailPreview,
+    clonePlainObject, parseStoredCardData, stripTemplateCodeFence } = require('./card-detail-preview');
+const { shouldAdvanceRelease } = require('./release-rank');
+const { readNotes: readListNotes } = require('./public/card-list-copy');
 const { SqliteReadPool } = require('./sqlite-read-pool');
-const { computeCardDiscovery, catalogGenreSql } = require('./discovery-classifier');
+const { computeCardDiscovery, guessGenre, catalogGenreSql } = require('./discovery-classifier');
 
 const app = express();
 let sqliteReadPool = null;
@@ -1612,7 +1616,8 @@ function templateCommentHeatCountExpr(templateAlias = 'ui_templates') {
     return templateCommentCountExpr(templateAlias);
 }
 
-const NON_R18_CARD = "NOT EXISTS (SELECT 1 FROM character_card_tags rating WHERE rating.card_id = cc.id AND rating.tag_key = 'r18')";
+const R18_CARD = "EXISTS (SELECT 1 FROM character_card_tags rating WHERE rating.card_id = cc.id AND rating.tag_key = 'r18')";
+const NON_R18_CARD = `NOT ${R18_CARD}`;
 const isGuestViewer = req => !req.user && !req.admin;
 
 function cardIsR18(id) {
@@ -1691,20 +1696,30 @@ function cardHeatOrderExpr(cardAlias) {
     return `((IFNULL(${cardAlias}.views_count, 0) * ${VIEW_HEAT_WEIGHT}) + (IFNULL(${cardCommentHeatCountExpr(cardAlias)}, 0) * ${COMMENT_HEAT_WEIGHT}) + (IFNULL(${cardAlias}.downloads_count, 0) * ${DOWNLOAD_HEAT_WEIGHT}))`;
 }
 
+// Period boards (daily/weekly/monthly) rank on activity inside the window. The uploader's own views,
+// comments, downloads and favorites do not count, and a commenter counts once per window however many
+// comments they post, so replying under your own card or chatting in its thread cannot lift it.
+// All-time heat (cardHeatOrderExpr / computeCardHeatFromRow) is unchanged: it is the displayed heat and
+// feeds cookie rewards.
 function cardPeriodHeatExpr(cardAlias, periodModifier) {
     const cutoff = `datetime('now', '${periodModifier}')`;
+    const notOwner = column => `${column} IS NOT ${cardAlias}.uploader_user_id`;
     const favorites = periodModifier === getRankingPeriodModifier('weekly') ? `
         + (SELECT COUNT(*) FROM card_favorite_history h
            WHERE h.card_id = ${cardAlias}.id AND h.first_at BETWEEN unixepoch(${cutoff}) AND unixepoch('now')
+             AND ${notOwner('h.user_id')}
              AND EXISTS (SELECT 1 FROM card_favorites f WHERE f.user_id = h.user_id AND f.card_id = h.card_id))
           * ${WEEKLY_FAVORITE_WEIGHT}` : '';
     return `(
         (SELECT COUNT(*) FROM content_view_events cve
-         WHERE cve.content_type = 'card' AND cve.content_id = ${cardAlias}.id AND cve.created_at >= date(${cutoff}) AND julianday(cve.created_at) >= julianday(${cutoff})) * ${VIEW_HEAT_WEIGHT}
-        + (SELECT COUNT(*) FROM character_comments cmt
-           WHERE cmt.card_id = ${cardAlias}.id AND cmt.created_at >= date(${cutoff}) AND julianday(cmt.created_at) >= julianday(${cutoff})) * ${COMMENT_HEAT_WEIGHT}
+         WHERE cve.content_type = 'card' AND cve.content_id = ${cardAlias}.id AND cve.created_at >= date(${cutoff}) AND julianday(cve.created_at) >= julianday(${cutoff})
+           AND ${notOwner('cve.user_id')}) * ${VIEW_HEAT_WEIGHT}
+        + (SELECT COUNT(DISTINCT cmt.user_id) FROM character_comments cmt
+           WHERE cmt.card_id = ${cardAlias}.id AND cmt.created_at >= date(${cutoff}) AND julianday(cmt.created_at) >= julianday(${cutoff})
+             AND cmt.user_id IS NOT NULL AND ${notOwner('cmt.user_id')}) * ${COMMENT_HEAT_WEIGHT}
         + (SELECT COUNT(*) FROM card_downloads cd
-           WHERE cd.card_id = ${cardAlias}.id AND cd.created_at >= date(${cutoff}) AND julianday(cd.created_at) >= julianday(${cutoff})) * ${DOWNLOAD_HEAT_WEIGHT}
+           WHERE cd.card_id = ${cardAlias}.id AND cd.created_at >= date(${cutoff}) AND julianday(cd.created_at) >= julianday(${cutoff})
+             AND ${notOwner('cd.user_id')}) * ${DOWNLOAD_HEAT_WEIGHT}
         ${favorites}
     )`;
 }
@@ -1774,6 +1789,7 @@ function syncCardDiscovery(id, data, name, description, notes, meatExcluded = fa
         .run(id, genre || null, adult_chars ?? null, effective_chars ?? null, meatExcluded ? 1 : 0);
 }
 
+db.function('card_guess_genre', { deterministic: true }, guessGenre);
 const DISCOVERY_JOIN = 'LEFT JOIN card_discovery cd ON cd.card_id = cc.id';
 
 function parseDiscoveryList(raw, valid) {
@@ -1870,7 +1886,7 @@ function sendCardListCache(req, res, cached) {
     res.set('ETag', cached.etag);
     res.set('X-Total-Count', String(cached.totalCount));
     res.set('Cache-Control', 'private, max-age=0, must-revalidate');
-    res.set('Vary', 'Accept-Encoding');
+    res.vary('Accept-Encoding');
     res.type('application/json');
 
     if (hasRequestEtag(req, cached.etag)) {
@@ -2807,25 +2823,6 @@ function recommendationContentHash(raw) {
     return hashCardData(content);
 }
 
-function parseStoredCardData(data) {
-    if (!data) return null;
-    if (typeof data === 'object') return data;
-    try {
-        return JSON.parse(data);
-    } catch {
-        return null;
-    }
-}
-
-function clonePlainObject(value) {
-    if (!value || typeof value !== 'object') return {};
-    try {
-        return JSON.parse(JSON.stringify(value));
-    } catch {
-        return { ...value };
-    }
-}
-
 function isEmbeddedAvatarPayload(value) {
     if (typeof value !== 'string') return false;
     const normalized = value.trim();
@@ -2859,247 +2856,6 @@ function sanitizeCardDataForStorage(rawData) {
         : cloned;
     const changed = stripEmbeddedAvatarPayloadsFromContent(content);
     return { value: cloned, changed };
-}
-
-function getCharacterDisplayName(content = {}) {
-    return content.name || content.char_name || 'Character';
-}
-
-function applyCardDisplayMacros(text, content = {}) {
-    if (!text) return '';
-    return String(text).replace(/\{\{char\}\}/gi, getCharacterDisplayName(content));
-}
-
-function applyCardRegexScripts(text, content = {}, raw = {}) {
-    if (!text) return '';
-
-    const charName = getCharacterDisplayName(content);
-    const protectedSegmentPattern = /(<!DOCTYPE html>[\s\S]*?<\/html>|<html\b[^>]*>[\s\S]*?<\/html>|<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|```[\s\S]*?```|`[^`]+`|<\/?[a-zA-Z][\w:-]*[^>]*>)/gi;
-    const protectedSegmentExactPattern = /^(<!DOCTYPE html>[\s\S]*?<\/html>|<html\b[^>]*>[\s\S]*?<\/html>|<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|```[\s\S]*?```|`[^`]+`|<\/?[a-zA-Z][\w:-]*[^>]*>)$/i;
-    const replaceOutsideProtectedSegments = (source, regex, replacement) => {
-        return String(source || '').split(protectedSegmentPattern).map(part => {
-            if (!part || protectedSegmentExactPattern.test(part)) return part;
-            return part.replace(regex, replacement);
-        }).join('');
-    };
-
-    const htmlDocPattern = /(<!doctype html>|<html\b[^>]*>)/i;
-    const htmlMatch = String(text).trim().match(htmlDocPattern);
-    let protectedHtml = '';
-    let hasProtectedHtml = false;
-    let preText = '';
-    let postText = '';
-
-    if (htmlMatch) {
-        const startIndex = String(text).indexOf(htmlMatch[0]);
-        const closeTag = '</html>';
-        const closeIndex = String(text).toLowerCase().lastIndexOf(closeTag);
-        if (closeIndex !== -1 && closeIndex > startIndex) {
-            const endIndex = closeIndex + closeTag.length;
-            protectedHtml = String(text).substring(startIndex, endIndex).replace(/\{\{char\}\}/gi, charName);
-            preText = String(text).substring(0, startIndex);
-            postText = String(text).substring(endIndex);
-            hasProtectedHtml = true;
-        }
-    }
-
-    let result = hasProtectedHtml ? `${preText}___HTML_BLOCK_PLACEHOLDER___${postText}` : String(text);
-    result = result.replace(/\{\{char\}\}/gi, charName);
-
-    const scripts =
-        content.extensions?.regex_scripts
-        || raw.extensions?.regex_scripts
-        || content.regex_scripts
-        || raw.regex_scripts
-        || content.data?.extensions?.regex_scripts
-        || null;
-
-    if (scripts) {
-        const scriptList = Array.isArray(scripts) ? scripts : Object.values(scripts);
-        scriptList.forEach(script => {
-            try {
-                if (!script || script.disabled === true || script.promptOnly) return;
-                let regexPattern = script.regex || script.findRegex;
-                let flags = script.flags || script.regexFlags || 'g';
-                const replacement = Object.prototype.hasOwnProperty.call(script, 'replacement')
-                    ? script.replacement
-                    : (script.replaceString || '');
-                if (!regexPattern) return;
-
-                if (typeof regexPattern === 'string' && regexPattern.startsWith('/') && regexPattern.lastIndexOf('/') > 0) {
-                    const lastSlash = regexPattern.lastIndexOf('/');
-                    const potentialFlags = regexPattern.substring(lastSlash + 1);
-                    if (/^[gimsuy]*$/.test(potentialFlags)) {
-                        flags = potentialFlags;
-                        regexPattern = regexPattern.substring(1, lastSlash);
-                    }
-                }
-
-                [
-                    ['(?s)', 's'],
-                    ['(?i)', 'i'],
-                    ['(?m)', 'm']
-                ].forEach(([modifier, flag]) => {
-                    if (typeof regexPattern === 'string' && regexPattern.includes(modifier)) {
-                        regexPattern = regexPattern.split(modifier).join('');
-                        if (!String(flags).includes(flag)) flags += flag;
-                    }
-                });
-
-                flags = Array.from(new Set(String(flags || 'g').split(''))).join('');
-                const re = new RegExp(regexPattern, flags);
-                const shouldProtectHtml = typeof regexPattern === 'string' && !/[<>]/.test(regexPattern) && !regexPattern.includes('```');
-                result = shouldProtectHtml
-                    ? replaceOutsideProtectedSegments(result, re, replacement)
-                    : result.replace(re, replacement);
-            } catch (err) {
-                console.warn('[CardDetailPreview] regex script skipped:', err.message);
-            }
-        });
-    }
-
-    if (hasProtectedHtml) {
-        result = result.replace('___HTML_BLOCK_PLACEHOLDER___', protectedHtml);
-    }
-
-    return result;
-}
-
-function getCardUiTemplateMarkup(template) {
-    const candidates = [
-        template?.htmlTemplate,
-        template?.template,
-        template?.html,
-        template?.content,
-        template?.markup
-    ];
-    return candidates.find(item => typeof item === 'string' && item.trim()) || '';
-}
-
-function normalizeCardUiTemplatePreviewItem(template, index, options = {}) {
-    const html = getCardUiTemplateMarkup(template);
-    if (!html) return null;
-    const fallbackName = options.fallbackName || 'UI模板';
-    const fallbackVariables = options.fallbackVariables || {};
-    const idPrefix = options.idPrefix || 'embedded-ui';
-    return {
-        ...template,
-        id: template.id || `${idPrefix}-${index + 1}`,
-        name: template.name || template.title || `${fallbackName} ${index + 1}`,
-        htmlTemplate: stripTemplateCodeFence(String(html)),
-        initialVariableState: clonePlainObject(
-            template.initialVariableState
-            || template.initialVariables
-            || template.variables
-            || template.variableState
-            || template.previewData
-            || template.sampleData
-            || fallbackVariables
-            || {}
-        ),
-        order: Number.isFinite(Number(template.order)) ? Number(template.order) : 100
-    };
-}
-
-function collectCardUiTemplateList(value) {
-    if (!value) return [];
-    if (typeof value === 'string') {
-        try {
-            return collectCardUiTemplateList(JSON.parse(stripTemplateCodeFence(value)));
-        } catch {
-            return [];
-        }
-    }
-    if (Array.isArray(value)) return value;
-    if (Array.isArray(value.templates)) return value.templates;
-    if (Array.isArray(value.uiTemplates)) return value.uiTemplates;
-    if (Array.isArray(value.ui_templates)) return value.ui_templates;
-    return [];
-}
-
-function extractCardUiTemplatePreviewItems(sources = [], options = {}) {
-    const seen = new Set();
-    const templates = [];
-    const addTemplate = (template) => {
-        const normalized = normalizeCardUiTemplatePreviewItem(template, templates.length, options);
-        if (!normalized) return;
-        const key = template.id || `${normalized.name || ''}:${String(normalized.htmlTemplate).slice(0, 120)}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        templates.push(normalized);
-    };
-    const visit = (candidate) => {
-        if (!candidate) return;
-        if (typeof candidate === 'string') {
-            const cleaned = stripTemplateCodeFence(candidate);
-            try {
-                visit(JSON.parse(cleaned));
-            } catch {
-                if (/<[a-z][\s\S]*>/i.test(cleaned)) addTemplate({ htmlTemplate: cleaned });
-            }
-            return;
-        }
-        if (Array.isArray(candidate)) {
-            candidate.forEach(visit);
-            return;
-        }
-        if (getCardUiTemplateMarkup(candidate)) addTemplate(candidate);
-        collectCardUiTemplateList(candidate).forEach(addTemplate);
-    };
-    sources.forEach(visit);
-    return templates.sort((a, b) => (b.order || 0) - (a.order || 0));
-}
-
-function extractCardEmbeddedUiTemplates(rawData = {}) {
-    const content = rawData?.data || rawData || {};
-    const candidates = [
-        content.uiTemplates,
-        content.ui_templates,
-        rawData.uiTemplates,
-        rawData.ui_templates,
-        content.extensions?.uiTemplates,
-        content.extensions?.ui_templates,
-        content.extensions?.rp_hub_ui_templates,
-        rawData.extensions?.uiTemplates,
-        rawData.extensions?.ui_templates,
-        rawData.extensions?.rp_hub_ui_templates
-    ];
-    return extractCardUiTemplatePreviewItems(candidates, {
-        fallbackName: 'UI模板',
-        idPrefix: 'embedded-ui'
-    });
-}
-
-function buildCardDetailPreview(rawData, fallback = {}) {
-    const raw = parseStoredCardData(rawData) || {};
-    const content = raw.data || raw || {};
-    const sourceDescription = fallback.description || content.description || content.char_persona || '';
-    return {
-        version: 1,
-        detail_ready: true,
-        name: fallback.name || content.name || content.char_name || '',
-        description: applyCardDisplayMacros(sourceDescription, content),
-        personality: applyCardDisplayMacros(content.personality || '', content),
-        first_mes: applyCardRegexScripts(content.first_mes || '', content, raw),
-        uiTemplates: extractCardEmbeddedUiTemplates(raw)
-    };
-}
-
-function buildCardDetailPreviewJson(rawData, fallback = {}) {
-    try {
-        return JSON.stringify(buildCardDetailPreview(rawData, fallback));
-    } catch (err) {
-        console.warn('[CardDetailPreview] build failed:', err.message);
-        return JSON.stringify({
-            version: 1,
-            detail_ready: true,
-            name: fallback.name || '',
-            description: fallback.description || '',
-            personality: '',
-            first_mes: '',
-            uiTemplates: []
-        });
-    }
 }
 
 function syncCardEditableFieldsIntoData(rawData, updates = {}) {
@@ -3136,25 +2892,11 @@ function syncCardEditableFieldsIntoData(rawData, updates = {}) {
     return JSON.stringify(cloned);
 }
 
-function parseCardDetailPreview(value) {
-    const parsed = parseStoredCardData(value);
-    if (!parsed || typeof parsed !== 'object') return null;
-    return {
-        version: Number(parsed.version || 1),
-        detail_ready: true,
-        name: parsed.name || '',
-        description: parsed.description || '',
-        personality: parsed.personality || '',
-        first_mes: parsed.first_mes || '',
-        uiTemplates: Array.isArray(parsed.uiTemplates) ? parsed.uiTemplates : []
-    };
-}
-
 function attachCardDetailPreview(card, { keepPreviewColumn = false } = {}) {
     if (!card) return card;
     const preview = parseCardDetailPreview(card.detail_preview);
     card._display = preview || {
-        version: 1,
+        version: CARD_DETAIL_PREVIEW_VERSION,
         detail_ready: false,
         name: card.name || '',
         description: card.description || '',
@@ -3209,15 +2951,6 @@ function normalizeUiTemplateCollection(value) {
     if (Array.isArray(value.ui_templates)) return value.ui_templates;
     if (typeof value === 'object') return Object.values(value);
     return [];
-}
-
-function stripTemplateCodeFence(value) {
-    const text = String(value || '').trim();
-    if (!text.startsWith('```')) return String(value || '');
-    return text
-        .replace(/^```[a-zA-Z0-9_-]*\s*\n?/, '')
-        .replace(/\n?```\s*$/, '')
-        .trim();
 }
 
 function addVariableKeysFromObject(value, target) {
@@ -3460,17 +3193,19 @@ function scheduleCardUiSummaryBackfill() {
 function scheduleCardDetailPreviewBackfill() {
     if (!CARD_DETAIL_PREVIEW_BACKFILL) return;
     let processed = 0;
+    let lastRow = 0;
     const started = performance.now();
 
     const runNext = () => {
         try {
             const row = db.prepare(
-                `SELECT id, name, description, data
+                `SELECT rowid AS cursor, id, name, description, data, detail_preview
                  FROM character_cards
-                 WHERE detail_preview IS NULL OR detail_preview = ''
-                 ORDER BY created_at DESC
+                 WHERE rowid > ?
+                   AND CASE WHEN json_valid(detail_preview) THEN COALESCE(json_extract(detail_preview, '$.version'), 0) ELSE 0 END <> ?
+                 ORDER BY rowid
                  LIMIT 1`
-            ).get();
+            ).get(lastRow, CARD_DETAIL_PREVIEW_VERSION);
 
             if (!row) {
                 if (processed > 0) {
@@ -3479,15 +3214,14 @@ function scheduleCardDetailPreviewBackfill() {
                 return;
             }
 
-            const detailPreview = buildCardDetailPreviewJson(row.data, {
-                name: row.name,
-                description: row.description || ''
-            });
-            db.prepare('UPDATE character_cards SET detail_preview = ? WHERE id = ?')
-                .run(detailPreview, row.id);
-
-            processed += 1;
-            if (processed % 100 === 0) {
+            lastRow = row.cursor;
+            const detailPreview = buildCardDetailPreviewJson(row.data, row, parseCardDetailPreview(row.detail_preview));
+            if (detailPreview !== null) {
+                db.prepare('UPDATE character_cards SET detail_preview = ? WHERE id = ? AND detail_preview IS ?')
+                    .run(detailPreview, row.id, row.detail_preview);
+                processed += 1;
+            }
+            if (processed && processed % 100 === 0) {
                 console.info(`[CardDetailPreview] backfilled ${processed} card(s) total=${formatDuration(performance.now() - started)}`);
             }
         } catch (err) {
@@ -3712,15 +3446,19 @@ app.get('/api/user/favorites', authenticateUser, (req, res) => {
     const requested = Math.max(1, parseInt(req.query.page, 10) || 1);
     const total = db.prepare('SELECT COUNT(*) AS n FROM card_favorites WHERE user_id = ?').get(req.user.id).n;
     const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
-    const items = db.prepare(`SELECT f.card_id AS id, cc.name, cc.updated_at, u.username AS uploader_username,
+    const rows = db.prepare(`SELECT f.card_id AS id, cc.name, cc.updated_at, u.username AS uploader_username,
+        cc.creator_notes, cc.worldbook_entry_count, cc.ui_template_count, cc.ui_template_variable_count,
+        ${catalogGenreSql} AS discovery_genre,
         strftime('%Y-%m-%dT%H:%M:%SZ', f.created_at) AS saved_at,
         cc.id IS NOT NULL AND f.unread_approval IS NOT NULL AS has_update,
         EXISTS (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = 'r18') AS is_r18
         FROM card_favorites f
-        LEFT JOIN character_cards cc ON cc.id = f.card_id AND cc.review_status = 'approved'
+        LEFT JOIN character_card_catalog cc ON cc.id = f.card_id AND cc.review_status = 'approved'
+        ${DISCOVERY_JOIN}
         LEFT JOIN users u ON u.id = cc.uploader_user_id
         WHERE f.user_id = ? ORDER BY f.created_at DESC, f.card_id LIMIT ? OFFSET ?`)
         .all(req.user.id, pageSize, (page - 1) * pageSize);
+    const items = rows.map(({ creator_notes, ...card }) => ({ ...card, tags: readListNotes(creator_notes).tags }));
     res.set('Cache-Control', 'private, no-store').json({ items, page, total, pageSize });
 });
 
@@ -3913,7 +3651,7 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
     try {
         let reviewedWhere = "review_status = 'approved'";
         const params = [];
-        if (!['random', 'newest'].includes(req.query.sort)) {
+        if (!['random', 'newest', 'releases', 'featured'].includes(req.query.sort)) {
             if (req.admin || isModeratorUser(req.user)) {
                 reviewedWhere = "review_status != 'unreviewed'";
             } else if (req.user) {
@@ -4180,12 +3918,16 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             if (zone === 'reviewed' && !mineOnly && !authorId) whereParts.push("cc.review_status = 'approved'");
             orderByClause = 'card_shuffle_key(cc.id, ?) ASC, cc.id ASC';
             orderParams.push(seed);
-        } else if (sortMode === 'newest') {
+        } else if (sortMode === 'newest' || sortMode === 'featured') {
             if (zone === 'reviewed' && !mineOnly && !authorId) whereParts.push("cc.review_status = 'approved'");
-            orderByClause = 'cc.created_at DESC, cc.id DESC';
-        } else if (sortMode === 'featured') {
-            whereParts.push('cc.is_featured = 1');
-            orderByClause = 'cc.created_at DESC';
+            if (sortMode === 'featured') whereParts.push('cc.is_featured = 1');
+            orderByClause = 'julianday(cc.created_at) DESC, cc.id DESC';
+        } else if (sortMode === 'releases') {
+            // Replacing a file advances latest_rank_at; editing its listing only advances updated_at.
+            whereParts.push("cc.review_status = 'approved'",
+                'julianday(cc.latest_rank_at) > julianday(cc.created_at)',
+                'julianday(cc.latest_rank_at) <= julianday(cc.updated_at)');
+            orderByClause = 'julianday(cc.latest_rank_at) DESC, cc.id DESC';
         } else if (sortMode === 'updated') {
             whereParts.push('cc.updated_at IS NOT NULL AND julianday(cc.updated_at) > julianday(cc.created_at)');
             orderByClause = 'cc.updated_at DESC, cc.created_at DESC';
@@ -4231,8 +3973,8 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const selectColumns = idsOnly
             ? 'cc.id'
             : `cc.id, cc.name, cc.description, cc.creator_notes, ${catalogGenreSql} AS discovery_genre,
-                    cc.downloads_count, cc.uploader_user_id, cc.created_at, cc.latest_rank_at, cc.updated_at,
-                    cc.views_count, cc.is_featured, cc.review_status, cc.audience,
+                    cc.downloads_count, cc.uploader_user_id, (SELECT username FROM users WHERE id = cc.uploader_user_id) AS uploader_username,
+                    cc.created_at, cc.latest_rank_at, cc.updated_at, cc.views_count, cc.is_featured, cc.review_status, cc.audience,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
                     ${favoriteCountSql} AS favorite_count, cc.worldbook_entry_count, COALESCE(cc.has_ui_templates, 0) AS has_ui_templates,
                     COALESCE(cc.ui_template_count, 0) AS ui_template_count,
@@ -5687,18 +5429,19 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, (req, res) => {
         card.already_downloaded = Boolean(req.user && db.prepare(
             'SELECT 1 FROM card_downloads WHERE card_id = ? AND user_id = ? LIMIT 1'
         ).get(req.params.id, req.user.id));
-        if (!parseCardDetailPreview(card.detail_preview)) {
+        const storedPreview = parseCardDetailPreview(card.detail_preview);
+        if (storedPreview?.version !== CARD_DETAIL_PREVIEW_VERSION) {
             const rawDataRow = db.prepare('SELECT data FROM character_cards WHERE id = ?').get(req.params.id);
             markPerf(req, 'card-detail-preview-miss-read-data', {
                 dataBytes: rawDataRow ? Buffer.byteLength(rawDataRow.data || '', 'utf8') : 0
             });
-            const previewJson = buildCardDetailPreviewJson(rawDataRow?.data || null, {
-                name: card.name,
-                description: card.description || ''
-            });
-            db.prepare('UPDATE character_cards SET detail_preview = ? WHERE id = ?').run(previewJson, req.params.id);
-            card.detail_preview = previewJson;
-            markPerf(req, 'card-detail-preview-built', { previewBytes: Buffer.byteLength(previewJson, 'utf8') });
+            const previewJson = buildCardDetailPreviewJson(rawDataRow?.data, card, storedPreview);
+            if (previewJson !== null) {
+                db.prepare('UPDATE character_cards SET detail_preview = ? WHERE id = ? AND detail_preview IS ?')
+                    .run(previewJson, req.params.id, card.detail_preview);
+                card.detail_preview = previewJson;
+                markPerf(req, 'card-detail-preview-built', { previewBytes: Buffer.byteLength(previewJson, 'utf8') });
+            }
         }
         Object.assign(card, getCardMetrics(req.params.id, { viewer: { admin: req.admin, user: req.user } }));
         markPerf(req, 'card-detail-metrics');
@@ -6082,7 +5825,7 @@ app.put('/api/cards/:id', (req, res) => {
         const values = [];
         const hasDataUpdate = data !== undefined && data !== null;
         const hasReviewContentUpdate = hasDataUpdate || name !== undefined || description !== undefined;
-        const shouldRefreshLatestRank = reupload_replace === true && hasDataUpdate;
+        const releaseRequested = reupload_replace === true && hasDataUpdate;
         const nextName = name !== undefined ? name : card.name;
         const nextDescription = description !== undefined ? description : card.description;
         const nextCreatorNotes = creator_notes !== undefined ? creator_notes : card.creator_notes;
@@ -6164,6 +5907,17 @@ app.put('/api/cards/:id', (req, res) => {
         const editTime = new Date().toISOString();
         fields.push('updated_at = ?');
         values.push(editTime);
+        let previousFileHash = card.data_hash;
+        if (hasDataUpdate && previousFileHash !== nextDataHash) {
+            // Compare both files with the same listing fields, including cards stored before hashes existed.
+            const priorData = syncCardEditableFieldsIntoData(card.data, editableDataFields);
+            previousFileHash = hashCardData(parseStoredCardData(priorData) || priorData);
+        }
+        // A changed file moves the card up 「最近更新」 at most once per cooldown (release-rank.js).
+        const shouldRefreshLatestRank = shouldAdvanceRelease({
+            requested: releaseRequested, previousHash: previousFileHash, nextHash: nextDataHash,
+            createdAt: card.created_at, latestRankAt: card.latest_rank_at, now: Date.parse(editTime)
+        });
         if (shouldRefreshLatestRank) {
             fields.push('latest_rank_at = ?');
             values.push(editTime);
@@ -6171,7 +5925,7 @@ app.put('/api/cards/:id', (req, res) => {
         values.push(req.params.id);
         const updateCard = db.transaction(() => {
             db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ?`).run(...values);
-            if (shouldRefreshLatestRank) {
+            if (releaseRequested) {
                 recommendations.replace(db, card.id,
                     recommendationContentHash(card.data), recommendationContentHash(detailPreviewDataSource));
                 if (decoded.role === 'admin' && card.review_status === 'approved') {
@@ -6185,9 +5939,7 @@ app.put('/api/cards/:id', (req, res) => {
                     && (nextCreatorNotes || '') === (card.creator_notes || '')
                     && !!db.prepare('SELECT 1 FROM card_discovery WHERE card_id = ? AND meat_excluded = 1').get(card.id);
                 if (preserveExclusion && hasDataUpdate) {
-                    // The edit form can resend an identical card while changing only its cover or audience.
-                    const priorData = syncCardEditableFieldsIntoData(card.data, editableDataFields);
-                    preserveExclusion = nextDataHash === hashCardData(parseStoredCardData(priorData) || priorData);
+                    preserveExclusion = nextDataHash === previousFileHash;
                 }
                 syncCardDiscovery(req.params.id, detailPreviewDataSource, nextName, nextDescription, nextCreatorNotes, preserveExclusion);
             }
@@ -8017,16 +7769,22 @@ app.put('/api/admin/showcase', authenticateAdmin, (req, res) => {
     res.json({ success: true });
 });
 
-app.get('/api/showcase', async (req, res, next) => {
+app.get('/api/showcase', optionalUserAuth, async (req, res, next) => {
     try {
         const config = JSON.parse(getSettingValue('plaza_showcase') || '{}');
         const pins = config.pins || [];
         const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
         const active = config.title && (!config.start || today >= config.start) && (!config.end || today <= config.end);
+        const activity = active ? { title: config.title, url: config.url, ends_at: config.end } : null;
+        if (req.query.activity_only === '1') return res.json({ activity });
         const discovery = readDiscoveryFilter(req.query);
         if (!discovery) return res.status(400).json({ error: '屏蔽设置格式无效' });
-        const filteredWhere = [SHOWCASE_ELIGIBLE, ...discovery.conditions].join(' AND ');
-        const key = `showcase:${today}:${cardListCacheRevision}:${discovery.cacheSuffix}`;
+        const viewer = isGuestViewer(req) ? 'guest' : 'member';
+        const excludeR18 = viewer === 'guest' || req.query.exclude_r18 === '1';
+        const eligibility = excludeR18 ? SHOWCASE_ELIGIBLE : "cc.review_status = 'approved'";
+        const filteredWhere = [eligibility, ...discovery.conditions].join(' AND ');
+        const key = `showcase:${viewer}:${excludeR18}:${today}:${cardListCacheRevision}:${discovery.cacheSuffix}`;
+        res.vary('Authorization').vary('Cookie');
         const cached = getFreshCardListCache(key);
         if (cached) return sendCardListCache(req, res, cached);
         // Manual picks reserve places in the selection. Every selected card then
@@ -8043,11 +7801,10 @@ app.get('/api/showcase', async (req, res, next) => {
                 SELECT * FROM candidates WHERE weekly_heat > 0 OR manual
                 ORDER BY manual DESC, ${heatOrder} LIMIT 24
             )
-            SELECT id, name, updated_at,
-                (SELECT username FROM users WHERE users.id = selection.uploader_user_id) AS uploader_username
-            FROM selection ORDER BY ${heatOrder}`, [...pins, ...discovery.params]);
-        const cards = rows.map(row => ({ ...row, source: pins.includes(row.id) ? 'manual' : 'weekly' }));
-        const activity = active ? { title: config.title, url: config.url, ends_at: config.end } : null;
+            SELECT cc.id, cc.name, cc.updated_at, ${excludeR18 ? '0' : R18_CARD} AS is_r18,
+                (SELECT username FROM users WHERE users.id = cc.uploader_user_id) AS uploader_username
+            FROM selection cc ORDER BY ${heatOrder}`, [...pins, ...discovery.params]);
+        const cards = rows.map(row => ({ ...row, is_r18: Boolean(row.is_r18), source: pins.includes(row.id) ? 'manual' : 'weekly' }));
         return sendCardListCache(req, res, setCardListCache(key, { cards, activity }, cards.length));
     } catch (err) { next(err); }
 });
