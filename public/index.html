@@ -954,8 +954,8 @@
                             <!-- Description -->
                             <div class="text-xs sm:text-sm text-gray-500 leading-relaxed break-words whitespace-pre-line overflow-hidden relative" :class="[card.creator_notes ? 'line-clamp-5 sm:line-clamp-6' : 'line-clamp-6 sm:line-clamp-[8]', { 'blur-sm select-none': isR18Card(card) && !r18Confirmed }]">{{ renderCardPreview(card.description || '暂无描述') }}</div>
                             <div v-if="card.review_status === 'rejected' && card.rejection_reason" class="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
-                                拒绝原因：{{ card.rejection_reason }}
-                                <button v-if="currentUser && !currentUser.is_moderator && currentUser.id === card.uploader_user_id" @click.stop="startEditCard(card)" class="resubmit-link">编辑并重提原卡</button>
+                                退回原因：{{ card.rejection_reason }}
+                                <button v-if="currentUser && !currentUser.is_moderator && currentUser.id === card.uploader_user_id" @click.stop="startEditCard(card)" class="resubmit-link">修改后重新送审</button>
                             </div>
                         </div>
 
@@ -1048,7 +1048,8 @@
                 @cancel="deleteBusy && $event.preventDefault()" @close="deleteTarget = null">
             <div v-if="deleteTarget" class="discovery-dialog-body">
                 <h2 id="delete-card-title">删除「{{ deleteTarget.name }}」？</h2>
-                <p v-if="deleteTarget.review_status === 'pending'">这张卡正在审核。删除后会退出审核队列，本周已用的投稿名额不会返还。</p>
+                <p v-if="deleteTarget.review_status === 'pending'">删除后，这张卡会退出审核队列。首次过审前占用的待审名额会返还到原投稿周。</p>
+                <p v-else-if="deleteTarget.uploader_user_id && deleteTarget.review_status === 'approved'">删除已过审的卡不会返还名额。</p>
                 <p>删除后无法恢复。</p>
                 <p v-if="deleteError" role="alert">{{ deleteError }}</p>
                 <div class="delete-confirm-actions">
@@ -1300,8 +1301,10 @@
                 </div>
                 <div class="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex flex-col h-full">
                     <div v-if="contentSection !== 'uitemplates' && isLoggedIn" class="submission-quota" aria-live="polite">
-                        <div><strong>本周已投稿新卡</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
-                        <p><template v-if="submissionQuota?.extra">含 {{ submissionQuota.extra }} 张补档名额。</template>{{ quotaFull ? '本周名额已用完。' : '' }}周一 00:00（北京时间）重置。原卡修改和重提不计入周名额。</p>
+                        <div><strong>本周已用新卡名额</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
+                        <p v-if="submissionQuota?.pending != null && submissionQuota?.approved != null">待审占用 {{ submissionQuota.pending }} 张 · 已过审 {{ submissionQuota.approved }} 张<template v-if="submissionQuota.extra"> · 含 {{ submissionQuota.extra }} 张补档名额</template></p>
+                        <p>新卡送审占 1 个名额，首次过审前被退回或删除会返还原投稿周的名额。已过审的原卡更新不再占用。每周一 00:00（北京时间）重置。</p>
+                        <p v-if="quotaFull && !cardPauseNotice">本周名额已满。待审或已过审的原卡仍可修改。</p>
                         <p v-if="cardPauseNotice" role="status">{{ cardPauseNotice }}</p>
                         <p v-if="submissionQuota?.request_paused_until" role="status">补档申请已暂停，{{ formatPauseEnd(submissionQuota.request_paused_until) }} 恢复。</p>
                         <template v-if="submissionQuota?.request">
@@ -1413,7 +1416,7 @@
                             </div>
                             <button @click="confirmUpload" :disabled="isUploading" class="btn-primary w-full bg-primary-600 hover:bg-primary-700 text-white py-3.5 rounded-2xl font-bold transition-all shadow-lg shadow-primary-100 disabled:opacity-50 flex items-center justify-center gap-2 active:scale-[0.98]">
                                 <span v-if="isUploading" class="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
-                                {{ isUploading ? '正在发布...' : '确认发布到广场' }}
+                                {{ isUploading ? '提交中…' : isLoggedIn ? '提交审核' : '确认发布到广场' }}
                             </button>
                             <button @click="uploadingCard = null" :disabled="isUploading" class="w-full text-gray-400 text-sm font-bold py-2 hover:text-gray-600 transition-colors">重新选择文件</button>
                         </div>
@@ -1506,6 +1509,7 @@
                     <!-- Actions -->
                     <div class="flex flex-col gap-2 mt-2">
                         <p v-if="cardPauseNotice" role="status" class="text-sm text-amber-700">{{ cardPauseNotice }} 关闭窗口前可继续编辑。</p>
+                        <p v-else-if="editingCard.review_status === 'rejected' && isLoggedIn && !isAdmin" class="text-sm text-gray-500">从未过审的卡重新送审时需占用 1 个新卡名额。<template v-if="quotaFull">本周名额已满，可在「上传」中查看补档申请。</template></p>
                         <button @click="confirmEditCard" :disabled="isEditUploading || !!cardPauseNotice" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-bold transition-all shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
                             <span v-if="isEditUploading" class="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
                             {{ isEditUploading ? '保存中...' : editingCard.review_status === 'rejected' ? '修改并重新送审' : '保存修改' }}
@@ -5604,8 +5608,7 @@
                             currentUser.value = { ...currentUser.value, download_credits: creditInfo.new_credits };
                             showToast('发布成功！获得 3 次下载机会 🎉', 'success');
                         } else if (data?.some(d => d.pending_review)) {
-                            const quota = data.find(item => item.quota)?.quota;
-                            showToast(quota ? `已送审，本周已投稿新卡 ${quota.used}/${quota.limit}` : '已送审', 'success', 4000);
+                            showToast('已送审，本次占用 1 个新卡名额。', 'success', 4000);
                         } else {
                             showToast('发布成功！感谢您的无私奉献！', 'success');
                         }
@@ -7094,7 +7097,7 @@
                                 cards.value.unshift(updatedCard);
                             }
                         }
-                        showToast('修改成功', 'success');
+                        showToast(updatedCard?.review_status === 'pending' ? '修改已保存，等待审核。' : '修改成功', 'success');
                         showEditModal.value = false;
                         editingCard.value = null;
                         if (updatedCard && selectedCard.value && selectedCard.value.id === updatedCard.id) {
