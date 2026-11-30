@@ -5753,6 +5753,24 @@ function authorQuota(userId, now) {
     return { ...cardSubmissionQuota(userId, now), request: request || null };
 }
 
+// Edits share the author's upload pause, but never consume a new-card slot.
+function cardSubmissionRestriction(userId, { newCard = false, now = Date.now() } = {}) {
+    if (userId == null) return null;
+    if (!newCard) {
+        const pause = db.prepare(`SELECT 1 FROM submission_pauses
+            WHERE user_id = ? AND scope = 'upload' AND until_ms > ?`).get(userId, now);
+        if (!pause) return null;
+    }
+    const quota = authorQuota(userId, now);
+    if (quota.upload_paused_until) return {
+        code: 'CARD_SUBMISSION_PAUSED',
+        error: '角色卡投稿已暂停，恢复后可上传新卡或修改原卡并重新送审。',
+        quota
+    };
+    if (newCard && quota.used >= quota.limit) return { error: '本周新卡名额已用完，仍可修改原卡并重新提交。', quota };
+    return null;
+}
+
 app.get('/api/user/card-submission-quota', authenticateUser, (req, res) => {
     res.set('Cache-Control', 'no-store').json(authorQuota(req.user.id, Date.now()));
 });
@@ -5849,6 +5867,9 @@ app.put('/api/moderation/submission-requests/:id', requireModeration, (req, res)
 
 app.post('/api/cards', requireUserOrAdmin, (req, res) => {
     try {
+        const uploaderUserId = req.user?.id ?? null;
+        const pause = cardSubmissionRestriction(uploaderUserId);
+        if (pause) return res.status(429).json(pause);
         const { name, description, avatar_url, data, creator_notes } = req.body;
         const audience = parseCardAudience(req.body.audience) || 'general';
         if (!name) {
@@ -5889,24 +5910,24 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
         }
 
         const id = generateId();
-        const now = new Date().toISOString();
         const dataStr = sanitizedCardData ? JSON.stringify(sanitizedCardData) : null;
         const uiSummary = buildCardUiTemplateSummary(dataStr);
         const detailPreview = buildCardDetailPreviewJson(dataStr, {
             name,
             description: description || ''
         });
-        const uploaderUserId = req.user ? req.user.id : null;
         const safeAvatarUrl = sanitizeAvatarUrl(avatar_url, id);
         const reviewStatus = req.admin ? 'approved' : 'pending';
         const reviewedBy = reviewStatus === 'approved' ? req.admin.id : null;
-        const reviewedAt = reviewStatus === 'approved' ? now : null;
         const uploaderIp = getRequestIp(req);
 
         const createCard = db.transaction(() => {
+            const submittedAt = Date.now();
+            const restriction = cardSubmissionRestriction(uploaderUserId, { newCard: true, now: submittedAt });
+            if (restriction) return restriction;
+            const now = new Date(submittedAt).toISOString();
+            const reviewedAt = reviewStatus === 'approved' ? now : null;
             if (req.user) {
-                const quota = cardSubmissionQuota(req.user.id, Date.parse(now));
-                if (quota.upload_paused_until || quota.used >= quota.limit) return authorQuota(req.user.id, Date.parse(now));
                 db.prepare('INSERT INTO card_submissions (card_id, user_id, submitted_at) VALUES (?, ?, unixepoch(?))')
                     .run(id, req.user.id, now);
             }
@@ -5925,19 +5946,16 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
             syncCardDiscovery(id, sanitizedCardData, name, description, creator_notes);
             return null;
         });
-        let fullQuota;
+        let denied;
         try {
-            fullQuota = createCard.immediate();
+            denied = createCard.immediate();
         } catch (err) {
             if (err.code === 'SQLITE_CONSTRAINT_UNIQUE' && dataHash) {
                 return res.status(409).json({ error: '已存在完全相同的角色卡，禁止重复上传' });
             }
             throw err;
         }
-        if (fullQuota) return res.status(429).json({
-            error: fullQuota.upload_paused_until ? '新卡投稿已暂停，仍可修改原卡并重新提交。' : '本周新卡名额已用完，仍可修改原卡并重新提交。',
-            quota: fullQuota
-        });
+        if (denied) return res.status(429).json(denied);
 
         const card = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(id);
         attachCardDetailPreview(card);
@@ -6077,6 +6095,10 @@ app.put('/api/cards/:id', (req, res) => {
             return res.status(403).json({ error: '无权编辑此卡片' });
         }
 
+        const authorId = userType === 'user' ? userId : null;
+        const pause = cardSubmissionRestriction(authorId);
+        if (pause) return res.status(429).json(pause);
+
         const { name, description, avatar_url, data, creator_notes, created_at, reupload_replace, audience } = req.body;
         const fields = [];
         const values = [];
@@ -6170,6 +6192,8 @@ app.put('/api/cards/:id', (req, res) => {
         }
         values.push(req.params.id);
         const updateCard = db.transaction(() => {
+            const restriction = cardSubmissionRestriction(authorId);
+            if (restriction) return restriction;
             db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ?`).run(...values);
             if (shouldRefreshLatestRank) {
                 recommendations.replace(db, card.id,
@@ -6192,7 +6216,8 @@ app.put('/api/cards/:id', (req, res) => {
                 syncCardDiscovery(req.params.id, detailPreviewDataSource, nextName, nextDescription, nextCreatorNotes, preserveExclusion);
             }
         });
-        updateCard();
+        const denied = updateCard.immediate();
+        if (denied) return res.status(429).json(denied);
         clearCardImageCaches(req.params.id);
         warmCardDownloadCache(req.params.id);
         clearCardListCache('card-edit');

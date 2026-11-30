@@ -14,7 +14,7 @@ function askForRejection(scope, subject) {
     const form = dialog.querySelector('form');
     const { reason, pause, hours } = form.elements;
     dialog.querySelector('h2').textContent = isCard ? '退回「' + subject + '」' : '退回 ' + subject + ' 的补档申请';
-    dialog.querySelector('.rejection-toggle span').textContent = isCard ? '同时暂停作者上传新卡' : '同时暂停作者再次申请补档';
+    dialog.querySelector('.rejection-toggle span').textContent = isCard ? '设置角色卡投稿冷静期（新卡发布、原卡修改和重提均暂停）' : '同时暂停作者再次申请补档';
     reason.placeholder = isCard ? '至少 10 个字，作者可见' : '请说明原因，作者可见';
     reason.oninput = () => reason.setCustomValidity('');
     pause.onchange = () => {

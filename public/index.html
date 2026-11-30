@@ -12,7 +12,7 @@
     <meta name="description" content="发现、分享与收藏角色卡和 UI 模板。">
     <link rel="stylesheet" href="/app.css?v=20261011-tags">
     <link rel="stylesheet" href="/rejection-dialog.css">
-    <script src="/rejection-dialog.js"></script>
+    <script src="/rejection-dialog.js?v=20261201"></script>
     <script src="/vue.global.js"></script>
     <script src="/events/typhon.js?v=20261130-back"></script>
     <link rel="stylesheet" href="/events/typhon.css?v=20261130-cup">
@@ -955,7 +955,7 @@
                             <div class="text-xs sm:text-sm text-gray-500 leading-relaxed break-words whitespace-pre-line overflow-hidden relative" :class="[card.creator_notes ? 'line-clamp-5 sm:line-clamp-6' : 'line-clamp-6 sm:line-clamp-[8]', { 'blur-sm select-none': isR18Card(card) && !r18Confirmed }]">{{ renderCardPreview(card.description || '暂无描述') }}</div>
                             <div v-if="card.review_status === 'rejected' && card.rejection_reason" class="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
                                 拒绝原因：{{ card.rejection_reason }}
-                                <button v-if="currentUser && !currentUser.is_moderator && currentUser.id === card.uploader_user_id" @click.stop="startEditCard(card)" class="resubmit-link">修改原卡并重提 · 不占名额</button>
+                                <button v-if="currentUser && !currentUser.is_moderator && currentUser.id === card.uploader_user_id" @click.stop="startEditCard(card)" class="resubmit-link">编辑并重提原卡</button>
                             </div>
                         </div>
 
@@ -1300,9 +1300,9 @@
                 </div>
                 <div class="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex flex-col h-full">
                     <div v-if="contentSection !== 'uitemplates' && isLoggedIn" class="submission-quota" aria-live="polite">
-                        <div><strong>本周已发新卡</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
-                        <p><template v-if="submissionQuota?.extra">含 {{ submissionQuota.extra }} 张补档名额。</template>{{ quotaFull ? '本周名额已用完。' : '' }}周一 00:00（北京时间）重置。修改或重提原卡不占名额。</p>
-                        <p v-if="submissionQuota?.upload_paused_until" role="status">新卡投稿已暂停，{{ formatPauseEnd(submissionQuota.upload_paused_until) }} 恢复。原卡仍可修改并重新送审。</p>
+                        <div><strong>本周已投稿新卡</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
+                        <p><template v-if="submissionQuota?.extra">含 {{ submissionQuota.extra }} 张补档名额。</template>{{ quotaFull ? '本周名额已用完。' : '' }}周一 00:00（北京时间）重置。原卡修改和重提不计入周名额。</p>
+                        <p v-if="cardPauseNotice" role="status">{{ cardPauseNotice }}</p>
                         <p v-if="submissionQuota?.request_paused_until" role="status">补档申请已暂停，{{ formatPauseEnd(submissionQuota.request_paused_until) }} 恢复。</p>
                         <template v-if="submissionQuota?.request">
                             <p v-if="submissionQuota.request.status === 'pending'">已申请补档 {{ submissionQuota.request.requested }} 张，等待审核。</p>
@@ -1368,7 +1368,7 @@
                         </div>
                     </div>
 
-                    <div v-else-if="quotaFull || submissionQuota?.upload_paused_until" class="quota-full-action">
+                    <div v-else-if="quotaFull || cardPauseNotice" class="quota-full-action">
                         <button @click="showUploadModal = false; currentTab = 'mine'">查看我的作品</button>
                     </div>
                     <div v-else-if="!uploadingCard"
@@ -1505,7 +1505,8 @@
                     </div>
                     <!-- Actions -->
                     <div class="flex flex-col gap-2 mt-2">
-                        <button @click="confirmEditCard" :disabled="isEditUploading" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-bold transition-all shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
+                        <p v-if="cardPauseNotice" role="status" class="text-sm text-amber-700">{{ cardPauseNotice }} 关闭窗口前可继续编辑。</p>
+                        <button @click="confirmEditCard" :disabled="isEditUploading || !!cardPauseNotice" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-bold transition-all shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
                             <span v-if="isEditUploading" class="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
                             {{ isEditUploading ? '保存中...' : editingCard.review_status === 'rejected' ? '修改并重新送审' : '保存修改' }}
                         </button>
@@ -2431,7 +2432,7 @@
                                 <span class="rejection-status" :class="{ 'is-pending': row.current_status === 'pending' }">{{ statusLabel[row.current_status] || '作品已移除' }}</span>
                             </div>
                             <p class="rejection-reason">{{ row.reason || '未记录退回原因' }}</p>
-                            <div class="rejection-attribution"><span>{{ row.reviewer || '审核员' }} 退回</span><span v-if="row.pause_hours">当时暂停新卡投稿 {{ row.pause_hours }} 小时</span></div>
+                            <div class="rejection-attribution"><span>{{ row.reviewer || '审核员' }} 退回</span><span v-if="row.pause_hours">当时设置投稿冷静期 {{ row.pause_hours }} 小时</span></div>
                         </div>
                     </article>
                 </details>`
@@ -2677,6 +2678,7 @@
                 let announcementCountdownVersion = '';
                 const downloadCredits = computed(() => currentUser.value ? currentUser.value.download_credits : parseInt(safeStorage.getItem('download_credits') || '0'));
                 const showUploadModal = ref(false);
+                const showEditModal = ref(false);
                 const showSearchModal = ref(false);
                 const showUserMenu = ref(false);
                 const uploadingCard = ref(null);
@@ -5254,27 +5256,58 @@
                 const quotaError = ref(false);
                 const pauseDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'medium' });
                 const formatPauseEnd = ms => pauseDate.format(ms) + '（北京时间）';
-                const quotaFull = computed(() => isLoggedIn.value && submissionQuota.value && submissionQuota.value.used >= submissionQuota.value.limit);
+                const quotaToken = computed(() => {
+                    // The upload form submits as the signed-in author, while an admin edits with the admin session.
+                    const authorFormOpen = showEditModal.value ? !isAdmin.value : showUploadModal.value && contentSection.value !== 'uitemplates';
+                    return authorFormOpen && isLoggedIn.value ? userToken.value : '';
+                });
+                const quotaFull = computed(() => !!quotaToken.value && submissionQuota.value && submissionQuota.value.used >= submissionQuota.value.limit);
+                const cardPauseNotice = computed(() => {
+                    const until = quotaToken.value && submissionQuota.value?.upload_paused_until;
+                    return until ? '角色卡投稿冷静期至 ' + formatPauseEnd(until) + '。到期后可提交新卡或重新送审。' : '';
+                });
                 let quotaRequest = 0;
                 let quotaTimer;
+                const setQuota = data => {
+                    clearTimeout(quotaTimer);
+                    submissionQuota.value = data;
+                    quotaError.value = false;
+                    const nextChange = Math.min(Date.parse(data.resets_at), data.upload_paused_until || Infinity, data.request_paused_until || Infinity);
+                    const untilReset = Math.max(1000, nextChange - Date.now() + 250);
+                    quotaTimer = setTimeout(refreshQuota, data.request?.status === 'pending' ? Math.min(30000, untilReset) : untilReset);
+                };
                 const refreshQuota = async () => {
                     const request = ++quotaRequest;
+                    const token = quotaToken.value;
                     clearTimeout(quotaTimer);
-                    submissionQuota.value = null;
                     quotaError.value = false;
-                    if (!showUploadModal.value || contentSection.value === 'uitemplates' || !isLoggedIn.value) return;
+                    if (!token) return;
+                    const until = submissionQuota.value?.upload_paused_until;
+                    if (until && until <= Date.now()) {
+                        submissionQuota.value = { ...submissionQuota.value, upload_paused_until: null };
+                    }
                     try {
                         const response = await fetch(API_BASE + '/api/user/card-submission-quota', { headers: userAuthHeaders(), cache: 'no-store' });
                         if (!response.ok) throw new Error();
                         const data = await response.json();
-                        if (request !== quotaRequest) return;
-                        submissionQuota.value = data;
-                        const nextChange = Math.min(Date.parse(data.resets_at), data.upload_paused_until || Infinity, data.request_paused_until || Infinity);
-                        const untilReset = Math.max(1000, nextChange - Date.now() + 250);
-                        quotaTimer = setTimeout(refreshQuota, data.request?.status === 'pending' ? Math.min(30000, untilReset) : untilReset);
-                    } catch { if (request === quotaRequest) quotaError.value = true; }
+                        if (request === quotaRequest && token === quotaToken.value) setQuota(data);
+                    } catch {
+                        if (request !== quotaRequest || token !== quotaToken.value) return;
+                        quotaError.value = true;
+                    }
                 };
-                watch([showUploadModal, contentSection, userToken], refreshQuota);
+                watch(quotaToken, () => {
+                    submissionQuota.value = null;
+                    refreshQuota();
+                });
+                const cardSubmissionError = (body, token, fallback) => {
+                    if (body?.quota && token && token === quotaToken.value) {
+                        ++quotaRequest;
+                        setQuota(body.quota);
+                        if (cardPauseNotice.value) return cardPauseNotice.value;
+                    }
+                    return body?.error || fallback;
+                };
                 const requestCount = ref(null), requestReason = ref(''), requestBusy = ref(false);
                 watch(userToken, () => { requestCount.value = null; requestReason.value = ''; });
                 const submitQuotaRequest = async () => {
@@ -5533,7 +5566,8 @@
                 };
 
                 const confirmUpload = async () => {
-                    if (!uploadingCard.value || isUploading.value) return;
+                    if (!uploadingCard.value || isUploading.value || cardPauseNotice.value) return;
+                    const token = quotaToken.value;
                     if (!uploadingCard.value.audience) {
                         showToast('请先选择要发布到的分区', 'warning');
                         return;
@@ -5555,13 +5589,10 @@
                         });
                         if (!resp.ok) {
                             const errData = await resp.json().catch(() => null);
-                            if (errData?.quota) {
-                                submissionQuota.value = errData.quota;
-                                if (errData.quota.upload_paused_until) await refreshQuota();
-                            }
-                            throw new Error(errData?.error || '上传失败');
+                            throw new Error(cardSubmissionError(errData, token, '上传失败'));
                         }
                         const data = await resp.json();
+                        if (token && token !== userToken.value) return;
                         
                         if (data && data.length > 0) {
                             saveMyCardId(data[0].id);
@@ -5574,7 +5605,7 @@
                             showToast('发布成功！获得 3 次下载机会 🎉', 'success');
                         } else if (data?.some(d => d.pending_review)) {
                             const quota = data.find(item => item.quota)?.quota;
-                            showToast(quota ? `已送审，本周已发新卡 ${quota.used}/${quota.limit}` : '已送审', 'success', 4000);
+                            showToast(quota ? `已送审，本周已投稿新卡 ${quota.used}/${quota.limit}` : '已送审', 'success', 4000);
                         } else {
                             showToast('发布成功！感谢您的无私奉献！', 'success');
                         }
@@ -5584,6 +5615,7 @@
                         if (currentTab.value === 'mine') fetchCards();
                         else currentTab.value = 'mine';
                     } catch (err) {
+                        if (token && token !== userToken.value) return;
                         showToast('上传失败: ' + err.message, 'error');
                     } finally {
                         isUploading.value = false;
@@ -6908,8 +6940,16 @@
 
                 // ============== Edit Card ==============
                 const editingCard = ref(null);
-                const showEditModal = ref(false);
                 const isEditUploading = ref(false);
+                watch(() => currentUser.value?.id, (id, previous) => {
+                    if (!previous || id === previous) return;
+                    showEditModal.value = false;
+                    editingCard.value = null;
+                    if (contentSection.value !== 'uitemplates') {
+                        showUploadModal.value = false;
+                        uploadingCard.value = null;
+                    }
+                });
 
                 const normalizeCharacterCardPayload = (charData, fallback = {}) => {
                     const data = charData?.data || charData || {};
@@ -7002,7 +7042,8 @@
                 };
 
                 const confirmEditCard = async () => {
-                    if (!editingCard.value || isEditUploading.value) return;
+                    if (!editingCard.value || isEditUploading.value || cardPauseNotice.value) return;
+                    const token = quotaToken.value;
                     isEditUploading.value = true;
                     try {
                         const headers = isAdmin.value ? adminAuthHeaders() : userAuthHeaders();
@@ -7026,9 +7067,10 @@
                         });
                         if (!resp.ok) {
                             const err = await resp.json().catch(() => ({}));
-                            throw new Error(err.error || '更新失败');
+                            throw new Error(cardSubmissionError(err, token, '更新失败'));
                         }
                         const data = await resp.json();
+                        if (token && token !== userToken.value) return;
                         let updatedCard = null;
                         if (data && data.length > 0) {
                             const assetVersion = Date.now();
@@ -7064,6 +7106,7 @@
                         }
                         fetchCards();
                     } catch (err) {
+                        if (token && token !== userToken.value) return;
                         showToast('修改失败: ' + err.message, 'error');
                     } finally {
                         isEditUploading.value = false;
@@ -7551,7 +7594,7 @@
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, cardAudience, gateAudiences: GATE_AUDIENCES, audiencePreviews, audienceCoverStyle, showAudienceGate,
                     openFavorites, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
-                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, showcaseSourceSummary, openCardFromLink, latestLabel, submissionQuota, quotaFull, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox, rejectionHistory, moderationAuthHeaders,
+                    showcase, showcaseWindow, showcaseOverflows, finishShowcaseLap, showcaseDialog, showcaseCatalogOpen, openShowcaseCatalog, showcaseHelpOpen, showcaseSourceLabel, showcaseSourceSummary, openCardFromLink, latestLabel, submissionQuota, quotaFull, cardPauseNotice, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox, rejectionHistory, moderationAuthHeaders,
                     requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl, buildCardAssetUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
