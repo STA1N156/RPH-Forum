@@ -1650,18 +1650,6 @@ function parseCardAudience(value) {
     return CARD_AUDIENCES.includes(value) ? value : '';
 }
 
-function cardListAudiences(value, includeGeneral) {
-    const audience = parseCardAudience(value);
-    if (!audience) return [];
-    return includeGeneral && audience !== 'general' ? [audience, 'general'] : [audience];
-}
-
-function filterCardAudiences(conditions, params, audiences) {
-    if (!audiences.length) return;
-    conditions.push(`cc.audience IN (${audiences.map(() => '?').join(', ')})`);
-    params.push(...audiences);
-}
-
 // Author pages are addressed by the uploader's user id.
 function parseAuthorId(value) {
     const id = Number.parseInt(value, 10);
@@ -3935,9 +3923,12 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
         }
         const discovery = readDiscoveryFilter(req.query);
         if (!discovery) return res.status(400).json({ error: '屏蔽设置格式无效' });
-        const audiences = cardListAudiences(req.query.audience, req.query.include_general === '1');
         if (isGuestViewer(req)) discovery.conditions.push(NON_R18_CARD);
-        filterCardAudiences(discovery.conditions, discovery.params, audiences);
+        const audience = parseCardAudience(req.query.audience);
+        if (audience) {
+            discovery.conditions.push('cc.audience = ?');
+            discovery.params.push(audience);
+        }
         const from = `FROM character_card_catalog cc ${DISCOVERY_JOIN}`;
         const filtered = discovery.conditions.map(condition => ` AND ${condition}`).join('');
         const reviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE ${reviewedWhere}${filtered}`, [...params, ...discovery.params]);
@@ -3968,10 +3959,10 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
 app.get('/api/cards/tags', optionalUserAuth, async (req, res) => {
     try {
         const zone = req.query.zone === 'unreviewed' ? 'unreviewed' : 'reviewed';
-        const audiences = cardListAudiences(req.query.audience, req.query.include_general === '1');
+        const audience = parseCardAudience(req.query.audience);
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 200);
         const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
-        const cacheKey = getCardListCacheKey(req, 'tags', zone, `page-${limit}-${offset}-${audiences.join(',')}`);
+        const cacheKey = getCardListCacheKey(req, 'tags', zone, `page-${limit}-${offset}-${audience}`);
         const cached = getFreshCardListCache(cacheKey);
         if (cached) return sendCardListCache(req, res, cached);
 
@@ -3989,7 +3980,10 @@ app.get('/api/cards/tags', optionalUserAuth, async (req, res) => {
             whereParts.push("cc.review_status = 'approved'");
         }
         if (isGuestViewer(req)) whereParts.push(NON_R18_CARD);
-        filterCardAudiences(whereParts, params, audiences);
+        if (audience) {
+            whereParts.push('cc.audience = ?');
+            params.push(audience);
+        }
 
         const hiddenTags = parseTagSettingValue(getSettingValue('hidden_tag_library')).map(tag => tag.toLowerCase());
         if (hiddenTags.length > 0) {
@@ -4084,7 +4078,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const searchQuery = String(req.query.q || '').trim().toLowerCase().slice(0, 100);
         const tagFilter = String(req.query.tag || '').trim().toLowerCase().slice(0, 100);
         const mineOnly = req.query.mine === '1';
-        const audiences = cardListAudiences(req.query.audience, req.query.include_general === '1');
+        const audience = parseCardAudience(req.query.audience);
         const authorId = parseAuthorId(req.query.author);
         // The audience gate asks for covers without R18 cards: same rule as the page, a #R18 tag in the notes.
         const excludeR18 = isGuestViewer(req) || req.query.exclude_r18 === '1';
@@ -4097,7 +4091,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             ? Math.min(requestedOffset, 1000000)
             : 0;
         markPerf(req, 'cards-start', { sortMode, zone, idsOnly, limit, offset, hasSearch: Boolean(searchQuery), hasTag: Boolean(tagFilter), mineOnly });
-        const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, tagFilter, mineOnly, audiences, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
+        const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, tagFilter, mineOnly, audience, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
         const representation = `${idsOnly ? 'ids' : (limit ? `full-${limit}-${offset}` : 'full')}-${filterHash}`;
         // Follows change without touching the cache revision, so the "following" list is never cached.
         const cacheKey = sortMode === 'following' || sortMode === 'random' ? null : getCardListCacheKey(req, sortMode, zone, representation);
@@ -4158,7 +4152,10 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             }
         }
 
-        filterCardAudiences(whereParts, params, audiences);
+        if (audience) {
+            whereParts.push('cc.audience = ?');
+            params.push(audience);
+        }
 
         if (excludeR18) {
             whereParts.push(NON_R18_CARD);
@@ -7981,12 +7978,11 @@ app.get('/api/discovery/covers', async (req, res, next) => {
             SELECT id, audience, version, ROW_NUMBER() OVER (ORDER BY ${order}) AS overall,
                 ROW_NUMBER() OVER (PARTITION BY audience ORDER BY ${order}) AS within_audience FROM scores
         ) SELECT * FROM ranks WHERE overall <= 3 OR within_audience <= 3 ORDER BY overall`, discovery.params);
-        // A mixed section's top three can only come from the top three of its constituent audiences.
-        const covers = candidates => candidates.slice(0, 3).map(({ id, version }) => ({ id, version }));
-        const groups = { all: covers(rows) };
-        for (const section of CARD_AUDIENCES) {
-            const audiences = cardListAudiences(section, true);
-            groups[section] = covers(rows.filter(row => audiences.includes(row.audience)));
+        const groups = Object.fromEntries(['all', ...CARD_AUDIENCES].map(group => [group, []]));
+        for (const row of rows) {
+            const cover = { id: row.id, version: row.version };
+            if (row.overall <= 3) groups.all.push(cover);
+            if (row.within_audience <= 3 && CARD_AUDIENCES.includes(row.audience)) groups[row.audience].push(cover);
         }
         return sendCardListCache(req, res, setCardListCache(revision === cardListCacheRevision ? key : null, groups, rows.length));
     } catch (err) { next(err); }
