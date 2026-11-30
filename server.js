@@ -510,12 +510,29 @@ function generateAdminToken(user) {
     );
 }
 
-function generateUserToken(user) {
-    return jwt.sign(
+// Image elements and native download links cannot send bearer headers. Their scoped
+// credential expires with the login that issued it.
+const CARD_ASSET_COOKIE = 'rph_card_asset';
+const cardAssetCookieOptions = {
+    path: '/api/cards/', httpOnly: true, secure: IS_PRODUCTION,
+    // The plaza also runs in an RP-Hub iframe.
+    sameSite: IS_PRODUCTION ? 'none' : 'lax', partitioned: IS_PRODUCTION
+};
+
+function setCardAssetCookie(res, token) {
+    const { id, username, token_version, exp } = jwt.decode(token);
+    const credential = jwt.sign({ id, username, token_version, exp, role: 'card-asset' }, JWT_SECRET);
+    res.cookie(CARD_ASSET_COOKIE, credential, { ...cardAssetCookieOptions, expires: new Date(exp * 1000) });
+}
+
+function generateUserToken(user, res) {
+    const token = jwt.sign(
         { id: user.id, username: user.username, role: 'user', token_version: user.token_version || 0 },
         JWT_SECRET,
         { expiresIn: '7d' }
     );
+    setCardAssetCookie(res, token);
+    return token;
 }
 
 function getBearerToken(req) {
@@ -1595,6 +1612,37 @@ function templateCommentHeatCountExpr(templateAlias = 'ui_templates') {
     return templateCommentCountExpr(templateAlias);
 }
 
+const NON_R18_CARD = "NOT EXISTS (SELECT 1 FROM character_card_tags rating WHERE rating.card_id = cc.id AND rating.tag_key = 'r18')";
+const isGuestViewer = req => !req.user && !req.admin;
+
+function cardIsR18(id) {
+    return Boolean(db.prepare("SELECT 1 FROM character_card_tags WHERE card_id = ? AND tag_key = 'r18'").get(id));
+}
+
+function requireVisibleCard(req, res, next) {
+    res.set('Cache-Control', 'private, no-store');
+    if (isGuestViewer(req) && cardIsR18(req.params.id || req.params.cardId)) {
+        return res.status(404).json({ error: '卡片不存在' });
+    }
+    next();
+}
+
+function requireVisibleCardAsset(req, res, next) {
+    if (!cardIsR18(req.params.id)) return next();
+    res.locals.cardMediaCacheControl = 'private, no-store';
+    res.set('Cache-Control', res.locals.cardMediaCacheControl);
+    if (isGuestViewer(req)) {
+        try {
+            const claims = jwt.verify(req.cookies?.[CARD_ASSET_COOKIE], JWT_SECRET);
+            if (claims.role === 'card-asset') {
+                req.user = validateUserTokenPayload({ ...claims, role: 'user' });
+            }
+        } catch { /* Missing, expired or revoked asset session. */ }
+    }
+    if (isGuestViewer(req)) return res.status(404).end();
+    next();
+}
+
 const CARD_AUDIENCES = ['general', 'male', 'female'];
 
 // Lists treat a missing or unknown audience as "every audience".
@@ -2217,7 +2265,7 @@ app.post('/api/user/register', async (req, res) => {
 
         const user = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, token_version, is_moderator, created_at FROM users WHERE id = ?').get(result.lastInsertRowid);
         logOperation({ userType: 'user', userId: user.id, username: user.username, action: 'register', targetType: 'user', targetId: String(user.id), ip: getRequestIp(req) });
-        const token = generateUserToken(user);
+        const token = generateUserToken(user, res);
         res.json({ token, user: buildUserResponse(user) });
     } catch (err) {
         console.error('Register error:', err);
@@ -2258,7 +2306,7 @@ app.post('/api/user/login', async (req, res) => {
     db.prepare('UPDATE users SET last_login = ? WHERE id = ?').run(new Date().toISOString(), user.id);
     logOperation({ userType: 'user', userId: user.id, username: user.username, action: 'login', targetType: 'user', targetId: String(user.id), ip });
 
-    const token = generateUserToken(user);
+    const token = generateUserToken(user, res);
     res.json({ 
         token, 
         user: buildUserResponse(user)
@@ -2266,6 +2314,7 @@ app.post('/api/user/login', async (req, res) => {
 });
 
 app.get('/api/user/me', authenticateUserAllowUnbound, (req, res) => {
+    setCardAssetCookie(res, getBearerToken(req));
     res.set('Cache-Control', 'no-store');
     markPerf(req, 'user-me-start', { userId: req.user.id });
     const user = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, is_moderator, created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at FROM users WHERE id = ?').get(req.user.id);
@@ -2273,6 +2322,11 @@ app.get('/api/user/me', authenticateUserAllowUnbound, (req, res) => {
     if (!user) return res.status(404).json({ error: '用户不存在' });
     res.json({ user: buildUserResponse(user) });
     markPerf(req, 'user-me-response-json');
+});
+
+app.post('/api/user/logout', (req, res) => {
+    res.clearCookie(CARD_ASSET_COOKIE, cardAssetCookieOptions);
+    res.status(204).end();
 });
 
 app.get('/api/user/comment-email-keywords', authenticateUser, (req, res) => {
@@ -2342,7 +2396,7 @@ app.put('/api/user/username', authenticateUser, (req, res) => {
         });
         const user = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, token_version, is_moderator, created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at FROM users WHERE id = ?').get(req.user.id);
         // Login tokens carry the name, so this device gets a fresh one; sessions elsewhere end.
-        res.json({ success: true, token: generateUserToken(user), user: buildUserResponse(user) });
+        res.json({ success: true, token: generateUserToken(user, res), user: buildUserResponse(user) });
     } catch (err) {
         if (String(err.message || '').includes('UNIQUE')) return res.status(409).json({ error: '用户名已存在' });
         console.error('Change username error:', err);
@@ -2435,7 +2489,7 @@ app.post('/api/user/bind-email', authenticateUserAllowUnbound, (req, res) => {
         db.prepare('UPDATE users SET email = ?, email_verified = 1, token_version = token_version + 1 WHERE id = ?').run(email, req.user.id);
         const updated = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, token_version, is_moderator, created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at FROM users WHERE id = ?').get(req.user.id);
         logOperation({ userType: 'user', userId: req.user.id, username: req.user.username, action: 'bind_email', targetType: 'user', targetId: String(req.user.id), ip: getRequestIp(req), details: { email: maskEmail(email) } });
-        const token = generateUserToken(updated);
+        const token = generateUserToken(updated, res);
         res.json({ success: true, token, user: buildUserResponse(updated) });
     } catch (err) {
         console.error('Bind email error:', err);
@@ -3713,20 +3767,22 @@ app.post('/api/user/favorites/:id/seen', authenticateUser, (req, res) => {
     res.set('Cache-Control', 'private, no-store').json({ favorite });
 });
 
-app.get('/api/authors/search', async (req, res, next) => {
+app.get('/api/authors/search', optionalUserAuth, async (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
     const term = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     if (!term || term.length > 80) return res.json([]);
     try {
         const authors = await sqliteReadPool.all(`SELECT u.id, u.username FROM users u
             WHERE instr(lower(u.username), lower(?)) > 0 AND EXISTS (
                 SELECT 1 FROM character_card_catalog cc WHERE cc.uploader_user_id = u.id
-                AND cc.review_status IN ('approved','unreviewed')
+                AND cc.review_status IN ('approved','unreviewed') ${isGuestViewer(req) ? 'AND ' + NON_R18_CARD : ''}
             ) ORDER BY (u.username = ? COLLATE NOCASE) DESC, length(u.username), u.id LIMIT 12`, [term, term]);
         res.json(authors);
     } catch (err) { next(err); }
 });
 
 app.get('/api/authors/:id', optionalUserAuth, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
     try {
         const authorId = parseAuthorId(req.params.id);
         const author = authorId && db.prepare('SELECT id, username, bio, created_at, avatar_updated_at FROM users WHERE id = ?').get(authorId);
@@ -3735,8 +3791,9 @@ app.get('/api/authors/:id', optionalUserAuth, (req, res) => {
             `SELECT COUNT(CASE WHEN review_status = 'approved' THEN 1 END) AS card_count,
                     COUNT(CASE WHEN review_status = 'unreviewed' THEN 1 END) AS unreviewed_count,
                     COALESCE(SUM(CASE WHEN review_status = 'approved' THEN is_featured ELSE 0 END), 0) AS featured_count
-             FROM character_card_catalog
-             WHERE uploader_user_id = ? AND review_status IN ('approved', 'unreviewed')`
+             FROM character_card_catalog cc
+             WHERE uploader_user_id = ? AND review_status IN ('approved', 'unreviewed')
+             ${isGuestViewer(req) ? 'AND ' + NON_R18_CARD : ''}`
         ).get(authorId);
         const templates = db.prepare(
             `SELECT COUNT(*) AS template_count,
@@ -3864,6 +3921,7 @@ app.delete('/api/authors/:id/follow', authenticateUser, (req, res) => {
 });
 
 app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
     try {
         let reviewedWhere = "review_status = 'approved'";
         const params = [];
@@ -3878,6 +3936,7 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
         const discovery = readDiscoveryFilter(req.query);
         if (!discovery) return res.status(400).json({ error: '屏蔽设置格式无效' });
         const audiences = cardListAudiences(req.query.audience, req.query.include_general === '1');
+        if (isGuestViewer(req)) discovery.conditions.push(NON_R18_CARD);
         filterCardAudiences(discovery.conditions, discovery.params, audiences);
         const from = `FROM character_card_catalog cc ${DISCOVERY_JOIN}`;
         const filtered = discovery.conditions.map(condition => ` AND ${condition}`).join('');
@@ -3929,6 +3988,7 @@ app.get('/api/cards/tags', optionalUserAuth, async (req, res) => {
         } else {
             whereParts.push("cc.review_status = 'approved'");
         }
+        if (isGuestViewer(req)) whereParts.push(NON_R18_CARD);
         filterCardAudiences(whereParts, params, audiences);
 
         const hiddenTags = parseTagSettingValue(getSettingValue('hidden_tag_library')).map(tag => tag.toLowerCase());
@@ -4027,7 +4087,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const audiences = cardListAudiences(req.query.audience, req.query.include_general === '1');
         const authorId = parseAuthorId(req.query.author);
         // The audience gate asks for covers without R18 cards: same rule as the page, a #R18 tag in the notes.
-        const excludeR18 = req.query.exclude_r18 === '1';
+        const excludeR18 = isGuestViewer(req) || req.query.exclude_r18 === '1';
         const requestedLimit = parseInt(req.query.limit, 10);
         const limit = !idsOnly
             ? (Number.isFinite(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 100) : 10)
@@ -4101,7 +4161,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         filterCardAudiences(whereParts, params, audiences);
 
         if (excludeR18) {
-            whereParts.push("NOT EXISTS (SELECT 1 FROM character_card_tags r18 WHERE r18.card_id = cc.id AND r18.tag_key = 'r18')");
+            whereParts.push(NON_R18_CARD);
         }
 
         if (searchQuery) {
@@ -5110,7 +5170,7 @@ function clearCardImageCaches(cardId) {
     clearCardCacheFiles(PREVIEW_IMAGE_CACHE_DIR, cardId, 'preview-image');
 }
 
-app.get('/api/cards/:id/avatar', async (req, res) => {
+app.get('/api/cards/:id/avatar', optionalUserAuth, requireVisibleCardAsset, async (req, res) => {
     markPerf(req, 'avatar-redirect-start', { cardId: req.params.id });
     const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
     const target = `/api/cards/${encodeURIComponent(req.params.id)}/thumbnail${query}`;
@@ -5329,7 +5389,7 @@ function writePreviewImageToDiskLater(cacheKey, body) {
         .catch((err) => console.warn('[PreviewImage] background disk cache write failed:', err.message));
 }
 
-app.get('/api/cards/:id/thumbnail', async (req, res) => {
+app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, async (req, res) => {
     try {
         const cardId = req.params.id;
         const requestedWidth = Number(req.query.w);
@@ -5344,7 +5404,7 @@ app.get('/api/cards/:id/thumbnail', async (req, res) => {
         if (cached) {
             markPerf(req, 'thumbnail-memory-hit', { bytes: cached.body.length });
             res.set('Content-Type', cached.contentType);
-            res.set('Cache-Control', cached.cacheControl);
+            res.set('Cache-Control', res.locals.cardMediaCacheControl || cached.cacheControl);
             return res.send(cached.body);
         }
 
@@ -5369,7 +5429,7 @@ app.get('/api/cards/:id/thumbnail', async (req, res) => {
             markPerf(req, 'thumbnail-disk-hit', { bytes: diskCached.body.length });
             cacheThumbnail(memoryKey, diskCached.body, diskCached.contentType, diskCached.cacheControl, cacheKey);
             res.set('Content-Type', diskCached.contentType);
-            res.set('Cache-Control', diskCached.cacheControl);
+            res.set('Cache-Control', res.locals.cardMediaCacheControl || diskCached.cacheControl);
             return res.send(diskCached.body);
         }
 
@@ -5380,7 +5440,7 @@ app.get('/api/cards/:id/thumbnail', async (req, res) => {
             const generated = await thumbnailBuildPromises.get(cacheKey);
             cacheThumbnail(memoryKey, generated.body, generated.contentType, generated.cacheControl, cacheKey);
             res.set('Content-Type', generated.contentType);
-            res.set('Cache-Control', generated.cacheControl);
+            res.set('Cache-Control', res.locals.cardMediaCacheControl || generated.cacheControl);
             return res.send(generated.body);
         }
 
@@ -5439,7 +5499,7 @@ app.get('/api/cards/:id/thumbnail', async (req, res) => {
         cacheThumbnail(memoryKey, generated.body, generated.contentType, generated.cacheControl, cacheKey);
 
         res.set('Content-Type', generated.contentType);
-        res.set('Cache-Control', generated.cacheControl);
+        res.set('Cache-Control', res.locals.cardMediaCacheControl || generated.cacheControl);
         res.send(generated.body);
         markPerf(req, 'thumbnail-response', { bytes: generated.body.length });
         if (generated.persist) {
@@ -5460,12 +5520,12 @@ app.get('/api/cards/:id/thumbnail', async (req, res) => {
                 const svg = buildPlaceholderSvg(row.name, req.params.id, 800, 1067, 320);
                 if (!sharp) {
                     res.set('Content-Type', 'image/svg+xml');
-                    res.set('Cache-Control', 'public, max-age=86400');
+                    res.set('Cache-Control', res.locals.cardMediaCacheControl || 'public, max-age=86400');
                     return res.send(svg);
                 }
                 const placeholder = await sharp(Buffer.from(svg)).webp({ quality: 84 }).toBuffer();
                 res.set('Content-Type', 'image/webp');
-                res.set('Cache-Control', 'public, max-age=86400');
+                res.set('Cache-Control', res.locals.cardMediaCacheControl || 'public, max-age=86400');
                 return res.send(placeholder);
             }
         } catch {}
@@ -5473,7 +5533,7 @@ app.get('/api/cards/:id/thumbnail', async (req, res) => {
     }
 });
 
-app.get('/api/cards/:id/preview-image', async (req, res) => {
+app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsset, async (req, res) => {
     try {
         const cardId = req.params.id;
         markPerf(req, 'preview-image-start', { cardId });
@@ -5482,7 +5542,7 @@ app.get('/api/cards/:id/preview-image', async (req, res) => {
             const cached = previewImageCache.get(cardId);
             markPerf(req, 'preview-image-memory-hit', { bytes: cached.body.length });
             res.set('Content-Type', cached.contentType);
-            res.set('Cache-Control', cached.cacheControl);
+            res.set('Cache-Control', res.locals.cardMediaCacheControl || cached.cacheControl);
             return res.send(cached.body);
         }
 
@@ -5497,7 +5557,7 @@ app.get('/api/cards/:id/preview-image', async (req, res) => {
             markPerf(req, 'preview-image-disk-hit', { bytes: diskCached.body.length });
             cachePreviewImage(cardId, diskCached.body, diskCached.contentType, diskCached.cacheControl, cacheKey);
             res.set('Content-Type', diskCached.contentType);
-            res.set('Cache-Control', diskCached.cacheControl);
+            res.set('Cache-Control', res.locals.cardMediaCacheControl || diskCached.cacheControl);
             return res.send(diskCached.body);
         }
 
@@ -5506,7 +5566,7 @@ app.get('/api/cards/:id/preview-image', async (req, res) => {
             const generated = await previewImageBuildPromises.get(cacheKey);
             cachePreviewImage(cardId, generated.body, generated.contentType, generated.cacheControl, cacheKey);
             res.set('Content-Type', generated.contentType);
-            res.set('Cache-Control', generated.cacheControl);
+            res.set('Cache-Control', res.locals.cardMediaCacheControl || generated.cacheControl);
             return res.send(generated.body);
         }
 
@@ -5563,7 +5623,7 @@ app.get('/api/cards/:id/preview-image', async (req, res) => {
         cachePreviewImage(cardId, generated.body, generated.contentType, generated.cacheControl, cacheKey);
 
         res.set('Content-Type', generated.contentType);
-        res.set('Cache-Control', generated.cacheControl);
+        res.set('Cache-Control', res.locals.cardMediaCacheControl || generated.cacheControl);
         res.send(generated.body);
         markPerf(req, 'preview-image-response', { bytes: generated.body.length });
         if (generated.persist) {
@@ -5584,12 +5644,12 @@ app.get('/api/cards/:id/preview-image', async (req, res) => {
             const svg = buildPlaceholderSvg(row.name, req.params.id, 800, 1067, 320);
             if (!sharp) {
                 res.set('Content-Type', 'image/svg+xml');
-                res.set('Cache-Control', 'public, max-age=86400');
+                res.set('Cache-Control', res.locals.cardMediaCacheControl || 'public, max-age=86400');
                 return res.send(svg);
             }
             const placeholder = await sharp(Buffer.from(svg)).webp({ quality: 84 }).toBuffer();
             res.set('Content-Type', 'image/webp');
-            res.set('Cache-Control', 'public, max-age=86400');
+            res.set('Cache-Control', res.locals.cardMediaCacheControl || 'public, max-age=86400');
             return res.send(placeholder);
         } catch (fallbackError) {
             console.error('Preview image placeholder fallback error:', fallbackError);
@@ -5598,7 +5658,7 @@ app.get('/api/cards/:id/preview-image', async (req, res) => {
     }
 });
 
-app.get('/api/cards/:id', optionalUserAuth, (req, res) => {
+app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, (req, res) => {
     try {
         markPerf(req, 'card-detail-start', { id: req.params.id });
         const card = db.prepare(
@@ -6444,7 +6504,7 @@ app.post('/api/cards/:id/download', requireUserOrAdmin, (req, res) => {
     }
 });
 
-app.get('/api/cards/:id/download/file', optionalUserAuth, async (req, res) => {
+app.get('/api/cards/:id/download/file', optionalUserAuth, requireVisibleCardAsset, async (req, res) => {
     try {
         const card = db.prepare('SELECT id, name, avatar_url, data, review_status, uploader_user_id FROM character_cards WHERE id = ?').get(req.params.id);
         if (!card) {
@@ -6467,7 +6527,7 @@ app.get('/api/cards/:id/download/file', optionalUserAuth, async (req, res) => {
         const fileBuffer = await getCardDownloadFile(card);
         const fileName = sanitizeDownloadFilename(card.name);
         res.set('Content-Type', 'image/png');
-        res.set('Cache-Control', 'private, max-age=3600');
+        res.set('Cache-Control', res.locals.cardMediaCacheControl || 'private, max-age=3600');
         res.set('Content-Disposition', createAttachmentDisposition(fileName));
         res.send(fileBuffer);
     } catch (err) {
@@ -6686,7 +6746,7 @@ async function getVisibleComments(req, options) {
     };
 }
 
-app.get('/api/cards/:cardId/comments', optionalUserAuth, async (req, res) => {
+app.get('/api/cards/:cardId/comments', optionalUserAuth, requireVisibleCard, async (req, res) => {
     try {
         const cardId = req.params.cardId;
         const userId = req.user ? req.user.id : null;
@@ -7901,8 +7961,7 @@ app.get('/api/admin/newapi-redemptions', authenticateAdmin, (req, res) => {
 });
 
 // Only cards suitable for a public, pre-audience landing page can appear here.
-const SHOWCASE_ELIGIBLE = `cc.review_status = 'approved' AND NOT EXISTS
-    (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = 'r18')`;
+const SHOWCASE_ELIGIBLE = `cc.review_status = 'approved' AND ${NON_R18_CARD}`;
 
 app.get('/api/discovery/covers', async (req, res, next) => {
     try {
@@ -8471,7 +8530,7 @@ app.post('/api/track/visit', (req, res) => {
 });
 
 // Card view count tracking (skip for card owner to prevent self-inflating heat)
-app.post('/api/cards/:id/view', optionalUserAuth, (req, res) => {
+app.post('/api/cards/:id/view', optionalUserAuth, requireVisibleCard, (req, res) => {
     try {
         const { id } = req.params;
         markPerf(req, 'card-view-start', { id });
