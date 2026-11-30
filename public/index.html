@@ -3868,6 +3868,11 @@
                     return headers;
                 };
 
+                const setBrowseAudience = (params, audience) => {
+                    params.set('audience', audience);
+                    if (audience === 'male' || audience === 'female') params.set('include_general', '1');
+                };
+
                 const fetchCardTags = async ({ reset = false } = {}) => {
                     if (tagLibraryLoading.value && !reset) return;
                     const requestId = ++cardTagsRequestId;
@@ -3883,10 +3888,10 @@
                     try {
                         const params = new URLSearchParams({
                             zone: requestedZone,
-                            audience: cardAudience.value,
                             limit: String(TAG_LIBRARY_PAGE_SIZE),
                             offset: String(reset ? 0 : databaseTags.value.length)
                         });
+                        setBrowseAudience(params, cardAudience.value);
                         const resp = await fetch(API_BASE + '/api/cards/tags?' + params.toString(), {
                             headers: getCardRequestHeaders(),
                             signal: controller.signal
@@ -4015,7 +4020,7 @@
                     try {
                         const params = new URLSearchParams();
                         if (currentTab.value === 'all') {
-                            params.set('audience', cardAudience.value);
+                            setBrowseAudience(params, cardAudience.value);
                             applyDiscoveryFilters(params);
                             if (isDiscoveryList.value) params.set('sort', cardSort.value);
                         }
@@ -4062,7 +4067,7 @@
                     if (requestedMine) params.set('mine', '1');
                     if (requestedAuthor) params.set('author', String(requestedAuthor));
                     const requestedAudience = requestedMine || requestedAuthor ? '' : cardAudience.value;
-                    if (requestedAudience) params.set('audience', requestedAudience);
+                    if (requestedAudience) setBrowseAudience(params, requestedAudience);
                     if (isDiscoveryList.value) {
                         applyDiscoveryFilters(params);
                         if (requestedSort === 'random') {
