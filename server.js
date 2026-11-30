@@ -474,7 +474,7 @@ function sendCachedPublicAsset(req, res, fileName) {
 app.get('/', (req, res) => sendCachedHtml(req, res, 'index.html'));
 app.get('/index.html', (req, res) => sendCachedHtml(req, res, 'index.html'));
 // Shared addresses of a card, a UI template or an author page; the page opens the item from the path.
-app.get(['/card/:id', '/template/:id', '/author/:id'], (req, res) => sendCachedHtml(req, res, 'index.html'));
+app.get(['/card/:id', '/template/:id', '/author/:id', '/events/typhon'], (req, res) => sendCachedHtml(req, res, 'index.html'));
 app.get('/admin', (req, res) => sendCachedHtml(req, res, 'admin.html'));
 CACHED_PUBLIC_ASSETS.forEach(fileName => {
     app.get(`/${fileName}`, (req, res) => sendCachedPublicAsset(req, res, fileName));

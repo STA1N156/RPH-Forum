@@ -14,6 +14,8 @@
     <link rel="stylesheet" href="/rejection-dialog.css">
     <script src="/rejection-dialog.js"></script>
     <script src="/vue.global.js"></script>
+    <script src="/events/typhon.js?v=20261130-back"></script>
+    <link rel="stylesheet" href="/events/typhon.css?v=20261130-cup">
     <script src="/discovery-history.js"></script>
     <!-- Local API backend replaces Supabase -->
     <script src="/marked.min.js"></script>
@@ -404,7 +406,8 @@
         </dialog>
 
         <!-- Audience gate: the first screen until an audience is chosen -->
-        <main v-if="showAudienceGate" class="site-main audience-gate flex-1 w-full px-4">
+        <typhon-cup v-if="cupOpen" @leave="cupOpen = false"></typhon-cup>
+        <main v-else-if="showAudienceGate" class="site-main audience-gate flex-1 w-full px-4">
             <section v-if="showcase.cards.length || showcase.activity" class="plaza-showcase" aria-label="广场展示窗">
                 <div v-if="showcase.cards.length" class="showcase-strip" @keydown.esc="if (showcaseHelpOpen) { showcaseHelpOpen = false; $refs.showcaseHelpButton.focus(); }" :class="{ 'is-scrolling': showcaseOverflows }">
                     <header class="showcase-heading">
@@ -470,6 +473,10 @@
                     <span aria-hidden="true">↗</span>
                 </a>
             </section>
+            <a class="cup-banner" href="/events/typhon" @click.exact.prevent="enterCup">
+                <div><small>RP HUB 官方赛事</small><strong>第一届提丰杯</strong></div>
+                <span>2027 年 1 月 31 日截稿</span><span class="cup-banner-cta">查看赛事 ›</span>
+            </a>
             <div class="discovery-gate-heading">
                 <h1>选择分区</h1>
                 <button type="button" class="discovery-link" aria-haspopup="dialog" @click="openBlockSettings()">
@@ -2431,7 +2438,7 @@
         };
 
         const app = createApp({
-            components: { RejectionHistory, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, AudiencePicker, UserAvatar, FollowButton, FeaturedBadge },
+            components: { TyphonCup, RejectionHistory, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, AudiencePicker, UserAvatar, FollowButton, FeaturedBadge },
             setup() {
                 const defaultAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==';
                 
@@ -2610,6 +2617,11 @@
                 // Searching from the audience gate spans all audiences.
                 const cardAudience = ref('all');
                 // The plaza opens on the audience gate; "my cards", author pages and the review queue skip it.
+                const cupOpen = ref(location.pathname.replace(/\/$/, '') === '/events/typhon');
+                const enterCup = () => {
+                    cupOpen.value = true;
+                    window.scrollTo(0, 0);
+                };
                 const audiencePicked = ref(false);
                 const showAudienceGate = computed(() => !audiencePicked.value && !['mine', 'author'].includes(currentTab.value));
                 // An author page lists one uploader's public works; this is the profile shown above them.
@@ -4913,6 +4925,7 @@
                     return match ? { type: match[1], id: decodeURIComponent(match[2]) } : { type: 'home', id: '' };
                 };
                 const routePath = computed(() => {
+                    if (cupOpen.value) return '/events/typhon';
                     if (selectedCard.value?.id) return '/card/' + encodeURIComponent(selectedCard.value.id);
                     if (selectedTemplate.value?.id) return '/template/' + encodeURIComponent(selectedTemplate.value.id);
                     if (currentTab.value === 'author' && viewingAuthor.value?.id) return '/author/' + viewingAuthor.value.id;
@@ -4952,6 +4965,8 @@
                     pendingR18Card = null;
                 });
                 const applyLocationRoute = async () => {
+                    cupOpen.value = location.pathname.replace(/\/$/, '') === '/events/typhon';
+                    if (cupOpen.value) return;
                     const route = parseRoute(location.pathname);
                     if (route.type !== 'card' && selectedCard.value) closeSelectedCard();
                     if (route.type !== 'template' && selectedTemplate.value) closeTemplateDetail();
@@ -7377,6 +7392,9 @@
                         fetchCardTags({ reset: true });
                     }
                 });
+                watch([showSearchModal, currentTab, selectedCard, selectedTemplate], () => {
+                    if (cupOpen.value) cupOpen.value = false;
+                });
                 watch(() => showUserAuthModal.value, (val) => {
                     if (val) resetTurnstile();
                     else if (!showEmailBindModal.value) resetTurnstile();
@@ -7539,7 +7557,7 @@
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
                     TIP_PRESETS, tipsEnabled, canTipAuthor, showTipModal, danmakuItems, removeDanmaku, tipCookies, tipMessage, tipCookiesValid, tipSubmitting, openTipModal, submitTip, receivedTips, authorHueStyle, formatJoinDate, isSelf, followBusy, toggleFollow, pickAvatar, currentAudienceLabel, pickAudience, leaveAudience, loading, searchQuery, selectedTag, clearCardFilters, filteredCards, filteredUiTemplates, pagedCards, pagedUiTemplates, defaultAvatar,
-                    showUploadModal, showSearchModal, showUserMenu, uploadingCard, uploadingTemplate, isUploading, isUploadingTemplate,
+                    cupOpen, enterCup, showUploadModal, showSearchModal, showUserMenu, uploadingCard, uploadingTemplate, isUploading, isUploadingTemplate,
                     editingTemplate, showTemplateEditModal, isTemplateEditSaving, startEditTemplate, handleEditTemplateFileSelect, confirmEditTemplate,
                     selectedTemplate, selectedTemplateLoading, selectedTemplatePreviewItems, openTemplateDetail, closeTemplateDetail,
                     handleFileSelect, handleTemplateFileSelect, confirmUpload, confirmTemplateUpload, handleUploadClick,
