@@ -19,6 +19,7 @@
     <script src="/ui-template-preview.js"></script>
     <script src="/card-opening-preview.js?v=2"></script>
     <script src="/card-list-copy.js?v=1"></script>
+    <script src="/card-file.js?v=1"></script>
     <script src="/discovery-history.js"></script>
     <script src="/discovery-front.js?v=20261201-browse"></script>
     <!-- Local API backend replaces Supabase -->
@@ -1433,7 +1434,7 @@
                         <div class="flex flex-col items-center gap-4 p-4 bg-gray-50 rounded-3xl border border-gray-100 shadow-inner mb-4 flex-1 justify-center min-h-0">
                             <!-- Image -->
                             <div class="relative w-40 sm:w-48 flex-shrink-0 aspect-[3/4] rounded-2xl overflow-hidden shadow-lg ring-4 ring-white">
-                                <img :src="uploadingCard.avatar" class="w-full h-full object-cover">
+                                <img :src="uploadingCard.avatar_url" class="w-full h-full object-cover">
                                 <div class="absolute top-2 right-2 bg-green-500 text-white p-1.5 rounded-full shadow-md animate-scale-in">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path></svg>
                                 </div>
@@ -1535,16 +1536,16 @@
                         <label class="flex items-center justify-center w-full px-4 py-3 border-2 border-dashed border-gray-200 rounded-2xl cursor-pointer hover:border-blue-400 hover:bg-blue-50/50 transition-all">
                             <svg class="w-5 h-5 text-gray-400 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
                             <span class="text-sm text-gray-500">选择 .png 或 .json 文件</span>
-                            <input type="file" accept=".png,.json" @change="handleEditFileSelect" class="hidden">
+                            <input type="file" accept=".png,.json" :disabled="isEditUploading" @change="handleEditFileSelect" class="hidden">
                         </label>
                     </div>
                     <!-- Actions -->
                     <div class="flex flex-col gap-2 mt-2">
                         <p v-if="cardPauseNotice" role="status" class="text-sm text-amber-700">{{ cardPauseNotice }} 关闭窗口前可继续编辑。</p>
                         <p v-else-if="editingCard.review_status === 'rejected' && isLoggedIn && !isAdmin" class="text-sm text-gray-500">从未过审的卡重新送审时需占用 1 个新卡名额。<template v-if="quotaFull">本周名额已满，可在「上传」中查看补档申请。</template></p>
-                        <button @click="confirmEditCard" :disabled="isEditUploading || !!cardPauseNotice" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-bold transition-all shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
+                        <button @click="confirmEditCard" :disabled="!!editFileReading || isEditUploading || !!cardPauseNotice" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-bold transition-all shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
                             <span v-if="isEditUploading" class="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
-                            {{ isEditUploading ? '保存中...' : editingCard.review_status === 'rejected' ? '修改并重新送审' : '保存修改' }}
+                            {{ editFileReading ? '读取中…' : isEditUploading ? '保存中...' : editingCard.review_status === 'rejected' ? '修改并重新送审' : '保存修改' }}
                         </button>
                         <button @click="showEditModal = false" :disabled="isEditUploading" class="w-full text-gray-400 text-sm font-bold py-2 hover:text-gray-600 transition-colors">取消</button>
                     </div>
@@ -4393,93 +4394,15 @@
                     stopPreviewOpening();
                 };
 
-                // --- Parsing Logic from Reference (Robust Version) ---
-                const readPngChunks = (buffer) => {
-                    const view = new DataView(buffer);
-                    const chunks = {};
-                    let offset = 8; // Skip PNG signature
+                const isPngCardFile = file => file.type === 'image/png' || /\.png$/i.test(file.name);
+                const readCharacterCardFile = async file => isPngCardFile(file)
+                    ? PlazaCardFile.readCardPng(new Uint8Array(await file.arrayBuffer()))
+                    : JSON.parse(await file.text());
 
-                    try {
-                        while (offset < view.byteLength) {
-                            // Guard against reading past the PNG buffer boundary.
-                            if (offset + 8 > view.byteLength) break;
-
-                            const length = view.getUint32(offset);
-                            const type = String.fromCharCode(
-                                view.getUint8(offset + 4),
-                                view.getUint8(offset + 5),
-                                view.getUint8(offset + 6),
-                                view.getUint8(offset + 7)
-                            );
-                            
-                            // Guard against invalid chunk lengths that exceed the remaining buffer.
-                            if (offset + 8 + length > view.byteLength) break;
-
-                            if (type === 'tEXt') {
-                                const data = new Uint8Array(buffer, offset + 8, length);
-                                let splitIndex = -1;
-                                for (let i = 0; i < data.length; i++) {
-                                    if (data[i] === 0) {
-                                        splitIndex = i;
-                                        break;
-                                    }
-                                }
-                                if (splitIndex !== -1) {
-                                    const key = new TextDecoder().decode(data.slice(0, splitIndex));
-                                    const value = new TextDecoder().decode(data.slice(splitIndex + 1));
-                                    chunks[key] = value;
-                                }
-                            } else if (type === 'iTXt') {
-                                const data = new Uint8Array(buffer, offset + 8, length);
-                                let p = 0;
-                                while (p < data.length && data[p] !== 0) p++;
-                                const keyword = new TextDecoder().decode(data.slice(0, p));
-                                p++;
-                                
-                                if (p + 2 <= data.length) {
-                                    const compressionFlag = data[p];
-                                    p += 2; // skip method too
-                                    
-                                    // Skip Language tag
-                                    while (p < data.length && data[p] !== 0) p++;
-                                    p++;
-                                    
-                                    // Skip Translated keyword
-                                    while (p < data.length && data[p] !== 0) p++;
-                                    p++;
-                                    
-                                    if (p < data.length) {
-                                        if (compressionFlag === 0) {
-                                            const value = new TextDecoder().decode(data.slice(p));
-                                            chunks[keyword] = value;
-                                        } else {
-                                            console.warn('Compressed iTXt chunks not fully supported yet:', keyword);
-                                        }
-                                    }
-                                }
-                            }
-                            
-                            offset += 12 + length; // Length (4) + Type (4) + Data (length) + CRC (4)
-                        }
-                    } catch (e) {
-                        console.error("Error reading PNG chunks:", e);
-                    }
-                    return chunks;
-                };
-
-                const decodeBase64Utf8 = (str) => {
-                    try {
-                        const binaryString = atob(str);
-                        const bytes = new Uint8Array(binaryString.length);
-                        for (let i = 0; i < binaryString.length; i++) {
-                            bytes[i] = binaryString.charCodeAt(i);
-                        }
-                        return new TextDecoder('utf-8').decode(bytes);
-                    } catch (e) {
-                        console.error('Base64 decode error:', e);
-                        return str;
-                    }
-                };
+                // Keep the original file for submission and a local URL for preview only.
+                watch(() => uploadingCard.value?.avatar_url, (_, previous) => {
+                    if (previous?.startsWith('blob:')) URL.revokeObjectURL(previous);
+                }, { flush: 'sync' });
 
                 const hasRpHubWatermark = (charData) => {
                     const data = charData?.data || charData || {};
@@ -4487,94 +4410,35 @@
                     return typeof watermark === 'string' && watermark.trim().toLowerCase() === 'rp-hub';
                 };
 
-                const handleFileSelect = (event) => {
-                    const file = event.target.files[0];
+                const handleFileSelect = async (event) => {
+                    const input = event.target;
+                    const file = input.files[0];
                     if (!file) return;
-
-                    // File size check: 30 MB limit
-                    const MAX_FILE_SIZE = 30 * 1024 * 1024;
-                    if (file.size > MAX_FILE_SIZE) {
+                    if (file.size > 30 * 1024 * 1024) {
                         showToast(`文件大小 (${(file.size / 1024 / 1024).toFixed(1)}MB) 超过 30MB 限制，请压缩后重试`, 'error');
-                        event.target.value = '';
+                        input.value = '';
                         return;
                     }
 
-                    const reader = new FileReader();
-                    reader.onload = async (e) => {
-                        try {
-                            let charData = null;
-                            let avatar = defaultAvatar;
-
-                            if (file.type === 'image/png' || file.name.endsWith('.png')) {
-                                const buffer = e.target.result;
-                                const chunks = readPngChunks(buffer);
-                                // Try standard 'chara' key first
-                                let rawDataStr = chunks['chara'];
-                                
-                                // If not found, try searching for any large text chunk that looks like JSON/Base64
-                                if (!rawDataStr) {
-                                    // Some cards use 'ccv3' or other keys
-                                    for (const key in chunks) {
-                                        if (chunks[key].length > 100) { // Arbitrary threshold for "content"
-                                            try {
-                                                // Check if it's base64 encoded json
-                                                if (chunks[key].trim().startsWith('ey') || chunks[key].trim().startsWith('{')) {
-                                                    rawDataStr = chunks[key];
-                                                    console.log("Found potential data in chunk:", key);
-                                                    break;
-                                                }
-                                            } catch (e) {}
-                                        }
-                                    }
-                                }
-
-                                if (rawDataStr) {
-                                    try {
-                                        // Try decoding as base64 first
-                                        const decoded = decodeBase64Utf8(rawDataStr);
-                                        charData = JSON.parse(decoded);
-                                    } catch (e) {
-                                        try {
-                                            // Try parsing directly (if not base64)
-                                            charData = JSON.parse(rawDataStr);
-                                        } catch (e2) {
-                                            throw new Error("Unable to decode or parse character data.");
-                                        }
-                                    }
-                                }
-                                const blob = new Blob([buffer], { type: 'image/png' });
-                                avatar = await new Promise(resolve => {
-                                    const r = new FileReader();
-                                    r.onloadend = () => resolve(r.result);
-                                    r.readAsDataURL(blob);
-                                });
-                            } else {
-                                charData = JSON.parse(e.target.result);
-                            }
-
-                            if (!charData) throw new Error('无法解析角色卡数据');
-                            if (!hasRpHubWatermark(charData)) {
-                                throw new Error('非本站卡片，多次尝试将被封禁');
-                            }
-
-                            // Normalize
-                            const data = charData.data || charData;
-                            uploadingCard.value = {
-                                name: data.name || data.char_name || '未命名',
-                                description: data.description || data.char_persona || '',
-                                avatar: avatar,
-                                full_data: charData,
-                                creator_notes: data.creator_notes || ''
-                            };
-                        } catch (err) {
+                    try {
+                        const charData = await readCharacterCardFile(file);
+                        if (input.files[0] !== file || !input.isConnected) return;
+                        if (!charData) throw new Error('无法解析角色卡数据');
+                        if (!hasRpHubWatermark(charData)) throw new Error('非本站卡片，多次尝试将被封禁');
+                        const data = charData.data || charData;
+                        const png = isPngCardFile(file) ? file : null;
+                        uploadingCard.value = {
+                            name: data.name || data.char_name || '未命名',
+                            description: data.description || data.char_persona || '',
+                            creator_notes: data.creator_notes || '',
+                            avatar_url: png ? URL.createObjectURL(png) : defaultAvatar,
+                            full_data: png ? null : charData,
+                            png
+                        };
+                    } catch (err) {
+                        if (input.files[0] === file && input.isConnected) {
                             showToast('解析失败: ' + err.message, 'error');
                         }
-                    };
-
-                    if (file.type === 'image/png' || file.name.endsWith('.png')) {
-                        reader.readAsArrayBuffer(file);
-                    } else {
-                        reader.readAsText(file);
                     }
                 };
 
@@ -5176,12 +5040,14 @@
                     submissionQuota.value = null;
                     refreshQuota();
                 });
-                const cardSubmissionError = (body, token, fallback) => {
+                const cardSubmissionError = async (response, token, fallback) => {
+                    const body = await response.json().catch(() => null);
                     if (body?.quota && token && token === quotaToken.value) {
                         ++quotaRequest;
                         setQuota(body.quota);
                         if (cardPauseNotice.value) return cardPauseNotice.value;
                     }
+                    if (response.status === 413) return body?.error || '提交内容超过服务器大小上限（HTTP 413）';
                     return body?.error || fallback;
                 };
                 const requestCount = ref(null), requestReason = ref(''), requestBusy = ref(false);
@@ -5442,6 +5308,22 @@
                     }
                 };
 
+                const cardSubmissionRequest = (card, headers) => {
+                    const metadata = { name: card.name, description: card.description, creator_notes: card.creator_notes };
+                    if (card.reupload_replace !== undefined) metadata.reupload_replace = card.reupload_replace;
+                    if (/^(data:|https?:\/\/)/i.test(card.avatar_url || '')) metadata.avatar_url = card.avatar_url;
+
+                    if (card.png) {
+                        const body = new FormData();
+                        body.append('metadata', JSON.stringify(metadata));
+                        body.append('card_png', card.png);
+                        const formHeaders = new Headers(headers);
+                        formHeaders.delete('Content-Type'); // The browser adds the multipart boundary.
+                        return { headers: formHeaders, body };
+                    }
+                    if (card.full_data != null) metadata.data = card.full_data;
+                    return { headers, body: JSON.stringify(metadata) };
+                };
                 const confirmUpload = async () => {
                     if (!uploadingCard.value || isUploading.value || cardPauseNotice.value) return;
                     const token = quotaToken.value;
@@ -5450,19 +5332,9 @@
                         const headers = isLoggedIn.value ? userAuthHeaders() : (isAdmin.value ? adminAuthHeaders() : { 'Content-Type': 'application/json' });
                         const resp = await fetch(API_BASE + '/api/cards', {
                             method: 'POST',
-                            headers: headers,
-                            body: JSON.stringify({
-                                name: uploadingCard.value.name,
-                                description: uploadingCard.value.description,
-                                avatar_url: uploadingCard.value.avatar,
-                                data: uploadingCard.value.full_data,
-                                creator_notes: uploadingCard.value.creator_notes
-                            })
+                            ...cardSubmissionRequest(uploadingCard.value, headers)
                         });
-                        if (!resp.ok) {
-                            const errData = await resp.json().catch(() => null);
-                            throw new Error(cardSubmissionError(errData, token, '上传失败'));
-                        }
+                        if (!resp.ok) throw new Error(await cardSubmissionError(resp, token, '上传失败'));
                         const data = await resp.json();
                         if (token && token !== userToken.value) return;
                         
@@ -6636,19 +6508,10 @@
                     }
                 });
 
-                const normalizeCharacterCardPayload = (charData, fallback = {}) => {
-                    const data = charData?.data || charData || {};
-                    return {
-                        name: data.name || data.char_name || fallback.name || '未命名',
-                        description: data.description || data.char_persona || fallback.description || '',
-                        creator_notes: data.creator_notes || fallback.creator_notes || '',
-                        avatar_url: data.avatar || fallback.avatar_url || '',
-                        full_data: charData
-                    };
-                };
-
+                const editFileReading = ref(null);
                 const startEditCard = (card) => {
                     if (!isAdmin.value && currentUser.value?.is_moderator) return;
+                    editFileReading.value = null;
                     editingCard.value = {
                         id: card.id,
                         name: card.name,
@@ -6663,95 +6526,61 @@
                     showEditModal.value = true;
                 };
 
-                const handleEditFileSelect = (e) => {
-                    const file = e.target.files[0];
-                    if (!file) return;
-                    const reader = new FileReader();
-                    if (file.name.endsWith('.json')) {
-                        reader.onload = (ev) => {
-                            try {
-                                const json = JSON.parse(ev.target.result);
-                                const parsed = normalizeCharacterCardPayload(json, editingCard.value);
-                                editingCard.value.name = parsed.name;
-                                editingCard.value.description = parsed.description;
-                                editingCard.value.creator_notes = parsed.creator_notes;
-                                editingCard.value.full_data = parsed.full_data;
-                                if (parsed.avatar_url) editingCard.value.avatar_url = parsed.avatar_url;
-                                editingCard.value.reupload_replace = true;
-                                showToast('JSON 解析成功', 'success');
-                            } catch { showToast('JSON 解析失败', 'error'); }
-                        };
-                        reader.readAsText(file);
-                    } else if (file.name.endsWith('.png')) {
-                        reader.onload = async (ev) => {
-                            try {
-                                const buffer = ev.target.result;
-                                const chunks = readPngChunks(buffer);
-                                let rawDataStr = chunks['chara'];
-                                if (!rawDataStr) {
-                                    for (const key in chunks) {
-                                        if (chunks[key].length > 100 && (chunks[key].trim().startsWith('ey') || chunks[key].trim().startsWith('{'))) {
-                                            rawDataStr = chunks[key];
-                                            break;
-                                        }
-                                    }
-                                }
-
-                                if (!rawDataStr) throw new Error('未找到角色卡数据');
-                                let json = null;
-                                try {
-                                    json = JSON.parse(decodeBase64Utf8(rawDataStr));
-                                } catch {
-                                    json = JSON.parse(rawDataStr);
-                                }
-
-                                const avatarDataUrl = await new Promise(resolve => {
-                                    const blob = new Blob([buffer], { type: 'image/png' });
-                                    const r = new FileReader();
-                                    r.onloadend = () => resolve(r.result);
-                                    r.readAsDataURL(blob);
+                const handleEditFileSelect = async e => {
+                    const input = e.target;
+                    const file = input.files[0];
+                    const draft = editingCard.value;
+                    if (!file || !draft) return;
+                    const png = isPngCardFile(file) ? file : null;
+                    if (!png && !/\.json$/i.test(file.name)) return;
+                    editFileReading.value = file;
+                    try {
+                        const json = await readCharacterCardFile(file);
+                        const data = json?.data || json || {};
+                        let cover = '';
+                        if (!png) {
+                            cover = data.avatar || draft.avatar_url || '';
+                            // Selecting a JSON after a PNG can pair the new data with the previous image.
+                            if (!cover && draft.png) {
+                                cover = await new Promise((resolve, reject) => {
+                                    const reader = new FileReader();
+                                    reader.onload = () => resolve(reader.result);
+                                    reader.onerror = () => reject(reader.error);
+                                    reader.readAsDataURL(draft.png.slice(0, draft.png.size, 'image/png'));
                                 });
-                                const parsed = normalizeCharacterCardPayload(json, { ...editingCard.value, avatar_url: avatarDataUrl });
-                                editingCard.value.name = parsed.name;
-                                editingCard.value.description = parsed.description;
-                                editingCard.value.creator_notes = parsed.creator_notes;
-                                editingCard.value.full_data = parsed.full_data;
-                                editingCard.value.avatar_url = avatarDataUrl;
-                                editingCard.value.reupload_replace = true;
-                                showToast('PNG 解析成功', 'success');
-                            } catch (err) { showToast('PNG 解析失败: ' + err.message, 'error'); }
-                        };
-                        reader.readAsArrayBuffer(file);
+                            }
+                        }
+                        if (editFileReading.value !== file || editingCard.value !== draft || !input.isConnected) return;
+                        Object.assign(draft, {
+                            name: data.name || data.char_name || draft.name || '未命名',
+                            description: data.description || data.char_persona || draft.description || '',
+                            creator_notes: data.creator_notes || draft.creator_notes || '',
+                            avatar_url: cover,
+                            full_data: png ? null : json,
+                            png,
+                            reupload_replace: true
+                        });
+                        showToast((png ? 'PNG' : 'JSON') + ' 解析成功', 'success');
+                    } catch (err) {
+                        if (editFileReading.value === file && input.isConnected) {
+                            showToast((png ? 'PNG' : 'JSON') + ' 解析失败: ' + err.message, 'error');
+                        }
+                    } finally {
+                        if (editFileReading.value === file) editFileReading.value = null;
                     }
                 };
 
                 const confirmEditCard = async () => {
-                    if (!editingCard.value || isEditUploading.value || cardPauseNotice.value) return;
+                    if (!editingCard.value || editFileReading.value || isEditUploading.value || cardPauseNotice.value) return;
                     const token = quotaToken.value;
                     isEditUploading.value = true;
                     try {
                         const headers = isAdmin.value ? adminAuthHeaders() : userAuthHeaders();
-                        const editPayload = {
-                            name: editingCard.value.name,
-                            description: editingCard.value.description,
-                            creator_notes: editingCard.value.creator_notes,
-                            reupload_replace: editingCard.value.reupload_replace === true
-                        };
-                        if (editingCard.value.full_data !== undefined && editingCard.value.full_data !== null) {
-                            editPayload.data = editingCard.value.full_data;
-                        }
-                        if (editingCard.value.avatar_url && /^(data:|https?:\/\/)/i.test(editingCard.value.avatar_url)) {
-                            editPayload.avatar_url = editingCard.value.avatar_url;
-                        }
                         const resp = await fetch(API_BASE + '/api/cards/' + editingCard.value.id, {
                             method: 'PUT',
-                            headers: headers,
-                            body: JSON.stringify(editPayload)
+                            ...cardSubmissionRequest(editingCard.value, headers)
                         });
-                        if (!resp.ok) {
-                            const err = await resp.json().catch(() => ({}));
-                            throw new Error(cardSubmissionError(err, token, '更新失败'));
-                        }
+                        if (!resp.ok) throw new Error(await cardSubmissionError(resp, token, '更新失败'));
                         const data = await resp.json();
                         if (token && token !== userToken.value) return;
                         let updatedCard = null;
@@ -7467,7 +7296,7 @@
                     // R18
                     r18Confirmed, showR18Modal, isR18Card, showR18Disclaimer, confirmR18,
                     // Edit Card
-                    editingCard, showEditModal, isEditUploading, startEditCard, handleEditFileSelect, confirmEditCard,
+                    editingCard, showEditModal, isEditUploading, editFileReading, startEditCard, handleEditFileSelect, confirmEditCard,
                     // Visit Tracking
                     totalVisits,
                     tagsExpanded, showTagLibrary, allTags, visibleTagLibrary, tagLibraryLoadSentinel, tagLibraryDisplayTotal, tagLibraryLoading,

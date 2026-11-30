@@ -9,6 +9,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const bcrypt = require('bcryptjs');
 const Database = require('better-sqlite3');
+const { buildCardPng } = require('../card-png');
 
 const newCard = name => ({ name, data: { name, extensions: { rp_hub_watermark: 'rp-hub' } } });
 
@@ -44,9 +45,10 @@ async function startForum(t) {
     }
     db = new Database(path.join(dir, 'forum.db'), { fileMustExist: true });
     async function request(method, endpoint, token, data, expected = 200) {
-        const headers = { 'Content-Type': 'application/json' };
+        const multipart = data instanceof FormData;
+        const headers = multipart ? {} : { 'Content-Type': 'application/json' };
         if (token) headers.Authorization = 'Bearer ' + token;
-        const response = await fetch(base + endpoint, { method, headers, body: JSON.stringify(data) });
+        const response = await fetch(base + endpoint, { method, headers, body: multipart ? data : JSON.stringify(data) });
         const body = await response.json();
         const allowed = Array.isArray(expected) ? expected : [expected];
         assert.ok(allowed.includes(response.status), method + ' ' + endpoint + ': ' + response.status + ' ' + (body.error || ''));
@@ -81,6 +83,44 @@ async function startForum(t) {
     }
     return { db, request, account, author, moderator, quota, approve, reject, seedPendingCard, checkSlots };
 }
+
+test('PNG submissions preserve review, ownership, watermark and weekly slot rules', async t => {
+    const { db, request, account, author, approve, checkSlots } = await startForum(t);
+    const cover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==', 'base64');
+    function upload(png, metadata) {
+        const form = new FormData();
+        form.set('metadata', JSON.stringify(metadata));
+        form.set('card_png', new Blob([png], { type: 'image/png' }), 'fixture.png');
+        return form;
+    }
+    const edition = newCard('初版');
+    const original = buildCardPng(cover, edition.data);
+    const [created] = await request('POST', '/api/cards', author.token, upload(original, { name: edition.name }));
+    const endpoint = '/api/cards/' + created.id;
+    const stored = () => db.prepare('SELECT avatar_url, review_status, data FROM character_cards WHERE id = ?').get(created.id);
+    const first = stored();
+    assert.equal(first.avatar_url, 'data:image/png;base64,' + original.toString('base64'));
+    assert.equal(first.review_status, 'pending');
+    assert.deepEqual(JSON.parse(first.data), edition.data);
+    await checkSlots(1, 0);
+    await approve(created.id);
+
+    const revision = newCard('修订版');
+    const replacement = buildCardPng(cover, revision.data);
+    const other = await account('different-author', '100000005@qq.com');
+    const edits = { name: revision.name, reupload_replace: true };
+    await request('PUT', endpoint, other.token, upload(replacement, edits), 403);
+    const unmarked = buildCardPng(cover, { name: '普通图片中的数据' });
+    await request('PUT', endpoint, author.token, upload(unmarked, edits), 400);
+    await request('PUT', endpoint, author.token, upload(cover, edits), 400);
+    assert.equal(stored().review_status, 'approved');
+    assert.equal(stored().avatar_url, first.avatar_url);
+
+    await request('PUT', endpoint, author.token, upload(replacement, edits));
+    assert.equal(stored().review_status, 'pending');
+    assert.equal(stored().avatar_url, 'data:image/png;base64,' + replacement.toString('base64'));
+    await checkSlots(0, 1);
+});
 
 test('a moderation pause applies to new cards and all resubmissions by the same author', async t => {
     const { db, request, account, author, approve, reject, quota, seedPendingCard } = await startForum(t);

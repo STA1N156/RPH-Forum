@@ -1,12 +1,13 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { buildCardPng } = require('../card-png');
+const { readCardPng } = require('../public/card-file');
 
 const cover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==', 'base64');
 const published = { data: { name: 'Test', creator_notes: 'First edition', extensions: { custom: [1, 2] } } };
 
-function textChunk(key, text) {
-    const body = Buffer.from('tEXt' + key + '\0' + text);
+function textChunk(key, text, type = 'tEXt') {
+    const body = Buffer.from(type + key + '\0' + text);
     const chunk = Buffer.alloc(body.length + 8);
     chunk.writeUInt32BE(body.length - 4);
     body.copy(chunk, 4);
@@ -33,6 +34,24 @@ const native = textChunk('RoleplayHubCard', JSON.stringify(published, null, 2));
 const credit = textChunk('rp_hub_credit', 'author credit');
 const fingerprint = textChunk('rp_hub_fingerprint', 'author fingerprint');
 const regular = textChunk('chara', Buffer.from(JSON.stringify(published)).toString('base64'));
+
+test('reading a PNG keeps legacy native, base64 and international text cards compatible', () => {
+    const json = JSON.stringify(published, null, 2);
+    for (const chunk of [native, regular, textChunk('other', json), textChunk('chara', '\0\0\0\0' + json, 'iTXt')]) {
+        const png = insertChunks(credit, chunk, fingerprint);
+        const pooled = Buffer.concat([Buffer.alloc(5), png]).subarray(5);
+        assert.deepEqual(readCardPng(pooled), published);
+    }
+    assert.throws(() => readCardPng(cover));
+});
+
+test('chara takes priority and repeated keywords retain the last value', () => {
+    const other = { data: { name: '另一版本', creator_notes: '另一位作者的备注'.repeat(12) } };
+    const otherNative = textChunk('RoleplayHubCard', JSON.stringify(other));
+    assert.deepEqual(readCardPng(insertChunks(otherNative, regular)), published);
+    assert.deepEqual(readCardPng(insertChunks(regular, otherNative)), published);
+    assert.deepEqual(readCardPng(insertChunks(textChunk('chara', JSON.stringify(other)), regular)), published);
+});
 
 test('single current payloads retain their exact PNG bytes and provenance', () => {
     const reordered = { data: { extensions: { custom: [1, 2] }, creator_notes: 'First edition', name: 'Test' } };

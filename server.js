@@ -23,6 +23,7 @@ const { CARD_DETAIL_PREVIEW_VERSION, buildCardDetailPreviewJson, parseCardDetail
     clonePlainObject, parseStoredCardData, stripTemplateCodeFence } = require('./card-detail-preview');
 const { shouldAdvanceRelease } = require('./release-rank');
 const { readNotes: readListNotes } = require('./public/card-list-copy');
+const { readCardPng } = require('./public/card-file');
 const { SqliteReadPool } = require('./sqlite-read-pool');
 const { computeCardDiscovery, guessGenre, catalogGenreSql } = require('./discovery-classifier');
 
@@ -5621,7 +5622,49 @@ app.put('/api/moderation/submission-requests/:id', requireModeration, (req, res)
     res.status(result[0]).json(result[1]);
 });
 
-app.post('/api/cards', requireUserOrAdmin, (req, res) => {
+// A PNG is a single binary form part. Existing JSON clients keep their original request contract.
+const readPngFormBody = express.raw({ type: 'multipart/form-data', limit: '50mb' });
+function readCardSubmission(req, res, next) {
+    if (!req.is('multipart/form-data')) return next();
+    readPngFormBody(req, res, async err => {
+        if (err) {
+            if (err.type === 'entity.too.large') return res.status(413).json({ error: '提交内容超过 50 MiB 限制' });
+            return next(err);
+        }
+        let form;
+        try {
+            form = await new Response(req.body, { headers: { 'Content-Type': req.get('Content-Type') } }).formData();
+            req.body = undefined; // Release the raw request before decoding a large card.
+        } catch {
+            return res.status(400).json({ error: '无法读取 PNG 上传表单' });
+        }
+        const file = form.get('card_png');
+        if (!(file instanceof Blob) || form.getAll('card_png').length !== 1) {
+            return res.status(400).json({ error: '请选择一个角色卡 PNG 文件' });
+        }
+        if (req.method === 'POST' && file.size > MAX_UPLOAD_SIZE_BYTES) {
+            return res.status(413).json({ error: '文件大小超过 30 MiB 限制' });
+        }
+        let metadata;
+        try {
+            metadata = JSON.parse(form.get('metadata'));
+        } catch { /* Report malformed and missing metadata together below. */ }
+        if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || 'data' in metadata) {
+            return res.status(400).json({ error: 'PNG 上传表单中的作品信息无效' });
+        }
+        try {
+            const source = Buffer.from(await file.arrayBuffer());
+            const data = readCardPng(source);
+            if (!data || typeof data !== 'object') throw new Error('PNG 中没有有效角色卡数据');
+            req.body = { ...metadata, data, avatar_url: metadata.avatar_url ?? ('data:image/png;base64,' + source.toString('base64')) };
+        } catch (error) {
+            return res.status(400).json({ error: error.message });
+        }
+        next();
+    });
+}
+
+app.post('/api/cards', requireUserOrAdmin, readCardSubmission, (req, res) => {
     try {
         const uploaderUserId = req.user?.id ?? null;
         const pause = cardSubmissionPause(uploaderUserId);
@@ -5820,35 +5863,17 @@ app.delete('/api/cards/:id', (req, res) => {
     }
 });
 
-app.put('/api/cards/:id', (req, res) => {
-    // Authenticate: card owner OR admin
-    const token = getRequestAuthToken(req);
-    if (!token) {
-        return res.status(401).json({ error: '请先登录' });
-    }
+app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, (req, res) => {
     try {
-        const decoded = jwt.verify(token, JWT_SECRET);
         const card = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(req.params.id);
         if (!card) return res.status(404).json({ error: '卡片不存在' });
-
-        let userType, userId, username;
-        if (decoded.role === 'admin') {
-            if (!isAdminCookieToken(req, token)) return res.status(401).json({ error: '登录状态已失效，请重新登录' });
-            const admin = validateAdminTokenPayload(decoded);
-            if (!admin) return res.status(401).json({ error: '登录状态已失效，请重新登录' });
-            userType = 'admin'; userId = admin.id; username = admin.username;
-        } else if (decoded.role === 'user' && card.uploader_user_id === decoded.id) {
-            const user = validateUserTokenPayload(decoded);
-            if (!user) return res.status(401).json({ error: '登录状态已失效，请重新登录' });
-            if (isModeratorUser(user)) return res.status(403).json({ error: '审核员不能编辑角色卡' });
-            if (!userEmailBound(user)) return rejectUnboundEmail(req, res);
-            if (card.uploader_user_id !== user.id) return res.status(403).json({ error: '无权编辑此卡片' });
-            userType = 'user'; userId = user.id; username = user.username;
-        } else {
-            return res.status(403).json({ error: '无权编辑此卡片' });
-        }
-
-        const authorId = userType === 'user' ? userId : null;
+        const actor = req.admin || req.user;
+        const userId = actor.id;
+        const username = actor.username;
+        const userType = req.admin ? 'admin' : 'user';
+        if (!req.admin && card.uploader_user_id !== userId) return res.status(403).json({ error: '无权编辑此卡片' });
+        if (!req.admin && isModeratorUser(actor)) return res.status(403).json({ error: '审核员不能编辑角色卡' });
+        const authorId = req.user?.id ?? null;
         const pause = cardSubmissionPause(authorId);
         if (pause) return res.status(429).json(pause);
 
@@ -5880,7 +5905,7 @@ app.put('/api/cards/:id', (req, res) => {
             } catch (parseError) {
                 return res.status(400).json({ error: '卡片数据格式无效' });
             }
-            if (decoded.role === 'user' && !hasRpHubWatermark(parsedData)) {
+            if (!req.admin && !hasRpHubWatermark(parsedData)) {
                 return res.status(400).json({ error: NON_RPH_CARD_UPLOAD_MESSAGE });
             }
             const sanitizedData = sanitizeCardDataForStorage(parsedData).value;
@@ -5895,11 +5920,11 @@ app.put('/api/cards/:id', (req, res) => {
             if (!parseCardAudience(audience)) return res.status(400).json({ error: '分区无效' });
             fields.push('audience = ?'); values.push(audience);
         }
-        if (created_at !== undefined && decoded.role === 'admin') {
+        if (created_at !== undefined && req.admin) {
             if (isNaN(Date.parse(created_at))) return res.status(400).json({ error: '无效的时间格式' });
             fields.push('created_at = ?'); values.push(created_at);
         }
-        if (decoded.role === 'user' && hasReviewContentUpdate) {
+        if (!req.admin && hasReviewContentUpdate) {
             fields.push("review_status = 'pending'");
             fields.push('reviewed_by_admin_id = NULL');
             fields.push('reviewed_at = NULL');
@@ -5965,7 +5990,7 @@ app.put('/api/cards/:id', (req, res) => {
             if (releaseRequested) {
                 recommendations.replace(db, card.id,
                     recommendationContentHash(card.data), recommendationContentHash(detailPreviewDataSource));
-                if (decoded.role === 'admin' && card.review_status === 'approved') {
+                if (req.admin && card.review_status === 'approved') {
                     recommendations.approve(db, card.id, editTime);
                 }
             }
@@ -6004,9 +6029,6 @@ app.put('/api/cards/:id', (req, res) => {
         attachUiTemplateSummary(updated, { preferStoredSummary: true });
         res.json([sanitizeCharacterCardForClient(updated, { viewer: { admin: req.admin, user: req.user } })]);
     } catch (err) {
-        if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
-            return res.status(401).json({ error: '令牌无效或已过期' });
-        }
         if (err.message && err.message.includes('UNIQUE constraint failed') && err.message.includes('data_hash')) {
             return res.status(409).json({ error: '已存在完全相同的角色卡，禁止重复上传' });
         }
