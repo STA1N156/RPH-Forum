@@ -234,7 +234,7 @@
         }
     </style>
     <link rel="stylesheet" href="/modern.css?v=20261201-catalog-b">
-    <link rel="stylesheet" href="/plaza-refresh.css?v=20261201-catalog-b">
+    <link rel="stylesheet" href="/plaza-refresh.css?v=20261201-template-list">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -797,7 +797,7 @@
             <p v-if="showPicksLayout && front.randomState === 'error' && !front.randomCards.length" class="front-state" role="status">随机作品加载失败</p>
             <p v-if="showPicksLayout && front.randomState === 'ready' && !front.randomCards.length" class="front-state" role="status">当前范围没有更多作品</p>
             <!-- Loading State: grey tiles shaped like the real ones until the page arrives -->
-            <div v-if="showPicksLayout ? front.randomState === 'loading' && !front.randomCards.length : loading" class="forum-card-list" :class="{ 'random-grid': showPicksLayout }" role="status" aria-label="正在加载作品">
+            <div v-if="showPicksLayout ? front.randomState === 'loading' && !front.randomCards.length : loading" class="forum-card-list" :class="{ 'character-card-list': contentSection !== 'uitemplates', 'random-grid': showPicksLayout }" role="status" aria-label="正在加载作品">
                 <div v-for="n in (showPicksLayout ? 12 : catalogPageSize)" :key="n" class="skeleton-card" :class="{ 'is-template': contentSection === 'uitemplates' }" aria-hidden="true">
                     <div class="skeleton-block is-cover"></div>
                     <div class="skeleton-body">
@@ -822,7 +822,7 @@
             </div>
 
             <!-- Card List -->
-            <div v-else-if="!showPicksLayout || front.randomCards.length" class="forum-card-list flex flex-col gap-4 animate-fade-in" :class="{ 'random-grid': showPicksLayout }" data-byline-shelf="catalog" :data-rank-page="isRankedList ? currentPage : undefined" :style="isRankedList ? { counterReset: 'rank ' + (currentPage - 1) * catalogPageSize } : null" :data-shuffled="showPicksLayout && front.randomBatch || undefined" :aria-labelledby="showPicksLayout ? 'random-title' : undefined">
+            <div v-else-if="!showPicksLayout || front.randomCards.length" class="forum-card-list flex flex-col gap-4 animate-fade-in" :class="{ 'character-card-list': contentSection !== 'uitemplates', 'random-grid': showPicksLayout }" data-byline-shelf="catalog" :data-rank-page="isRankedList ? currentPage : undefined" :style="isRankedList ? { counterReset: 'rank ' + (currentPage - 1) * catalogPageSize } : null" :data-shuffled="showPicksLayout && front.randomBatch || undefined" :aria-labelledby="showPicksLayout ? 'random-title' : undefined">
 
                     <div v-if="contentSection === 'uitemplates'" v-for="template in uiTemplates" :key="template.id"
                          @click="openTemplateDetail(template)"

@@ -1,6 +1,6 @@
 /* 广场视觉层（2026-12 第四稿）。加载在 modern.css 之后，只改外观；图标都是 CSS 遮罩，不加请求。
  *
- * 作用范围：.plaza-home = 广场（角色卡、UI 模板两个分区），.discovery-home = 角色卡首页，.forum-card-list[data-rank-page] = 热门榜单。
+ * 作用范围：.plaza-home = 广场（角色卡、UI 模板两个分区），.discovery-home = 角色卡首页，.character-card-list[data-rank-page] = 热门榜单。
  * 结构：栏目导航（作品类型 + 提丰杯）→ 工具条（分段排序 + 题材 + 操作）→ 新作 → 最近更新（更新列表）→ 随机发现。
  * 导航沿用品牌靛蓝。内容区沿用页面底色。热度与收藏使用站内橙、金色阶。
  * 回滚：删掉 index.html 里引用本文件的那一行。 */
@@ -16,7 +16,6 @@ body.forum-shell {
     --p-line-2: #d3d5e2;
     --p-line-soft: #eff0f5;
     --p-fill: #f4f5f9;
-    --p-fill-2: #e9ebf2;
     --p-stat-comment: #587891;
     --p-accent: rgb(var(--primary-600));
     --p-accent-ink: rgb(var(--primary-700));
@@ -38,7 +37,6 @@ body.forum-shell {
     --p-line-2: #363846;
     --p-line-soft: #1f2029;
     --p-fill: #1d1e26;
-    --p-fill-2: #272833;
     --p-stat-comment: #99b9ce;
 }
 
@@ -230,24 +228,24 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
 .arrival-pages button:hover:not([aria-disabled="true"])::before { border-color: var(--p-accent-edge) !important; }
 .arrival-pages svg { width: 15px; height: 15px; }
 
-/* ========== 5. 卡框：所有作品共用 ========== */
-.forum-card-list :is(.content-card, .skeleton-card), .arrival-list > li {
+/* ========== 5. 角色卡卡框 ========== */
+.character-card-list :is(.content-card, .skeleton-card), .arrival-list > li {
     border: 1px solid var(--p-line) !important; border-radius: var(--p-r) !important; overflow: hidden !important;
     background: var(--p-card) !important; box-shadow: var(--shadow-1) !important;
 }
 @media (hover: hover) {
-    .forum-card-list .content-card, .arrival-list > li {
+    .character-card-list .content-card, .arrival-list > li {
         transition: transform 280ms var(--p-ease), box-shadow 280ms var(--p-ease), border-color 200ms ease !important;
     }
-    .forum-card-list .content-card:hover, .arrival-list:not(.arrival-pending) > li:hover {
+    .character-card-list .content-card:hover, .arrival-list:not(.arrival-pending) > li:hover {
         transform: translateY(-2px) !important; border-color: var(--p-line-2) !important; box-shadow: var(--shadow-2) !important;
     }
 }
 
 /* 封面贴满卡片上半部分，不加遮罩 */
-.forum-card-list .card-cover, .arrival-thumb { border-radius: 0 !important; background: var(--p-fill) !important; box-shadow: none !important; }
-.forum-card-list .card-cover:not(.template-cover)::after, .arrival-thumb::after { display: none !important; }
-.forum-card-list .card-cover img, .arrival-thumb img { object-fit: cover !important; }
+.character-card-list .card-cover, .arrival-thumb { border-radius: 0 !important; background: var(--p-fill) !important; box-shadow: none !important; }
+.character-card-list .card-cover::after, .arrival-thumb::after { display: none !important; }
+.character-card-list .card-cover img, .arrival-thumb img { object-fit: cover !important; }
 
 /* 作者：小圆头像 + 名字 */
 .work-byline {
@@ -336,17 +334,22 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
 .updates-pending .update-copy { padding-top: 4px; gap: 10px; }
 
 /* ========== 8. 随机发现与列表卡 ========== */
-.forum-card-list { gap: 22px 18px !important; }
-.forum-card-list .content-card .card-body { padding: 13px 14px 14px !important; }
-.forum-card-list .content-card h3 {
+.character-card-list { gap: 22px 18px !important; }
+.character-card-list .content-card .card-body { padding: 13px 14px 14px !important; }
+.character-card-list .content-card h3 {
     color: var(--p-ink) !important;
     font-size: 15px !important; font-weight: 700 !important; line-height: 1.45 !important; letter-spacing: 0 !important;
 }
-.forum-card-list .content-card:hover h3 { color: var(--p-accent-ink) !important; }
-.forum-card-list .content-card .text-gray-500.leading-relaxed { color: var(--p-ink-2) !important; font-size: 12.5px !important; line-height: 1.6 !important; }
-.forum-card-list .content-card .card-body > .flex-col { margin-bottom: 14px; }
-.forum-card-list .content-card .card-stats { gap: 7px 8px !important; margin-top: auto !important; padding-top: 10px !important; border-top: 1px solid var(--p-line-soft); }
-.forum-card-list .card-stats .work-metrics { column-gap: 12px; }
+.character-card-list .content-card:hover h3 { color: var(--p-accent-ink) !important; }
+.character-card-list .content-card .text-gray-500.leading-relaxed { color: var(--p-ink-2) !important; font-size: 12.5px !important; line-height: 1.6 !important; }
+.character-card-list .content-card .card-body > .flex-col { margin-bottom: 14px; }
+.character-card-list .content-card .card-stats { gap: 7px 8px !important; margin-top: auto !important; padding-top: 10px !important; border-top: 1px solid var(--p-line-soft); }
+.character-card-list .card-stats .work-metrics { column-gap: 12px; }
+.character-card-list .card-stats:not(:has(.work-byline)) { justify-content: flex-start !important; gap: 5px !important; }
+.character-card-list .card-stats > span {
+    height: 24px; padding: 0 8px !important; border-radius: 7px !important; background: var(--p-fill);
+    color: var(--p-ink-2) !important; font-size: 12px !important; font-weight: 550 !important; font-variant-numeric: tabular-nums;
+}
 
 /* 每个角色卡入口沿用相同的标题标签和封面计数。 */
 .work-tags {
@@ -379,62 +382,21 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
 :is(.update-cover, .favorite-cover, .taste-cover) .work-count-book svg { width: 10px; height: 10px; }
 
 /* ========== 9. 热门榜：封面右上角标名次，前三名金银铜 ========== */
-.forum-card-list[data-rank-page] .content-card { counter-increment: rank; }
-.forum-card-list[data-rank-page] .content-card .card-cover:not(.template-cover)::before {
+.character-card-list[data-rank-page] .content-card { counter-increment: rank; }
+.character-card-list[data-rank-page] .content-card .card-cover::before {
     content: counter(rank); position: absolute; z-index: 3; top: 10px; right: 10px;
     min-width: 27px; height: 27px; padding: 0 6px; border: 1px solid rgb(255 255 255 / .28); border-radius: 50%; display: grid; place-items: center;
     background: rgb(33 32 30 / .9); color: #fffdf7; box-shadow: 0 1px 4px rgb(0 0 0 / .18);
     font: 700 13px/1 var(--font-sans); font-variant-numeric: tabular-nums;
 }
-.forum-card-list[data-rank-page="1"] > :nth-child(1 of .catalog-cell) .card-cover::before { color: #ffdb85; border-color: #d4b371; }
-.forum-card-list[data-rank-page="1"] > :nth-child(2 of .catalog-cell) .card-cover::before { color: #e0e6eb; border-color: #abb6c1; }
-.forum-card-list[data-rank-page="1"] > :nth-child(3 of .catalog-cell) .card-cover::before { color: #f1bd9c; border-color: #bd977f; }
-
-/* ========== 10. UI 模板：没有封面图，画一张小界面示意，四种色调轮换 ========== */
-.forum-card-list > .content-card { --tone: var(--primary-500); }
-.forum-card-list > .content-card:nth-child(4n+2) { --tone: var(--orange-500); }
-.forum-card-list > .content-card:nth-child(4n+3) { --tone: var(--green-500); }
-.forum-card-list > .content-card:nth-child(4n+4) { --tone: var(--amber-500); }
-.forum-card-list .template-cover {
-    aspect-ratio: 16 / 10 !important; border-bottom: 1px solid var(--p-line-soft) !important;
-    background: rgb(var(--tone) / .1) !important;
-}
-.forum-card-list .template-cover > .absolute.inset-0 { display: none !important; }
-.forum-card-list .template-cover::before, .forum-card-list .template-cover::after {
-    content: ""; position: absolute; left: 50%; top: 50%; width: min(56%, 170px); aspect-ratio: 4 / 3;
-    border-radius: 10px; transition: translate 380ms var(--p-ease), rotate 380ms var(--p-ease);
-}
-/* 后面一张斜放的色块，前面一张白色「界面」：标题条、三行文字、一个按钮 */
-.forum-card-list .template-cover::after { display: block !important; translate: -42% -58%; rotate: 5deg; background: rgb(var(--tone) / .22); }
-.forum-card-list .template-cover::before {
-    z-index: 1; translate: -50% -46%;
-    background:
-        linear-gradient(rgb(var(--tone)) 0 0) 14% 15% / 30% 8% no-repeat,
-        linear-gradient(var(--p-fill-2) 0 0) 14% 40% / 72% 6% no-repeat,
-        linear-gradient(var(--p-fill-2) 0 0) 14% 56% / 56% 6% no-repeat,
-        linear-gradient(var(--p-fill-2) 0 0) 14% 72% / 64% 6% no-repeat,
-        linear-gradient(rgb(var(--tone) / .24) 0 0) 86% 88% / 26% 13% no-repeat,
-        var(--p-card);
-    box-shadow: 0 1px 2px rgb(20 24 60 / .06), 0 12px 26px -12px rgb(var(--tone) / .55);
-}
-.forum-card-list .content-card:hover .template-cover::before { translate: -50% -51%; }
-.forum-card-list .content-card:hover .template-cover::after { rotate: 9deg; }
-.forum-card-list .template-cover .card-tags { z-index: 2; }
-.forum-card-list .template-cover .ui-badge { background: var(--p-card) !important; color: rgb(var(--tone)) !important; box-shadow: 0 1px 3px rgb(0 0 0 / .1); }
-/* 模板卡底部的评论 / 热度 / 下载：同样的小胶囊 */
-.forum-card-list .card-stats:not(:has(.work-byline)) { justify-content: flex-start !important; gap: 5px !important; }
-.forum-card-list .card-stats > span {
-    height: 24px; padding: 0 8px !important; border-radius: 7px !important; background: var(--p-fill);
-    color: var(--p-ink-2) !important; font-size: 12px !important; font-weight: 550 !important; font-variant-numeric: tabular-nums;
-}
-.forum-card-list .card-stats > span.text-orange-400 { background: var(--p-heat-soft); color: var(--p-heat-ink) !important; font-weight: 700 !important; }
-.forum-card-list .card-stats > span.text-orange-400 svg { color: var(--p-heat); }
+.character-card-list[data-rank-page="1"] > :nth-child(1 of .catalog-cell) .card-cover::before { color: #ffdb85; border-color: #d4b371; }
+.character-card-list[data-rank-page="1"] > :nth-child(2 of .catalog-cell) .card-cover::before { color: #e0e6eb; border-color: #abb6c1; }
+.character-card-list[data-rank-page="1"] > :nth-child(3 of .catalog-cell) .card-cover::before { color: #f1bd9c; border-color: #bd977f; }
 
 /* 列表占位卡 */
-.forum-card-list .skeleton-card .skeleton-block.is-cover { border-radius: 0; }
-.forum-card-list .skeleton-card.is-template .is-cover { aspect-ratio: 16 / 10; }
+.character-card-list .skeleton-card .skeleton-block.is-cover { border-radius: 0; }
 
-/* ========== 11. 动效 ========== */
+/* ========== 10. 动效 ========== */
 @keyframes p-in { from { opacity: 0; transform: translateY(10px); } }
 @keyframes p-from-right { from { opacity: 0; transform: translateX(26px); } }
 @keyframes p-from-left { from { opacity: 0; transform: translateX(-26px); } }
@@ -445,32 +407,32 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
     .home-feed-sorts button, .discovery-genres button, .plaza-home .catalog-tabs button { transition: color 180ms ease, background-color 180ms ease, border-color 180ms ease !important; }
 
     /* 卡片依次淡入（占位不动；区块本身不做入场，避免和卡片叠在一起晃） */
-    .arrival-list:not(.arrival-pending) > li, .updates-list:not(.updates-pending) > .update-item, .forum-card-list .content-card {
+    .arrival-list:not(.arrival-pending) > li, .updates-list:not(.updates-pending) > .update-item, .character-card-list .content-card {
         animation: p-in 520ms var(--p-ease) both !important;
     }
-    :is(.arrival-list > li, .updates-list > .update-item, .forum-card-list .content-card):nth-child(2) { animation-delay: 40ms !important; }
-    :is(.arrival-list > li, .updates-list > .update-item, .forum-card-list .content-card):nth-child(3) { animation-delay: 80ms !important; }
-    :is(.arrival-list > li, .updates-list > .update-item, .forum-card-list .content-card):nth-child(4) { animation-delay: 120ms !important; }
-    :is(.arrival-list > li, .updates-list > .update-item, .forum-card-list .content-card):nth-child(5) { animation-delay: 160ms !important; }
-    :is(.arrival-list > li, .updates-list > .update-item, .forum-card-list .content-card):nth-child(6) { animation-delay: 200ms !important; }
-    .forum-card-list .content-card:nth-child(n+7) { animation-delay: 240ms !important; }
+    :is(.arrival-list > li, .updates-list > .update-item, .character-card-list .content-card):nth-child(2) { animation-delay: 40ms !important; }
+    :is(.arrival-list > li, .updates-list > .update-item, .character-card-list .content-card):nth-child(3) { animation-delay: 80ms !important; }
+    :is(.arrival-list > li, .updates-list > .update-item, .character-card-list .content-card):nth-child(4) { animation-delay: 120ms !important; }
+    :is(.arrival-list > li, .updates-list > .update-item, .character-card-list .content-card):nth-child(5) { animation-delay: 160ms !important; }
+    :is(.arrival-list > li, .updates-list > .update-item, .character-card-list .content-card):nth-child(6) { animation-delay: 200ms !important; }
+    .character-card-list .content-card:nth-child(n+7) { animation-delay: 240ms !important; }
 
     /* 新作翻页：往后翻从右边滑进来，往前翻从左边 */
     .arrival-list[data-shelf-turn="1"] > li { animation-name: p-from-right !important; }
     .arrival-list[data-shelf-turn="-1"] > li { animation-name: p-from-left !important; }
 
     /* 悬停：封面慢慢放大 */
-    .arrival-thumb img, .update-cover img, .forum-card-list .card-cover img { transition: transform 800ms var(--p-ease), opacity 300ms ease !important; }
-    .arrival-item:hover .arrival-thumb img, .update-item:hover .update-cover img, .forum-card-list .content-card:hover .card-cover img { transform: scale(1.025); }
+    .arrival-thumb img, .update-cover img, .character-card-list .card-cover img { transition: transform 800ms var(--p-ease), opacity 300ms ease !important; }
+    .arrival-item:hover .arrival-thumb img, .update-item:hover .update-cover img, .character-card-list .content-card:hover .card-cover img { transform: scale(1.025); }
 
     /* 按下时的轻微回弹 */
     :is(.home-feed-sorts button, .discovery-genres button, .home-feed-actions button, .arrival-pages button, .random-shuffle, .shelf-all, .home-cup-banner):active { transform: scale(.96); }
 }
 @media (prefers-reduced-motion: reduce) {
-    :is(.plaza-home, .forum-card-list) *, :is(.plaza-home, .forum-card-list) *::before, :is(.plaza-home, .forum-card-list) *::after { animation: none !important; transition: none !important; }
+    :is(.plaza-home, .character-card-list) *, :is(.plaza-home, .character-card-list) *::before, :is(.plaza-home, .character-card-list) *::after { animation: none !important; transition: none !important; }
 }
 
-/* ========== 12. 手机 ========== */
+/* ========== 11. 手机 ========== */
 @media (max-width: 767px) {
     .plaza-home .catalog-navigation { flex-wrap: wrap; gap: 0 8px; margin-bottom: 9px; }
     .plaza-home .catalog-tabs > div { gap: 13px !important; }
@@ -507,10 +469,10 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
     .updates-list { grid-template-columns: minmax(0, 1fr); }
     .update-item { grid-template-columns: clamp(80px, 23vw, 104px) minmax(0, 1fr); gap: 14px; padding-block: 13px; }
     .update-copy { gap: 4px; }
-    .forum-card-list { gap: 12px 10px !important; }
-    .forum-card-list .content-card .card-body { padding: 10px 10px 11px !important; }
-    .forum-card-list .content-card h3 { font-size: 14px !important; }
-    .forum-card-list .card-stats .work-metrics, .arrival-caption .work-metrics { gap: 2px 8px; }
+    .character-card-list { gap: 12px 10px !important; }
+    .character-card-list .content-card .card-body { padding: 10px 10px 11px !important; }
+    .character-card-list .content-card h3 { font-size: 14px !important; }
+    .character-card-list .card-stats .work-metrics, .arrival-caption .work-metrics { gap: 2px 8px; }
     .random-heading { margin-top: 52px !important; }
 }
 
