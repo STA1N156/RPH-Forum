@@ -909,6 +909,79 @@ function initDatabase() {
         `);
     }).immediate();
 
+    // A first approval settles the original submission week permanently, including after card deletion.
+    db.transaction(() => {
+        const hasTable = name => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+        if (hasTable('card_publication_slots')) return;
+        // On a fresh or older installation the recommendation tables are initialized *after* this migration.
+        // A publication proves prior approval, but its seeded first_at may be an estimated publication date.
+        const publications = hasTable('recommendation_publications')
+            ? 'SELECT card_id, author_id FROM recommendation_publications'
+            : 'SELECT NULL, NULL WHERE 0';
+        db.exec(`
+            CREATE TABLE card_publication_slots (
+                card_id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                reserved_at INTEGER,
+                approved INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1))
+            ) WITHOUT ROWID;
+            CREATE INDEX idx_card_publication_slots_user_time ON card_publication_slots(user_id, reserved_at);
+
+            WITH publications(card_id, author_id) AS (${publications}),
+            approvals AS (
+                SELECT target_id AS card_id, MIN(id) AS first_approval
+                FROM operation_logs WHERE target_type = 'card' AND action IN ('admin_approve_card','moderator_approve_card')
+                GROUP BY target_id
+            ),
+            authors AS (
+                SELECT target_id AS card_id, MAX(user_id) AS user_id,
+                       MIN(CASE WHEN action = 'upload_pending' THEN unixepoch(created_at) END) AS submitted_at
+                FROM operation_logs WHERE target_type = 'card' AND user_type = 'user' AND action IN ('upload_pending','edit','delete')
+                GROUP BY target_id
+            ),
+            tracked(card_id) AS (
+                SELECT id FROM character_cards WHERE review_status IN ('pending','approved')
+                UNION SELECT card_id FROM approvals
+                UNION SELECT card_id FROM publications
+            ),
+            cards AS (
+                SELECT t.card_id, COALESCE(c.uploader_user_id, p.author_id, s.user_id, a.user_id) AS user_id,
+                       COALESCE(a.submitted_at, s.submitted_at, unixepoch(c.created_at)) AS submitted_at,
+                       unixepoch(c.updated_at) AS updated_at, r.first_approval,
+                       (p.card_id IS NOT NULL OR r.card_id IS NOT NULL OR c.review_status IS 'approved') AS approved
+                FROM tracked t LEFT JOIN character_cards c ON c.id = t.card_id
+                LEFT JOIN approvals r ON r.card_id = t.card_id LEFT JOIN publications p ON p.card_id = t.card_id
+                LEFT JOIN authors a ON a.card_id = t.card_id LEFT JOIN card_submissions s ON s.card_id = t.card_id
+            ),
+            -- A rejection released the attempt. For established publications, only reconstruct a retry
+            -- when the retained moderation history covers the original submission through first approval.
+            rejections AS (
+                SELECT l.target_id AS card_id, MAX(l.id) AS last_rejection, MAX(unixepoch(l.created_at)) AS rejected_at
+                FROM operation_logs l JOIN cards c ON c.card_id = l.target_id
+                WHERE l.target_type = 'card' AND l.action IN ('admin_reject_card','moderator_reject_card')
+                  AND (c.approved = 0 OR (l.id < c.first_approval AND c.submitted_at >= unixepoch('now','-89 days')))
+                GROUP BY l.target_id
+            ),
+            retries AS (
+                SELECT c.card_id, MIN(unixepoch(l.created_at)) AS resubmitted_at
+                FROM rejections r JOIN cards c ON c.card_id = r.card_id JOIN operation_logs l ON l.target_id = r.card_id
+                WHERE l.target_type = 'card' AND l.action = 'edit' AND l.user_type = 'user' AND l.user_id = c.user_id
+                  AND l.id > r.last_rejection AND (c.first_approval IS NULL OR l.id < c.first_approval)
+                GROUP BY c.card_id
+            )
+            INSERT INTO card_publication_slots(card_id, user_id, reserved_at, approved)
+            SELECT c.card_id, c.user_id, COALESCE(e.resubmitted_at,
+                       CASE WHEN c.approved = 0 AND c.updated_at >= r.rejected_at THEN c.updated_at END,
+                       c.submitted_at), c.approved
+            FROM cards c LEFT JOIN rejections r ON r.card_id = c.card_id LEFT JOIN retries e ON e.card_id = c.card_id
+            WHERE c.user_id IS NOT NULL;
+        `);
+    }).immediate();
+
+    db.exec(`CREATE TRIGGER IF NOT EXISTS release_pending_card_slot AFTER DELETE ON character_cards BEGIN
+        DELETE FROM card_publication_slots WHERE card_id = OLD.id AND approved = 0;
+    END`);
+
     // Seed internal admin user. Login only checks ADMIN_PASSWORD.
     const adminUsername = 'admin';
     if (process.env.NODE_ENV === 'production' && (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD === '123456')) {

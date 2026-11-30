@@ -5480,20 +5480,51 @@ function applySubmissionPause(userId, scope, hours, now) {
 
 function cardSubmissionQuota(userId, now = Date.now()) {
     const start = submissionWeekStart(now);
-    const { used } = db.prepare('SELECT COUNT(*) AS used FROM card_submissions WHERE user_id = ? AND submitted_at >= ? AND submitted_at < ?')
+    const { used, approved } = db.prepare(`SELECT COUNT(*) AS used, COALESCE(SUM(approved), 0) AS approved
+        FROM card_publication_slots WHERE user_id = ? AND reserved_at >= ? AND reserved_at < ?`)
         .get(userId, start, start + 604800);
     const { extra } = db.prepare(`SELECT COALESCE(SUM(granted), 0) AS extra FROM card_submission_requests
         WHERE user_id = ? AND week_start = ? AND status = 'approved'`).get(userId, start);
     const pauses = db.prepare(`SELECT MAX(CASE WHEN scope='upload' THEN until_ms END) AS upload_paused_until,
         MAX(CASE WHEN scope='request' THEN until_ms END) AS request_paused_until
         FROM submission_pauses WHERE user_id=? AND until_ms>?`).get(userId, now);
-    return { used, extra, limit: WEEKLY_CARD_LIMIT + extra, resets_at: new Date((start + 604800) * 1000).toISOString(), ...pauses };
+    return { used, approved, pending: used - approved, extra, limit: WEEKLY_CARD_LIMIT + extra, resets_at: new Date((start + 604800) * 1000).toISOString(), ...pauses };
 }
 
 function authorQuota(userId, now) {
     const request = db.prepare(`SELECT id, status, requested, granted, reply FROM card_submission_requests
         WHERE user_id = ? AND week_start = ? ORDER BY id DESC LIMIT 1`).get(userId, submissionWeekStart(now));
     return { ...cardSubmissionQuota(userId, now), request: request || null };
+}
+
+function cardSubmissionPause(userId, now = Date.now()) {
+    if (userId == null) return null;
+    const paused = db.prepare(`SELECT 1 FROM submission_pauses
+        WHERE user_id = ? AND scope = 'upload' AND until_ms > ?`).get(userId, now);
+    return paused ? {
+        code: 'CARD_SUBMISSION_PAUSED',
+        error: '角色卡投稿已暂停，恢复后可上传新卡或修改原卡并重新送审。',
+        quota: authorQuota(userId, now)
+    } : null;
+}
+
+// Check and record a slot in the same write transaction as the card state change.
+function publicationLimitError(userId, cardId, now) {
+    if (userId == null || db.prepare('SELECT 1 FROM card_publication_slots WHERE card_id = ?').get(cardId)) return null;
+    const quota = authorQuota(userId, now);
+    if (quota.used < quota.limit) return null;
+    return {
+        code: 'CARD_WEEKLY_QUOTA_FULL',
+        error: '本周新卡名额已满，首次过审前送审需有空位。可等名额释放、申请补档或在下周重试。',
+        quota
+    };
+}
+
+function recordPublicationSlot(userId, cardId, now, approved) {
+    if (userId == null) return;
+    db.prepare(`INSERT INTO card_publication_slots (card_id, user_id, reserved_at, approved) VALUES (?, ?, ?, ?)
+        ON CONFLICT(card_id) DO UPDATE SET approved = 1 WHERE excluded.approved = 1 AND approved = 0`)
+        .run(cardId, userId, Math.floor(now / 1000), Number(approved));
 }
 
 app.get('/api/user/card-submission-quota', authenticateUser, (req, res) => {
@@ -5592,6 +5623,9 @@ app.put('/api/moderation/submission-requests/:id', requireModeration, (req, res)
 
 app.post('/api/cards', requireUserOrAdmin, (req, res) => {
     try {
+        const uploaderUserId = req.user?.id ?? null;
+        const pause = cardSubmissionPause(uploaderUserId);
+        if (pause) return res.status(429).json(pause);
         const { name, description, avatar_url, data, creator_notes } = req.body;
         const audience = parseCardAudience(req.body.audience) || 'general';
         if (!name) {
@@ -5632,27 +5666,24 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
         }
 
         const id = generateId();
-        const now = new Date().toISOString();
         const dataStr = sanitizedCardData ? JSON.stringify(sanitizedCardData) : null;
         const uiSummary = buildCardUiTemplateSummary(dataStr);
         const detailPreview = buildCardDetailPreviewJson(dataStr, {
             name,
             description: description || ''
         });
-        const uploaderUserId = req.user ? req.user.id : null;
         const safeAvatarUrl = sanitizeAvatarUrl(avatar_url, id);
         const reviewStatus = req.admin ? 'approved' : 'pending';
         const reviewedBy = reviewStatus === 'approved' ? req.admin.id : null;
-        const reviewedAt = reviewStatus === 'approved' ? now : null;
         const uploaderIp = getRequestIp(req);
 
         const createCard = db.transaction(() => {
-            if (req.user) {
-                const quota = cardSubmissionQuota(req.user.id, Date.parse(now));
-                if (quota.upload_paused_until || quota.used >= quota.limit) return authorQuota(req.user.id, Date.parse(now));
-                db.prepare('INSERT INTO card_submissions (card_id, user_id, submitted_at) VALUES (?, ?, unixepoch(?))')
-                    .run(id, req.user.id, now);
-            }
+            const submittedAt = Date.now();
+            const restriction = cardSubmissionPause(uploaderUserId, submittedAt) || publicationLimitError(uploaderUserId, id, submittedAt);
+            if (restriction) return restriction;
+            const now = new Date(submittedAt).toISOString();
+            const reviewedAt = reviewStatus === 'approved' ? now : null;
+            recordPublicationSlot(uploaderUserId, id, submittedAt, false);
             db.prepare(
                 `INSERT INTO character_cards
                  (id, name, description, avatar_url, data, detail_preview, has_ui_templates, ui_template_count, ui_template_variable_count, worldbook_entry_count,
@@ -5668,19 +5699,16 @@ app.post('/api/cards', requireUserOrAdmin, (req, res) => {
             syncCardDiscovery(id, sanitizedCardData, name, description, creator_notes);
             return null;
         });
-        let fullQuota;
+        let denied;
         try {
-            fullQuota = createCard.immediate();
+            denied = createCard.immediate();
         } catch (err) {
             if (err.code === 'SQLITE_CONSTRAINT_UNIQUE' && dataHash) {
                 return res.status(409).json({ error: '已存在完全相同的角色卡，禁止重复上传' });
             }
             throw err;
         }
-        if (fullQuota) return res.status(429).json({
-            error: fullQuota.upload_paused_until ? '新卡投稿已暂停，仍可修改原卡并重新提交。' : '本周新卡名额已用完，仍可修改原卡并重新提交。',
-            quota: fullQuota
-        });
+        if (denied) return res.status(429).json(denied);
 
         const card = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(id);
         attachCardDetailPreview(card);
@@ -5820,6 +5848,10 @@ app.put('/api/cards/:id', (req, res) => {
             return res.status(403).json({ error: '无权编辑此卡片' });
         }
 
+        const authorId = userType === 'user' ? userId : null;
+        const pause = cardSubmissionPause(authorId);
+        if (pause) return res.status(429).json(pause);
+
         const { name, description, avatar_url, data, creator_notes, created_at, reupload_replace, audience } = req.body;
         const fields = [];
         const values = [];
@@ -5924,7 +5956,12 @@ app.put('/api/cards/:id', (req, res) => {
         }
         values.push(req.params.id);
         const updateCard = db.transaction(() => {
-            db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+            const now = Date.now();
+            const restriction = cardSubmissionPause(authorId, now) || (hasReviewContentUpdate && publicationLimitError(authorId, card.id, now));
+            if (restriction) return restriction;
+            const change = db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+            if (!change.changes) return false;
+            if (hasReviewContentUpdate) recordPublicationSlot(authorId, card.id, now, false);
             if (releaseRequested) {
                 recommendations.replace(db, card.id,
                     recommendationContentHash(card.data), recommendationContentHash(detailPreviewDataSource));
@@ -5944,7 +5981,9 @@ app.put('/api/cards/:id', (req, res) => {
                 syncCardDiscovery(req.params.id, detailPreviewDataSource, nextName, nextDescription, nextCreatorNotes, preserveExclusion);
             }
         });
-        updateCard();
+        const denied = updateCard.immediate();
+        if (denied === false) return res.status(404).json({ error: '卡片不存在' });
+        if (denied) return res.status(429).json(denied);
         clearCardImageCaches(req.params.id);
         warmCardDownloadCache(req.params.id);
         clearCardListCache('card-edit');
@@ -7180,20 +7219,29 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
         if (status === 'approved' && card.review_status === status) {
             return res.json({ success: true, card: { id, review_status: status } });
         }
-        const now = new Date().toISOString();
         const reviewAndReward = db.transaction(() => {
+            const reviewedAt = Date.now();
+            const now = new Date(reviewedAt).toISOString();
+            // An ordinary pending card already has its place. A direct approval of a
+            // rejected card whose place was returned must acquire one before publication.
+            if (status === 'approved') {
+                const restriction = publicationLimitError(card.uploader_user_id, id, reviewedAt);
+                if (restriction) return { error: restriction };
+            }
             const change = db.prepare(
                 `UPDATE character_cards
                  SET review_status = ?, reviewed_by_admin_id = ?, reviewed_at = ?, rejection_reason = ?
                  WHERE id = ? AND review_status = ? AND reviewed_at IS ?`
             ).run(status, req.admin?.id || null, now, status === 'rejected' ? reason : null, id, card.review_status, card.reviewed_at);
             if (!change.changes) return false;
-            applySubmissionPause(card.uploader_user_id, 'upload', pauseHours, Date.parse(now));
-
+            applySubmissionPause(card.uploader_user_id, 'upload', pauseHours, reviewedAt);
             let emails = [];
             if (status === 'approved') {
+                recordPublicationSlot(card.uploader_user_id, id, reviewedAt, true);
                 recommendations.approve(db, id, now);
                 emails = recordCardUpdate(card, now);
+            } else {
+                db.prepare('DELETE FROM card_publication_slots WHERE card_id = ? AND approved = 0').run(id);
             }
             if (status === 'approved' && card.review_status !== 'approved' && card.uploader_user_id) {
                 db.prepare('UPDATE users SET download_credits = download_credits + 3 WHERE id = ?').run(card.uploader_user_id);
@@ -7201,12 +7249,33 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
             if (status !== 'approved' && card.review_status === 'approved' && card.uploader_user_id) {
                 db.prepare('UPDATE users SET download_credits = MAX(0, download_credits - 3) WHERE id = ?').run(card.uploader_user_id);
             }
-            return emails;
+            const actor = getModerationActor(req);
+            logOperation({
+                userType: actor.userType,
+                userId: actor.userId,
+                username: actor.username,
+                action: req.admin
+                    ? (status === 'approved' ? 'admin_approve_card' : 'admin_reject_card')
+                    : (status === 'approved' ? 'moderator_approve_card' : 'moderator_reject_card'),
+                targetType: 'card',
+                targetId: id,
+                ip: getRequestIp(req),
+                details: {
+                    name: card.name,
+                    pause_hours: pauseHours || undefined,
+                    reason: status === 'rejected' ? reason : undefined,
+                    reviewer_type: actor.reviewerType,
+                    reviewer_id: actor.userId,
+                    reviewer_username: actor.username
+                }
+            });
+            return { emails };
         });
-        const emails = reviewAndReward.immediate();
-        if (!emails) return res.status(409).json({ error: '审核状态已变更，请刷新后再操作' });
-        for (const email of emails) followerEmailQueue.push(email);
-        if (emails.length) drainFollowerEmails();
+        const result = reviewAndReward.immediate();
+        if (!result) return res.status(409).json({ error: '审核状态已变更，请刷新后再操作' });
+        if (result.error) return res.status(429).json(result.error);
+        for (const email of result.emails) followerEmailQueue.push(email);
+        if (result.emails.length) drainFollowerEmails();
 
         clearCardImageCaches(id);
         clearCardListCache('card-review');
@@ -7215,26 +7284,6 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
         ).get(id);
         attachUiTemplateSummary(updated);
 
-        const actor = getModerationActor(req);
-        logOperation({
-            userType: actor.userType,
-            userId: actor.userId,
-            username: actor.username,
-            action: req.admin
-                ? (status === 'approved' ? 'admin_approve_card' : 'admin_reject_card')
-                : (status === 'approved' ? 'moderator_approve_card' : 'moderator_reject_card'),
-            targetType: 'card',
-            targetId: id,
-            ip: getRequestIp(req),
-            details: {
-                name: card.name,
-                pause_hours: pauseHours || undefined,
-                reason: status === 'rejected' ? reason : undefined,
-                reviewer_type: actor.reviewerType,
-                reviewer_id: actor.userId,
-                reviewer_username: actor.username
-            }
-        });
         if (userEmailBound(card)) {
             sendReviewResultEmail({
                 to: card.email,
