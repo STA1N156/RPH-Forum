@@ -2607,8 +2607,8 @@
                     if (blockedAuthors.value.length) params.set('blocked_authors', JSON.stringify(blockedAuthors.value.map(a => a.id)));
                     return params;
                 };
-                // Every visit starts in the general audience; the choice is deliberately not remembered.
-                const cardAudience = ref('general');
+                // Searching from the audience gate spans all audiences.
+                const cardAudience = ref('all');
                 // The plaza opens on the audience gate; "my cards", author pages and the review queue skip it.
                 const audiencePicked = ref(false);
                 const showAudienceGate = computed(() => !audiencePicked.value && !['mine', 'author'].includes(currentTab.value));
@@ -2624,6 +2624,7 @@
                 };
                 const leaveAudience = () => {
                     audiencePicked.value = false;
+                    cardAudience.value = 'all';
                     window.scrollTo(0, 0);
                 };
                 const sectionSearchQueries = reactive({ all: '', unreviewed: '', uitemplates: '' });
