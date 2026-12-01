@@ -15,7 +15,7 @@
     <script src="/rejection-dialog.js?v=20261201"></script>
     <script src="/vue.global.js"></script>
     <script src="/events/typhon.js?v=20261130-rules"></script>
-    <link rel="stylesheet" href="/events/typhon.css?v=20261202-banner">
+    <link rel="stylesheet" href="/events/typhon.css?v=20261202-triptych-2">
     <script src="/ui-template-preview.js"></script>
     <script src="/card-opening-preview.js?v=2"></script>
     <script src="/card-list-copy.js?v=1"></script>
@@ -541,8 +541,34 @@
 
             <!-- Plaza Sections -->
             <a v-if="currentTab === 'all'" class="cup-banner" href="/events/typhon" @click.exact.prevent="enterCup">
-                <div><strong>第一届提丰杯</strong><time datetime="2027-01-31T23:59:00+08:00">1 月 31 日截稿</time></div>
-                <span class="cup-banner-cta">赛事详情 <span aria-hidden="true">→</span></span>
+                <span class="cup-banner-title"><small>RP 卡创作大奖赛</small><strong>第一届提丰杯</strong></span>
+                <span class="cup-banner-tracks">
+                    <span>
+                        <picture>
+                            <source media="(min-width: 960px)" srcset="/events/typhon/banner/romance-256.webp, /events/typhon/banner/romance-560.webp 2x">
+                            <img src="/events/typhon/banner/romance-256.webp" srcset="/events/typhon/banner/romance-256.webp 256w, /events/typhon/banner/romance-384.webp 384w"
+                                 sizes="(max-width: 700px) calc((100vw - 32px) / 3), 220px" width="256" height="248" alt="">
+                        </picture>
+                        <b>心动纯爱</b>
+                    </span>
+                    <span>
+                        <picture>
+                            <source media="(min-width: 960px)" srcset="/events/typhon/banner/sandbox-256.webp, /events/typhon/banner/sandbox-560.webp 2x">
+                            <img src="/events/typhon/banner/sandbox-256.webp" srcset="/events/typhon/banner/sandbox-256.webp 256w, /events/typhon/banner/sandbox-384.webp 384w"
+                                 sizes="(max-width: 700px) calc((100vw - 32px) / 3), 220px" width="256" height="248" alt="">
+                        </picture>
+                        <b>万象沙盒</b>
+                    </span>
+                    <span>
+                        <picture>
+                            <source media="(min-width: 960px)" srcset="/events/typhon/banner/wildcard-256.webp, /events/typhon/banner/wildcard-560.webp 2x">
+                            <img src="/events/typhon/banner/wildcard-256.webp" srcset="/events/typhon/banner/wildcard-256.webp 256w, /events/typhon/banner/wildcard-384.webp 384w"
+                                 sizes="(max-width: 700px) calc((100vw - 32px) / 3), 220px" width="256" height="248" alt="">
+                        </picture>
+                        <b>脑洞大开</b>
+                    </span>
+                </span>
+                <span class="cup-banner-entry"><time datetime="2027-01-31T23:59:00+08:00">1 月 31 日截稿</time><span class="cup-banner-cta">赛事详情 <span aria-hidden="true">→</span></span></span>
             </a>
             <div class="catalog-navigation">
             <div class="catalog-tabs mb-4 animate-fade-in">
@@ -2388,7 +2414,7 @@
                         <p v-if="selectedCard.clean_notes" class="detail-notes">{{ selectedCard.clean_notes }}</p>
                     </div>
 
-                        <section class="reader-summary">
+                        <section v-if="'description' in selectedCard || selectedCard._display?.description" class="reader-summary">
                             <h4 class="detail-heading">
                                 <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
                                 简要描述
@@ -4065,6 +4091,14 @@
                     return headers;
                 };
 
+                const fetchCardDetail = async (id, signal) => {
+                    const resp = await fetch(API_BASE + '/api/cards/' + encodeURIComponent(id), {
+                        headers: getCardRequestHeaders(), signal
+                    });
+                    if (!resp.ok) throw new Error('完整内容请求失败');
+                    return resp.json();
+                };
+
                 const fetchCardTags = async ({ reset = false } = {}) => {
                     if (tagLibraryLoading.value && !reset) return;
                     const requestId = ++cardTagsRequestId;
@@ -4113,7 +4147,7 @@
                 };
 
                 const prepareCard = card => {
-                    parseCreatorNotes(card);
+                    if (!card.list_copy) parseCreatorNotes(card);
                     card.ui_template_count = Number(card.ui_template_count || 0);
                     card.has_ui_templates = isUiTemplateCard(card);
                     const assetVersion = getCardAssetVersion(card);
@@ -4182,6 +4216,7 @@
                         offset: String((requestedPage - 1) * pageSize)
                     });
                     if (requestedScope === 'guest') params.set('exclude_r18', '1');
+                    if (!requestedMine && requestedZone === 'reviewed') params.set('view', 'list');
                     if (requestedQuery) params.set('q', requestedQuery);
                     if (requestedTag) params.set('tag', requestedTag);
                     if (requestedMine) params.set('mine', '1');
@@ -4726,11 +4761,7 @@
                         if (isCurrent()) previewOpening.value = '角色卡';
                     }, 160);
                     try {
-                        const resp = await fetch(API_BASE + '/api/cards/' + encodeURIComponent(id), {
-                            headers: getCardRequestHeaders(), signal: controller.signal
-                        });
-                        if (!resp.ok) throw new Error('card');
-                        const card = prepareCard(await resp.json());
+                        const card = prepareCard(await fetchCardDetail(id, controller.signal));
                         if (!isCurrent()) return;
                         if (isR18Card(card) && !r18Confirmed.value) {
                             if (isLoggedIn.value) pendingR18Card = card;
@@ -5684,13 +5715,7 @@
                         const controller = new AbortController();
                         detailRequest = controller;
                         try {
-                            const headers = {};
-                            if (isAdmin.value) Object.assign(headers, adminAuthHeaders());
-                            else if (isLoggedIn.value) Object.assign(headers, userAuthHeaders());
-                            const resp = await fetch(API_BASE + '/api/cards/' + card.id, { headers, signal: controller.signal });
-                            if (requestId !== previewOpenRequestId) return;
-                            if (!resp.ok) throw new Error('完整内容请求失败');
-                            const fullCard = await resp.json();
+                            const fullCard = await fetchCardDetail(card.id, controller.signal);
                             if (requestId !== previewOpenRequestId) return;
                             const listCard = cards.value.find(c => c.id === card.id);
                             const merged = {
@@ -6564,8 +6589,23 @@
                 });
 
                 const editFileReading = ref(null);
-                const startEditCard = (card) => {
-                    if (!isAdmin.value && currentUser.value?.is_moderator) return;
+                let editOpenRequestId = 0;
+                const startEditCard = async (card) => {
+                    if (!isAdmin.value && (currentUser.value?.is_moderator || !isCardOwnedByCurrentUser(card))) return;
+                    const requestId = ++editOpenRequestId;
+                    if (!('creator_notes' in card)) {
+                        const scope = viewerScope.value;
+                        const url = location.href;
+                        const stillEditing = () => requestId === editOpenRequestId && scope === viewerScope.value && url === location.href;
+                        try {
+                            const fullCard = await fetchCardDetail(card.id);
+                            if (!stillEditing()) return;
+                            card = { ...card, ...fullCard };
+                        } catch {
+                            if (stillEditing()) showToast('读取作品原文失败，请重试', 'error');
+                            return;
+                        }
+                    }
                     editFileReading.value = null;
                     editingCard.value = {
                         id: card.id,
@@ -7095,7 +7135,7 @@
                     ranked: editionRanked, seed: discoverySeed,
                     scope: viewerScope,
                     query: computed(() => showPicksLayout.value
-                        ? applyDiscoveryFilters(new URLSearchParams({ zone: 'reviewed' })).toString() : ''),
+                        ? applyDiscoveryFilters(new URLSearchParams({ zone: 'reviewed', view: 'list' })).toString() : ''),
                     canRead: card => canBrowseR18.value || !isR18Card(card),
                     async readPage(filters, options, signal) {
                         const params = new URLSearchParams(filters);

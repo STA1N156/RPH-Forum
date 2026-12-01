@@ -22,7 +22,7 @@ const { PNG_SIGNATURE, buildCardPng } = require('./card-png');
 const { CARD_DETAIL_PREVIEW_VERSION, buildCardDetailPreviewJson, parseCardDetailPreview,
     clonePlainObject, parseStoredCardData, stripTemplateCodeFence } = require('./card-detail-preview');
 const { shouldAdvanceRelease } = require('./release-rank');
-const { readNotes: readListNotes } = require('./public/card-list-copy');
+const { read: readListCopy, readNotes: readListNotes } = require('./public/card-list-copy');
 const { readCardPng } = require('./public/card-file');
 const { SqliteReadPool } = require('./sqlite-read-pool');
 const { computeCardDiscovery, guessGenre, catalogGenreSql } = require('./discovery-classifier');
@@ -3816,6 +3816,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         if (sortMode === 'random' && !Number.isSafeInteger(seed)) return res.status(400).json({ error: '随机种子须为整数' });
         const zone = req.query.zone === 'unreviewed' ? 'unreviewed' : 'reviewed';
         const idsOnly = req.query.ids_only === '1';
+        const listView = req.query.view === 'list';
         const searchQuery = String(req.query.q || '').trim().toLowerCase().slice(0, 100);
         const tagFilter = String(req.query.tag || '').trim().toLowerCase().slice(0, 100);
         const mineOnly = req.query.mine === '1';
@@ -3833,7 +3834,8 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             : 0;
         markPerf(req, 'cards-start', { sortMode, zone, idsOnly, limit, offset, hasSearch: Boolean(searchQuery), hasTag: Boolean(tagFilter), mineOnly });
         const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, tagFilter, mineOnly, audience, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
-        const representation = `${idsOnly ? 'ids' : (limit ? `full-${limit}-${offset}` : 'full')}-${filterHash}`;
+        const pageKey = idsOnly ? 'ids' : `${listView ? 'list' : 'full'}-${limit}-${offset}`;
+        const representation = `${pageKey}-${filterHash}`;
         // Follows change without touching the cache revision, so the "following" list is never cached.
         const cacheKey = sortMode === 'following' || sortMode === 'random' ? null : getCardListCacheKey(req, sortMode, zone, representation);
         const cached = cacheKey && getFreshCardListCache(cacheKey);
@@ -3985,6 +3987,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
                     cc.downloads_count, cc.uploader_user_id, (SELECT username FROM users WHERE id = cc.uploader_user_id) AS uploader_username,
                     cc.created_at, cc.latest_rank_at, cc.updated_at, cc.views_count, cc.is_featured, cc.review_status, cc.audience,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
+                    ${listView ? `${R18_CARD} AS is_r18,` : ''}
                     ${publicNewCards ? "strftime('%Y-%m-%dT%H:%M:%SZ', NULLIF(pub.first_at, 0), 'unixepoch') AS first_approved_at," : ''}
                     ${favoriteCountSql} AS favorite_count, cc.worldbook_entry_count, COALESCE(cc.has_ui_templates, 0) AS has_ui_templates,
                     COALESCE(cc.ui_template_count, 0) AS ui_template_count,
@@ -4016,6 +4019,14 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const receipt = rankedPage.length ? issueRecommendationReceipt(rankedPage) : null;
         const reasons = new Map(rankedPage.map(r => [r.id, r]));
         const cards = rawCards.map(card => {
+            if (listView) {
+                // Search and rating use the original tag grammar; display copy skips markup and credits.
+                card.tags = extractCardTags(card.creator_notes);
+                card.list_copy = readListCopy(card);
+                card.is_r18 = Boolean(card.is_r18);
+                delete card.description;
+                delete card.creator_notes;
+            }
             if (rankedDeck) {
                 const row = reasons.get(card.id);
                 card.recommendation_reason = row.reason;

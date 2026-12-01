@@ -261,3 +261,58 @@ test('favorite cards expose the same tag and cover metadata as the catalog only 
         assert.equal(unavailable[field], null);
     }
 });
+
+test('compact browse rows preserve full-detail text, cache isolation and visibility filters', async t => {
+    const { db, base, password } = await startForum(t);
+    const author = db.prepare(`INSERT INTO users(username, password_hash)
+        SELECT 'author', password_hash FROM admin_users LIMIT 1`).run().lastInsertRowid;
+    const notes = '#西幻#沙盒\n欢迎探索。第二句！这句在详情。\n```css\n#r18 #markup';
+    const description = '完整作品介绍。'.repeat(200);
+    const insert = db.prepare(`INSERT INTO character_cards(id, name, review_status, uploader_user_id, creator_notes, description, reviewed_at)
+        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`);
+    insert.run('edition', '藏书馆', 'approved', author, '#西幻#沙盒\n欢迎探索。第二句！这句在详情。', description);
+    insert.run('rated', '限定作品', 'approved', author, notes, description);
+    insert.run('pending', '待审作品', 'pending', author, '', '');
+    const tag = db.prepare('INSERT INTO character_card_tags(card_id, tag, tag_key) VALUES (?, ?, ?)');
+    tag.run('edition', '沙盒', '沙盒');
+    tag.run('rated', 'r18', 'r18');
+    const url = new URL('/api/cards?sort=newest', base);
+    const get = async (params, headers) => {
+        const response = await fetch(url + '&' + new URLSearchParams(params), { headers });
+        assert.equal(response.status, 200);
+        return response.json();
+    };
+    const full = await get({});
+    const list = await get({ view: 'list' });
+    assert.deepEqual(full.map(card => card.id), ['edition']);
+    assert.deepEqual(list.map(card => card.id), ['edition']);
+    assert.equal(full[0].description, description);
+    const { tags, list_copy, is_r18, ...summary } = list[0];
+    const { description: body, creator_notes: authorNotes, ...unchanged } = full[0];
+    assert.deepEqual(summary, unchanged);
+    assert.deepEqual(list_copy, { tags: ['西幻', '沙盒'], excerpt: '欢迎探索。第二句！' });
+    assert.deepEqual(tags, ['西幻', '沙盒']);
+    assert.equal(is_r18, false);
+    const details = await fetch(base + '/api/cards/edition').then(r => r.json());
+    assert.equal(details.description, body);
+    assert.equal(details.creator_notes, authorNotes);
+    assert.equal((await fetch(base + '/api/cards/rated')).status, 404);
+    assert.equal((await fetch(base + '/api/cards/pending')).status, 404);
+    for (const filters of [{ blocked: '["沙盒"]' }, { blocked_authors: JSON.stringify([author]) }, { blocked_titles: '["藏书"]' }]) {
+        assert.deepEqual(await get({ view: 'list', ...filters }), []);
+    }
+    assert.deepEqual((await get({ view: 'list', q: '这句在详情' })).map(card => card.id), ['edition']);
+    const login = await fetch(base + '/api/user/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'author', password })
+    });
+    assert.equal(login.status, 200);
+    const headers = { authorization: 'Bearer ' + (await login.json()).token };
+    const rated = (await get({ view: 'list' }, headers)).find(card => card.id === 'rated');
+    assert.equal(rated.is_r18, true);
+    assert.ok(rated.tags.includes('r18'));
+    assert.deepEqual(rated.list_copy.tags, ['西幻', '沙盒']);
+    assert.deepEqual((await get({ view: 'list', exclude_r18: '1' }, headers)).map(card => card.id), ['edition']);
+    assert.ok((await get({ view: 'list', sort: 'latest', mine: '1' }, headers)).some(card => card.id === 'pending'));
+    assert.deepEqual(await get({ view: 'list', ids_only: '1' }), ['edition']);
+});

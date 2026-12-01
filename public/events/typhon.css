@@ -1,14 +1,37 @@
 /* The event keeps the plaza navigation and takes its ink and gold from the paper-cut trophy. */
 .cup-copy svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round; }
 .cup-banner,.cup-hero { position:relative; isolation:isolate; overflow:hidden; background:#111827; color:#fff3d6; }
-.cup-banner { display:flex; align-items:center; gap:20px; min-height:100px; margin:0 0 12px; padding:16px 26px; border:1px solid #433e3d; border-radius:14px; text-align:left; background:linear-gradient(110deg,#101722,#232c43 56%,#131a26); }
-.cup-banner::before { content:""; position:absolute; z-index:-1; inset:4px 28% 4px auto; width:140px; background:url(/events/typhon/cup.webp) center/contain no-repeat; mix-blend-mode:lighten; mask-image:linear-gradient(90deg,transparent,#000 16%,#000 78%,transparent); }
-.cup-banner div { flex:1; }
+.cup-banner {
+    --banner-serif: "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif;
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: stretch;
+    min-height: 128px; margin-bottom: 12px; border: 1px solid #35303e; border-radius: 12px;
+    background: linear-gradient(105deg, #30212d, #221c2a 32%, #1c1b2a 75%, #281f30); text-align: left;
+}
+.cup-banner-title, .cup-banner-entry { align-self: center; padding: 16px clamp(18px, 2.1vw, 32px); }
+.cup-banner-title { display: grid; gap: 5px; }
+.cup-banner-title small { display: flex; align-items: center; gap: 9px; font-size: 12px; letter-spacing: .12em; color: #e4c39e; }
+.cup-banner-title small::before { content: ""; width: 21px; height: 1px; background: currentColor; }
+.cup-banner-title strong { font: 700 clamp(26px, 2.5vw, 38px)/1.22 var(--banner-serif); color: #fff2df; }
+.cup-banner-tracks {
+    display: flex; isolation: isolate; overflow: hidden; transform: skewX(-10deg);
+    border-inline: 1px solid #ad8c70; background: #554657;
+}
+.cup-banner-tracks > span { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+.cup-banner-tracks > span + span { border-inline-start: 1px solid #ac917c; }
+.cup-banner-tracks img {
+    position: absolute; inset: 0 -15px; width: calc(100% + 30px); max-width: none; height: 100%;
+    object-fit: cover; object-position: 50% 57%; transform: skewX(10deg);
+}
+.cup-banner-tracks > span:nth-child(2) img { object-position: 50% 49%; }
+.cup-banner-tracks > span:nth-child(3) img { object-position: 50% 52%; }
+.cup-banner-tracks > span::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, #151222bd, transparent 54%); }
+.cup-banner-tracks b { position: absolute; z-index: 1; bottom: 9px; left: 15px; transform: skewX(10deg); color: #fff8ee; font: 600 14px/1.4 var(--banner-serif); letter-spacing: .09em; }
+.cup-banner-entry { display: grid; gap: 9px; justify-items: start; }
+.cup-banner-entry time { font-size: 13px; color: #e5cbb0; }
+.cup-banner-cta { display: inline-flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; color: #fff2df; }
+.cup-banner-cta > span { display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid #9c8475; border-radius: 50%; }
+.cup-banner:hover .cup-banner-cta > span, .cup-banner:focus-visible .cup-banner-cta > span { color: #241d29; background: #f4ddbd; }
 .cup-organizer { color:#f0d492; font-size:12px; font-weight:650; letter-spacing:.15em; }
-.cup-banner strong { display:block; font:700 28px/1.4 "Songti SC",SimSun,serif; }
-.cup-banner time { display:block; margin-top:3px; color:#e9d6ad; font-size:13px; }
-.cup-banner .cup-banner-cta { display:inline-flex; align-items:center; gap:8px; padding:7px 12px; border:1px solid #cfaf765c; border-radius:6px; background:#171e2c; color:#ffeac1; font-size:13px; }
-.cup-banner:hover .cup-banner-cta { border-color:#e9c993; }
 
 body:has(.cup-page) { background:var(--c-bg,#f7f6f2); }
 .cup-page {
@@ -108,12 +131,28 @@ body:has(.cup-page) { background:var(--c-bg,#f7f6f2); }
 .cup-page :focus-visible,.cup-banner:focus-visible { outline:2px solid var(--c-accent-text); outline-offset:3px; }
 .cup-hero :focus-visible { outline-color:#ffe5ae; }
 
+@media (max-width: 700px) {
+    .cup-banner { grid-template-columns: minmax(0, 1fr) auto; min-height: clamp(94px, 24vw, 108px); margin-bottom: 7px; }
+    .cup-banner-title, .cup-banner-entry { align-self: start; padding: 9px 12px 30px; text-shadow: 0 1px 3px #15111d; }
+    .cup-banner-title { gap: 3px; }
+    .cup-banner-title small { font-size: 10px; gap: 6px; }
+    .cup-banner-title small::before { width: 14px; }
+    .cup-banner-title strong { font-size: 23px; }
+    .cup-banner-entry { grid-column: 2; grid-row: 1; justify-items: end; gap: 3px; }
+    .cup-banner-entry time { font-size: 11px; }
+    .cup-banner-cta { font-size: 13px; gap: 6px; }
+    .cup-banner-cta > span { width: 19px; height: 19px; }
+    .cup-banner-tracks { position: absolute; inset: 0; z-index: -1; transform: none; border: 0; }
+    .cup-banner-tracks::after {
+        content: ""; position: absolute; inset: 0;
+        background: linear-gradient(165deg, #161020dd, transparent 60%), linear-gradient(215deg, #171020df, transparent 45%);
+    }
+    .cup-banner-tracks img { inset: 0; width: 100%; transform: none; }
+    .cup-banner-tracks b { bottom: 5px; left: 10px; transform: none; font-size: 12px; }
+}
+
 @media(max-width:760px) {
     .cup-page { margin-top:13px; padding:0 16px 38px; }
-    .cup-banner { padding:12px 14px; min-height:80px; margin-bottom:6px; gap:8px; }
-    .cup-banner strong { font-size:clamp(18px,5vw,24px); }
-    .cup-banner::before { right:28%; width:clamp(64px,21vw,120px); }
-    .cup-banner .cup-banner-cta { padding:5px 8px; gap:5px; }
     .cup-hero { min-height:236px; }
     .cup-hero-copy { width:65%; padding:22px 0 22px 22px; }
     .cup-hero-art { width:40%; height:85%; right:1%; top:5%; }
