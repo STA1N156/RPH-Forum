@@ -78,6 +78,13 @@ const DiscoveryFront = (() => {
         return rows;
     }
 
+    function nextSearchTags(tags, previous, size) {
+        const shown = new Set(previous);
+        const fresh = shuffle(tags.filter(tag => !shown.has(tag)));
+        const repeats = shuffle(tags.filter(tag => shown.has(tag)));
+        return fresh.concat(repeats).slice(0, size);
+    }
+
     function use({ query, scope, seed, ranked, readPage, canRead, total }) {
         const { ref, computed, watch, reactive } = Vue;
         const revision = ref(0);
@@ -345,5 +352,5 @@ const DiscoveryFront = (() => {
             turn
         });
     }
-    return { use, useArrivalShelf, catalogTime, firstPublishedAt, timelineHeadings, createAuthorNames };
+    return { use, useArrivalShelf, catalogTime, firstPublishedAt, timelineHeadings, createAuthorNames, nextSearchTags };
 })();

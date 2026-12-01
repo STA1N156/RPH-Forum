@@ -83,12 +83,13 @@ body.forum-shell {
     font-weight: 500;
     transition: border-color var(--dur-2) ease, color var(--dur-2) ease, box-shadow var(--dur-2) ease;
 }
+@media (min-width: 641px) { .header-search { min-width: 44px; } }
 .header-search svg { width: 16px; height: 16px; flex: none; }
 .header-search__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .header-search:hover { border-color: var(--c-border-strong); color: var(--c-text); box-shadow: var(--shadow-1); }
 
 /* Quiet like the user chip beside it. */
-.header-upload {
+.header-upload, .header-block {
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -103,9 +104,21 @@ body.forum-shell {
     white-space: nowrap;
     transition: background-color var(--dur-2) ease, color var(--dur-2) ease, transform var(--dur-2) var(--ease-out);
 }
-.header-upload svg { width: 18px; height: 18px; }
-.header-upload:hover { background: var(--c-raised); color: var(--c-text); }
-.header-upload:active { transform: scale(0.96); }
+.header-upload svg, .header-block svg { width: 18px; height: 18px; }
+.header-upload:hover, .header-block:hover { background: var(--c-raised); color: var(--c-text); }
+.header-upload:active, .header-block:active { transform: scale(0.96); }
+
+.header-block { position: relative; }
+.header-block__count {
+    min-width: 16px; padding: 1px 4px; border-radius: 10px;
+    background: var(--c-accent-soft); color: var(--c-accent-text);
+    font-size: 10px; line-height: 14px; text-align: center; font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1023px) {
+    .header-block { width: 38px; padding: 0; }
+    .header-block__label { display: none; }
+    .header-block__count { position: absolute; top: 0; right: -2px; }
+}
 
 .header-review {
     display: inline-flex;
@@ -1017,6 +1030,16 @@ body.forum-shell {
 .btn-primary:not(:disabled):active { transform: scale(0.98); }
 .btn-primary:disabled { filter: saturate(0.4); box-shadow: none !important; }
 
+.plaza-search-modal { overflow-y: auto; padding-block: clamp(16px, 10vh, 96px) 16px; }
+.search-tag-refresh {
+    display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto;
+    min-height: 36px; padding-inline: 8px; border-radius: 8px;
+    color: var(--c-accent-text); font-size: 13px; font-weight: 600;
+}
+.search-tag-refresh:hover { background: var(--c-accent-soft); }
+.search-tag-options > button { max-width: 100%; overflow-wrap: anywhere; }
+.search-tag-options { max-height: min(32dvh, 14rem); overflow-y: auto; }
+
 /* Tag pickers inside the search and tag-library dialogs. */
 .modal-panel .flex-wrap > button.border { border-radius: 999px !important; font-weight: 500 !important; }
 .modal-panel .flex-wrap > button.bg-primary-500 { border-color: rgb(var(--gray-900)) !important; background: rgb(var(--gray-900)) !important; color: rgb(var(--gray-50)) !important; box-shadow: none !important; }
@@ -1691,7 +1714,8 @@ body.forum-shell {
 .block-author-options summary { cursor: pointer; padding: 6px 0; color: var(--c-text-2); font-size: 14px; }
 .block-author-options .discovery-custom { border: 0; padding: 0; }
 .block-author-results > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
-.block-author-results button { color: var(--c-accent-text); padding: 6px 8px; }
+.block-author-results > div > span { min-width: 0; overflow-wrap: anywhere; }
+.block-author-results button { flex: none; white-space: nowrap; color: var(--c-accent-text); padding: 6px 8px; }
 .block-author-results small, .block-author-results button:disabled { color: var(--c-text-2); }
 .mail-keywords { display: grid; gap: 8px; }
 .mail-keywords label { font-size: 14px; font-weight: 600; }
@@ -1848,17 +1872,18 @@ body.forum-shell {
 .catalog-navigation { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .catalog-navigation .catalog-tabs { margin: 0 !important; }
 .author-catalog .catalog-navigation { display: block; margin-bottom: 16px; }
-.home-feed-nav { display: grid; grid-template: "sort genres actions" auto / 1fr auto auto; gap: 16px; align-items: center; padding-block: 7px 10px; margin-bottom: 18px; border-block: 1px solid var(--c-border); scroll-margin-top: 72px; }
-.home-feed-sorts { grid-area: sort; display: flex; align-items: center; gap: clamp(12px,1.8vw,24px); }
+.home-feed-nav { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; padding-block: 7px 10px; margin-bottom: 18px; border-block: 1px solid var(--c-border); scroll-margin-top: 72px; }
+.home-feed-sorts { margin-inline-end: auto; display: flex; align-items: center; gap: clamp(12px,1.8vw,24px); }
 .home-feed-sorts button { position: relative; white-space: nowrap; color: var(--c-text-2); font-weight: 550; font-size: 14px; padding-block: 11px; }
 .home-feed-sorts button[aria-pressed="true"] { color: var(--c-text); font-weight: 720; }
-.home-feed-nav .discovery-genres { grid-area: genres; }
-.home-feed-actions { grid-area: actions; display: flex; align-items: center; gap: 6px; }
+.home-feed-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; min-width: 0; max-width: 100%; }
+.home-genres-control { max-width: 100%; position: relative; }
+.home-feed-actions { max-width: 100%; flex-wrap: wrap; display: flex; align-items: center; gap: 6px; }
 .home-feed-actions button { min-height: 36px; padding: 5px 11px; border: 1px solid var(--c-border); border-radius: 8px; color: var(--c-text-2); background: var(--c-surface); font-size: 12px; font-weight: 600; }
 .home-feed-actions button[aria-expanded="true"] { color: var(--c-accent-text); border-color: currentColor; }
 .home-feed-actions button span + span { margin-left: 4px; }
 .home-popular-periods {
-    grid-column: 1 / -1; display: flex; align-items: center; gap: 4px; padding-top: 6px;
+    flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-top: 6px;
     border-top: 1px solid var(--c-border-soft);
 }
 .home-popular-periods button {
@@ -1870,8 +1895,6 @@ body.forum-shell {
     .home-popular-periods button { min-width: 44px; padding-inline: 6px; }
 }
 .home-popular-periods button[aria-pressed="true"] { background: var(--c-accent-soft); color: var(--c-accent-text); }
-.home-block-count { color: var(--c-accent-text); font-variant-numeric: tabular-nums; }
-.home-feed-actions .home-block-button { white-space: nowrap; flex: none; }
 .home-sort-short { display: none; }
 .discovery-home .catalog-filters { padding: 12px 14px; margin-top: -6px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px; }
 
@@ -2158,32 +2181,27 @@ body.forum-shell {
 @media (max-width:767px) {
     .site-main.discovery-home { padding-top: 10px !important; }
     .home-feed-nav {
-        grid-template: "sort actions" auto "genres genres" auto / minmax(0, 1fr) auto;
+        display: grid; grid-template-columns: minmax(0, 1fr);
         gap: 4px; min-height: 46px; padding: 0; margin-bottom: 12px;
         border-top: 0; border-bottom: 1px solid var(--c-border);
     }
     .home-feed-nav .discovery-genres {
-        display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto;
-        padding-block: 2px; border-top: 1px solid var(--c-border-soft);
+        display: flex; flex-wrap: wrap; gap: 4px;
     }
-    .home-feed-nav .discovery-genres button { min-width: 44px; min-height: 44px; padding-inline: 7px; flex: 0 0 auto; }
+    .home-feed-nav .discovery-genres button { min-width: 40px; min-height: 44px; padding-inline: 5px; flex: 0 0 auto; }
     .home-sort-long { display: none; }
     .home-sort-short { display: inline; }
     .home-feed-actions { gap: 3px; }
-    .home-feed-actions .home-tag-filter { display: inline-flex; align-items: center; min-width: 0; }
-    .home-tag-filter > span:first-child { overflow: hidden; text-overflow: ellipsis; }
     .home-popular-periods { padding-top: 0; }
     .home-popular-periods button { min-height: 44px; }
 
     .home-feed-actions button {
-        max-width: min(29vw, 142px); min-height: 44px;
-        padding-inline: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        max-width: 100%; min-height: 44px;
+        padding-inline: 5px; white-space: nowrap;
         background: transparent; border: 0;
     }
-    .home-feed-sorts { justify-content: flex-start; gap: clamp(1px, 1.1vw, 10px); }
+    .home-feed-sorts { margin-inline-end: 0; justify-content: space-between; gap: clamp(1px, 1.1vw, 10px); }
     .home-feed-sorts button { min-width: 44px; min-height: 44px; padding: 8px 3px; }
-    .home-feed-nav:has(.discovery-shuffle) .home-feed-sorts { gap: 0; }
-    .home-feed-nav:has(.discovery-shuffle) .home-feed-sorts button { flex: 1; min-width: 0; }
     .random-heading { min-height: 44px; margin-bottom: 12px; }
     .random-heading h2 { font-size: 22px; }
     .taste-section { margin-top: 16px; }
@@ -2197,17 +2215,6 @@ body.forum-shell {
 @media (prefers-reduced-motion:reduce) {
     .discovery-home .content-card { animation: none !important; transition: none !important; }
     .discovery-home .card-cover img { transition: none !important; }
-}
-@media (max-width: 440px) {
-    .home-feed-nav { grid-template: "sort sort" auto "genres actions" auto / minmax(0, 1fr) auto; }
-    .home-feed-sorts { justify-content: space-between; border-bottom: 1px solid var(--c-border-soft); }
-    .home-feed-sorts button { flex: 1; }
-    .home-feed-nav .discovery-genres { border-top: 0; }
-    .home-feed-actions { padding-inline-start: 5px; border-inline-start: 1px solid var(--c-border); }
-}
-@media (max-width:369px) {
-    .home-feed-nav .discovery-genres { gap: 0; }
-    .home-feed-actions button { padding-inline: 4px; }
 }
 @media (prefers-reduced-motion:reduce) {
     .discovery-home .skeleton-block { animation: none; }

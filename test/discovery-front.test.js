@@ -9,7 +9,7 @@ for (const file of ['vue.global.js', 'discovery-front.js']) {
     vm.runInContext(readFileSync(join(__dirname, '../public', file), 'utf8'), context, { filename: file });
 }
 const { Vue } = context;
-const { use } = vm.runInContext('DiscoveryFront', context);
+const { use, nextSearchTags } = vm.runInContext('DiscoveryFront', context);
 const settled = () => new Promise(resolve => setImmediate(resolve));
 const card = (id, reason, fields = {}) => ({ id, review_status: 'approved', recommendation_reason: reason, ...fields });
 const ids = rows => Array.from(rows, row => row.id);
@@ -35,6 +35,17 @@ function fixture(t, ranked = [], options = {}) {
     };
     return { front, query, take };
 }
+
+test('search refresh uses unseen tags first and fills only the remaining slots with previous tags', () => {
+    const pool = ['a', 'b', 'c', 'd', 'e'];
+    const first = nextSearchTags(pool, ['a', 'b'], 2);
+    assert.equal(new Set(first).size, 2);
+    assert.ok(first.every(tag => ['c', 'd', 'e'].includes(tag)));
+    const smallPool = nextSearchTags(pool, ['a', 'b', 'c', 'd'], 4);
+    assert.equal(smallPool[0], 'e');
+    assert.equal(new Set(smallPool).size, 4);
+    assert.deepEqual(pool, ['a', 'b', 'c', 'd', 'e']);
+});
 
 test('a late new-release response from a previous genre cannot replace the current shelf', async t => {
     const { front, query, take } = fixture(t);
