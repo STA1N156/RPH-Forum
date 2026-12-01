@@ -1580,19 +1580,19 @@
 
             <!-- Fixed Footer Actions (Mobile) -->
                 <div v-if="windowWidth < 768" class="detail-footer reader-actions md:hidden p-4 backdrop-blur-md border-t z-[60] flex gap-3 safe-area-pb card-transfer-actions">
-                <card-transfer-progress v-if="isDownloadingCard && cardTransferProgress.cardId === selectedCard.id" :label="cardTransferLabel" :percent="cardTransferPercent"></card-transfer-progress>
+                <card-transfer-progress v-if="isSelectedCardImporting" :label="cardTransferLabel" :percent="cardTransferPercent"></card-transfer-progress>
                  <favorite-action></favorite-action>
                  <button @click="downloadCard(selectedCard)" :disabled="!canDownloadSelectedCard"
                          class="flex-1 py-3.5 rounded-2xl font-bold shadow-lg flex items-center justify-center gap-2 transition-all"
                          :class="canDownloadSelectedCard ? 'bg-gray-900 hover:bg-black text-white active:scale-[0.98]' : 'bg-gray-200 text-gray-500 cursor-not-allowed'">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                    {{ isDownloadingCard && !isImportingCard ? '下载中…' : (rphubImportOrigin !== null ? '下载' : downloadButtonLabel) }}
+                    {{ preparingCardIds.has(selectedCard.id) ? '准备中…' : (rphubImportOrigin !== null ? '下载' : downloadButtonLabel) }}
                 </button>
-                <button v-if="rphubImportOrigin !== null" @click="downloadCard(selectedCard, true)" :disabled="!canDownloadSelectedCard"
+                <button v-if="rphubImportOrigin !== null" @click="downloadCard(selectedCard, true)" :disabled="!canImportSelectedCard"
                         class="flex-1 py-3.5 rounded-2xl font-bold shadow-lg flex items-center justify-center gap-2 transition-all"
-                        :class="canDownloadSelectedCard ? 'bg-gray-900 hover:bg-black text-white active:scale-[0.98]' : 'bg-gray-200 text-gray-500 cursor-not-allowed'" :title="downloadButtonLabel">
+                        :class="canImportSelectedCard ? 'bg-gray-900 hover:bg-black text-white active:scale-[0.98]' : 'bg-gray-200 text-gray-500 cursor-not-allowed'" title="导入到 RP-Hub 角色库">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 3v12m-4-4 4 4 4-4M5 14v5a2 2 0 002 2h10a2 2 0 002-2v-5"></path></svg>
-                    {{ isImportingCard ? '导入中…' : '导入' }}
+                    {{ isSelectedCardImporting ? '导入中…' : '导入' }}
                 </button>
                     <button v-if="isAdmin && selectedCard.review_status !== 'unreviewed'" @click.stop="toggleFeatured(selectedCard)" class="w-14 rounded-2xl flex items-center justify-center transition-colors" :class="selectedCard.is_featured ? 'bg-amber-50 text-amber-500' : 'bg-gray-50 text-gray-400'" :title="selectedCard.is_featured ? '取消精选' : '设为精选'">
                     <svg class="w-6 h-6" viewBox="0 0 24 24" :fill="selectedCard.is_featured ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
@@ -1630,19 +1630,19 @@
 
                     <!-- Footer Actions -->
                     <div class="pt-6 mt-4 border-t border-gray-100 md:pt-4 md:mt-0 flex gap-4 p-6 md:p-0 bg-white md:static sticky bottom-0 z-20 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] md:shadow-none pb-8 md:pb-0 safe-area-pb flex-shrink-0 card-transfer-actions">
-                        <card-transfer-progress v-if="isDownloadingCard && cardTransferProgress.cardId === selectedCard.id" :label="cardTransferLabel" :percent="cardTransferPercent"></card-transfer-progress>
+                        <card-transfer-progress v-if="isSelectedCardImporting" :label="cardTransferLabel" :percent="cardTransferPercent"></card-transfer-progress>
                         <favorite-action></favorite-action>
                         <button @click="downloadCard(selectedCard)" :disabled="!canDownloadSelectedCard"
                                 class="flex-1 py-4 md:py-5 rounded-2xl font-bold transition-all shadow-xl flex items-center justify-center gap-3 group"
                                 :class="canDownloadSelectedCard ? 'bg-gray-900 hover:bg-black text-white shadow-gray-200 active:scale-[0.98]' : 'bg-gray-200 text-gray-500 shadow-transparent cursor-not-allowed'">
                             <svg class="w-5 h-5 md:w-6 md:h-6 transform transition-transform group-hover:translate-y-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                            {{ isDownloadingCard && !isImportingCard ? '下载中…' : (rphubImportOrigin !== null ? '下载' : downloadButtonLabel) }}
+                            {{ preparingCardIds.has(selectedCard.id) ? '准备中…' : (rphubImportOrigin !== null ? '下载' : downloadButtonLabel) }}
                         </button>
-                        <button v-if="rphubImportOrigin !== null" @click="downloadCard(selectedCard, true)" :disabled="!canDownloadSelectedCard"
+                        <button v-if="rphubImportOrigin !== null" @click="downloadCard(selectedCard, true)" :disabled="!canImportSelectedCard"
                                 class="flex-1 py-4 md:py-5 rounded-2xl font-bold transition-all shadow-xl flex items-center justify-center gap-3 group"
-                                :class="canDownloadSelectedCard ? 'bg-gray-900 hover:bg-black text-white shadow-gray-200 active:scale-[0.98]' : 'bg-gray-200 text-gray-500 shadow-transparent cursor-not-allowed'" :title="downloadButtonLabel">
+                                :class="canImportSelectedCard ? 'bg-gray-900 hover:bg-black text-white shadow-gray-200 active:scale-[0.98]' : 'bg-gray-200 text-gray-500 shadow-transparent cursor-not-allowed'" title="导入到 RP-Hub 角色库">
                             <svg class="w-5 h-5 md:w-6 md:h-6 transform transition-transform group-hover:translate-y-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 3v12m-4-4 4 4 4-4M5 14v5a2 2 0 002 2h10a2 2 0 002-2v-5"></path></svg>
-                            {{ isImportingCard ? '导入中…' : '导入' }}
+                            {{ isSelectedCardImporting ? '导入中…' : '导入' }}
                         </button>
                     <button v-if="isAdmin && selectedCard.review_status !== 'unreviewed'" @click.stop="toggleFeatured(selectedCard)" class="w-14 rounded-2xl flex items-center justify-center transition-colors" :class="selectedCard.is_featured ? 'bg-amber-50 hover:bg-amber-100 text-amber-500' : 'bg-gray-50 hover:bg-gray-100 text-gray-400'" :title="selectedCard.is_featured ? '取消精选' : '设为精选'">
                             <svg class="w-6 h-6" viewBox="0 0 24 24" :fill="selectedCard.is_featured ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
@@ -2826,19 +2826,20 @@
                 const detailCover = reactive({ tile: '', failed: false });
                 let cardOpener = null;
                 let detailRequest = null;
-                const isDownloadingCard = ref(false);
+                const preparingCardIds = reactive(new Set());
+                let overlappingCardRequests = false;
+                let creditSnapshotVersion = 0;
                 const rphubImportOrigin = ref(null);
-                const cardTransferProgress = reactive({ cardId: '', phase: '', loaded: 0, total: 0, importOnly: false });
-                const isImportingCard = computed(() => Boolean(cardTransferProgress.phase) && cardTransferProgress.importOnly);
+                const cardTransferProgress = reactive({ cardId: '', phase: '', loaded: 0, total: 0 });
+                const isSelectedCardImporting = computed(() => Boolean(cardTransferProgress.cardId) && cardTransferProgress.cardId === selectedCard.value?.id);
                 const cardTransferPercent = computed(() => cardTransferProgress.phase === 'saving' ? 100
                     : cardTransferProgress.total > 0 ? Math.min(99, Math.floor(cardTransferProgress.loaded / cardTransferProgress.total * 100)) : null);
                 const cardTransferLabel = computed(() => {
                     if (cardTransferProgress.phase === 'preparing') return '正在准备角色卡…';
-                    if (cardTransferProgress.phase === 'saving') return cardTransferProgress.importOnly
-                        ? '下载完成，正在导入并切换角色…' : '下载完成，正在交给浏览器保存…';
+                    if (cardTransferProgress.phase === 'saving') return '下载完成，正在导入并切换角色…';
                     return `正在下载 · ${formatFileSize(cardTransferProgress.loaded)}${cardTransferProgress.total > 0 ? ' / ' + formatFileSize(cardTransferProgress.total) : ''}`;
                 });
-                let cardTransferController = null;
+                let cardImportController = null;
                 let pendingCardImport = null;
                 const toasts = ref([]);
                 let toastIdSeed = 0;
@@ -3502,14 +3503,18 @@
                 };
 
                 const refreshUserCredits = async () => {
-                    if (!userToken.value) return;
+                    const token = userToken.value;
+                    if (!token) return;
+                    const version = ++creditSnapshotVersion;
                     try {
                         const resp = await fetch(API_BASE + '/api/user/me', {
-                            headers: { 'Authorization': 'Bearer ' + userToken.value }
+                            headers: { 'Authorization': 'Bearer ' + token }, cache: 'no-store'
                         });
                         if (resp.ok) {
                             const data = await resp.json();
-                            currentUser.value = { ...currentUser.value, ...data.user };
+                            if (version === creditSnapshotVersion && token === userToken.value) {
+                                currentUser.value = { ...currentUser.value, ...data.user };
+                            }
                         }
                     } catch (e) { /* ignore */ }
                 };
@@ -5681,8 +5686,10 @@
                 });
 
                 const canDownloadSelectedCard = computed(() =>
-                    Boolean(selectedCard.value) && !selectedCardDetailLoading.value && !isDownloadingCard.value
+                    Boolean(selectedCard.value) && !selectedCardDetailLoading.value && !preparingCardIds.has(selectedCard.value.id)
                 );
+
+                const canImportSelectedCard = computed(() => canDownloadSelectedCard.value && !cardTransferProgress.cardId);
 
                 const downloadButtonLabel = computed(() => {
                     if (selectedCard.value) {
@@ -5693,7 +5700,6 @@
                         if (!isFreeDownload && !canModerate.value && !isOwner && downloadCredits.value <= 0) return '下载次数不足';
                         if (isFreeDownload) return '下载角色卡';
                     }
-                    if (isDownloadingCard.value) return '下载中…';
                     return '下载角色卡';
                 });
 
@@ -6342,7 +6348,8 @@
                     }
                 };
 
-                const fetchCardFile = async (url, headers, signal, maxSize = Infinity) => {
+                const fetchCardImportBuffer = async (url, headers, signal) => {
+                    const maxSize = 100 * 1024 * 1024;
                     const resp = await fetch(API_BASE + url, { headers, signal });
                     if (!resp.ok) {
                         const data = await resp.json().catch(() => ({}));
@@ -6380,7 +6387,7 @@
                     }
                     if (!blob.size) throw new Error('角色卡文件为空');
                     if (blob.size > maxSize) throw new Error('角色卡文件超过 100 MB，请下载后手动导入');
-                    return { blob, fileName: getDownloadFileName(resp.headers.get('Content-Disposition'), '') };
+                    return blob.arrayBuffer();
                 };
 
                 const sendCardToRPHub = async (buffer) => {
@@ -6399,99 +6406,98 @@
                     }
                 };
 
+                const prepareCardDownload = async (card, headers, importOnly, signal) => {
+                    const accountId = currentUser.value?.id;
+                    const adminSession = isAdmin.value;
+                    if (preparingCardIds.size) overlappingCardRequests = true;
+                    preparingCardIds.add(card.id);
+                    try {
+                        const resp = await fetch(API_BASE + '/api/cards/' + card.id + '/download', {
+                            method: 'POST', headers, signal,
+                            body: importOnly ? undefined : JSON.stringify({ delivery: 'browser' })
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (!resp.ok) throw new Error(data.error || '下载次数更新失败');
+                        if (accountId !== currentUser.value?.id || adminSession !== isAdmin.value) {
+                            throw new Error('登录状态已更改，请重试');
+                        }
+                        if (data.download_counted) {
+                            const count = data.downloads_count ?? ((card.downloads_count || 0) + 1);
+                            card.downloads_count = count;
+                            const listCard = cards.value.find(item => item.id === card.id);
+                            if (listCard) listCard.downloads_count = count;
+                            if (selectedCard.value?.id === card.id) selectedCard.value.downloads_count = count;
+                        }
+                        if (Number.isInteger(data.new_credits) && currentUser.value) {
+                            ++creditSnapshotVersion;
+                            const balance = overlappingCardRequests
+                                ? Math.min(downloadCredits.value, data.new_credits) : data.new_credits;
+                            currentUser.value = { ...currentUser.value, download_credits: balance };
+                        }
+                        if (isLoggedIn.value) {
+                            card.already_downloaded = true;
+                            if (selectedCard.value?.id === card.id) selectedCard.value.already_downloaded = true;
+                        }
+                        if (!data.download_url) throw new Error('下载链接生成失败');
+                        return data;
+                    } finally {
+                        preparingCardIds.delete(card.id);
+                        if (!preparingCardIds.size && overlappingCardRequests) {
+                            // Concurrent responses can arrive out of order. Read the settled balance once.
+                            overlappingCardRequests = false;
+                            void refreshUserCredits();
+                        }
+                    }
+                };
+
                 const downloadCard = async (card, importOnly = false) => {
-                    if (!card || isDownloadingCard.value) return;
+                    if (!card || preparingCardIds.has(card.id) || (importOnly && cardTransferProgress.cardId)) return;
                     if (importOnly && rphubImportOrigin.value === null) {
                         showToast('请在 RP-Hub 的万相广场中使用导入', 'warning');
                         return;
                     }
-                    // Require login to download
-                    const isOwner = isCardOwnedByCurrentUser(card);
-                    const isFreeDownload = card.review_status === 'unreviewed';
-                    if (!canModerate.value && !isOwner && !isLoggedIn.value) {
+                    if (!isLoggedIn.value && !isAdmin.value) {
                         showUserAuthModal.value = true;
                         userAuthMode.value = 'login';
                         showToast('请先登录后再下载', 'warning', 4000);
                         return;
                     }
-
-                    // Credit Check
-                    if (!isFreeDownload && !canModerate.value && !isOwner && !card.already_downloaded) {
-                        if (downloadCredits.value <= 0) {
-                            if (!isLoggedIn.value) {
-                                showUserAuthModal.value = true;
-                                showToast('请登录后获取下载次数', 'warning', 4000);
-                            } else {
-                            showToast('下载次数不足！评论可获得更多下载次数', 'warning', 4000);
-                            }
-                            return;
-                        }
+                    const isFreeDownload = card.review_status === 'unreviewed';
+                    if (!isFreeDownload && !canModerate.value && !isCardOwnedByCurrentUser(card)
+                        && !card.already_downloaded && downloadCredits.value <= 0) {
+                        showToast('下载次数不足！评论可获得更多下载次数', 'warning', 4000);
+                        return;
                     }
 
-                    isDownloadingCard.value = true;
-                    cardTransferController = new AbortController();
-                    Object.assign(cardTransferProgress, { cardId: card.id, phase: 'preparing', loaded: 0, total: 0, importOnly });
+                    const controller = importOnly ? new AbortController() : null;
+                    if (importOnly) {
+                        cardImportController = controller;
+                        Object.assign(cardTransferProgress, { cardId: card.id, phase: 'preparing', loaded: 0, total: 0 });
+                    }
                     try {
-                        const headers = isAdmin.value ? adminAuthHeaders() : (isLoggedIn.value ? userAuthHeaders() : { 'Content-Type': 'application/json' });
-                        const resp = await fetch(API_BASE + '/api/cards/' + card.id + '/download', {
-                            method: 'POST',
-                            headers,
-                            signal: cardTransferController?.signal
-                        });
-                        const data = await resp.json().catch(() => ({}));
-                        if (!resp.ok) {
-                            throw new Error(data.error || '下载次数更新失败');
+                        const headers = isAdmin.value ? adminAuthHeaders() : userAuthHeaders();
+                        const data = await prepareCardDownload(card, headers, importOnly, controller?.signal);
+                        if (!importOnly) {
+                            triggerDirectDownload(data.download_url, `${card.name || 'character-card'}.png`);
+                            showToast(data.previously_downloaded ? '已发起下载，请查看浏览器下载列表；本次不消耗下载次数' : '已发起下载，请查看浏览器下载列表', 'success');
+                            return;
                         }
-
-                        // Only the first regular download from the same account adds heat.
-                        if (data.download_counted && !isCardOwnedByCurrentUser(card) && !canModerate.value) {
-                            const listCard = cards.value.find(item => item.id === card.id);
-                            const nextDownloads = data.downloads_count ?? ((card.downloads_count || 0) + 1);
-                            if (listCard) listCard.downloads_count = nextDownloads;
-                            card.downloads_count = nextDownloads;
-                            if (selectedCard.value && selectedCard.value.id === card.id) {
-                                selectedCard.value.downloads_count = nextDownloads;
-                            }
-                        }
-                        if (data.new_credits !== undefined && currentUser.value) {
-                            currentUser.value = { ...currentUser.value, download_credits: data.new_credits };
-                        }
-                        if (isLoggedIn.value) card.already_downloaded = true;
-
-                        if (!data.download_url) {
-                            throw new Error('下载链接生成失败');
-                        }
-
-                        if (cardTransferController.signal.aborted) return;
-                        const fallbackName = `${card.name || 'character-card'}.png`;
-                        // 公开文件交给浏览器直接下载，避免部分手机浏览器无法保存 Blob 链接。
-                        const needsEmbeddedAuth = isR18Card(card) && window.self !== window.top;
-                        if (!importOnly && !needsEmbeddedAuth && ['approved', 'unreviewed'].includes(String(card.review_status || 'approved'))) {
-                            triggerDirectDownload(data.download_url, fallbackName);
-                        } else {
-                            const { blob, fileName } = await fetchCardFile(data.download_url, headers, cardTransferController.signal,
-                                importOnly ? 100 * 1024 * 1024 : Infinity);
-                            if (cardTransferController.signal.aborted) return;
-                            cardTransferProgress.phase = 'saving';
-                            if (importOnly) {
-                                const buffer = await blob.arrayBuffer();
-                                if (cardTransferController.signal.aborted) return;
-                                const name = await sendCardToRPHub(buffer);
-                                showToast(`已将“${name || card.name}”导入角色库`, 'success');
-                                return;
-                            }
-                            saveDownloadBlob(blob, fileName || fallbackName);
-                        }
-
-                        showToast(data.previously_downloaded ? '已发起下载，请查看浏览器下载列表；本次不消耗下载次数' : '已发起下载，请查看浏览器下载列表', 'success');
+                        if (controller.signal.aborted) return;
+                        const buffer = await fetchCardImportBuffer(data.download_url, headers, controller.signal);
+                        if (controller.signal.aborted) return;
+                        cardTransferProgress.phase = 'saving';
+                        const name = await sendCardToRPHub(buffer);
+                        showToast(`已将“${name || card.name}”导入角色库`, 'success');
                     } catch (err) {
                         if (err.name === 'AbortError') return;
                         console.error('Download error:', err);
                         showToast(err.message || (importOnly ? '导入失败' : '下载失败'), 'error', 4000);
                     } finally {
-                        isDownloadingCard.value = false;
-                        cardTransferController = null;
-                        cardTransferProgress.phase = '';
+                        if (controller) {
+                            cardImportController = null;
+                            cardTransferProgress.cardId = '';
+                            cardTransferProgress.phase = '';
+                        }
                     }
                 };
 
@@ -7200,7 +7206,7 @@
 
                 onUnmounted(() => {
                     detailRequest?.abort();
-                    cardTransferController?.abort();
+                    cardImportController?.abort();
                     pendingCardImport?.reject(new Error('导入已取消'));
                     turnstileRenderVersion += 1;
                     if (turnstileWidgetId !== null && window.turnstile) {
@@ -7272,7 +7278,7 @@
                     handleFileSelect, handleTemplateFileSelect, confirmUpload, confirmTemplateUpload, handleUploadClick,
                     downloadTemplate, reviewTemplate, deleteTemplate, toggleTemplateFeatured, formatFileSize, isTemplateOwnedByCurrentUser, canViewTemplateDownloads, computeTemplateHeat,
                     selectedCard, previewCard, downloadCard, deleteCard, deleteDialog, deleteTarget, deleteBusy, deleteError, confirmDeleteCard, toggleFeatured, reviewCard, markCardThumbnailLoaded, markCardThumbnailError,
-                    rphubImportOrigin, isDownloadingCard, isImportingCard, cardTransferProgress, cardTransferPercent, cardTransferLabel,
+                    rphubImportOrigin, preparingCardIds, isSelectedCardImporting, cardTransferPercent, cardTransferLabel,
                     previewOpening, previewCancel, cancelPreviewLoad, closeSelectedCard,
                     toasts, currentTab, contentSection, myUploadedIds, popularTags, visiblePopularTags, showPopularTagsToggle, modalPopularTags, searchTag,
                     isUiTemplateCard, uiTemplateCardsCount, emptyStateTitle, emptyStateDescription, emptyStateActionLabel, showEmptyStateAction, uploadButtonLabel,
@@ -7282,7 +7288,7 @@
                     showAdminLogin, adminLoginForm, adminLoginError, handleAdminLogin,
                     downloadCredits, computeHeat, shelfHeat,
                     showHeatEditModal, editingHeatCard, editingHeatType, heatEditForm, openHeatEdit, submitHeatEdit,
-                    cardReader, detailCover, useCoverFallback, canDownloadSelectedCard, downloadButtonLabel, selectedCardHasComplexUi,
+                    cardReader, detailCover, useCoverFallback, canDownloadSelectedCard, canImportSelectedCard, downloadButtonLabel, selectedCardHasComplexUi,
                     // User Auth
                     isLoggedIn, currentUser, showUserAuthModal, userAuthMode, userAuthForm, userAuthError,
                     announcement, showAnnouncementModal, announcementConfirmCountdown, closeAnnouncement,

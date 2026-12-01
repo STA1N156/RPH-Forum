@@ -263,7 +263,9 @@ app.use((req, res, next) => {
             renderedMarks.push(`response-finish+${formatDuration(responseFinishGap)}@${formatDuration(total)}`);
         }
         const marks = renderedMarks.length ? ` marks=${renderedMarks.join(' | ')}` : '';
-        console.info(`[Perf] ${req.method} ${req.originalUrl} status=${res.statusCode} total=${formatDuration(total)} viewer=${viewer} ip=${req.realIp || '-'}${marks}`);
+        // Native file links may contain a short-lived download ticket.
+        const loggedUrl = pathName.endsWith('/download/file') ? pathName : req.originalUrl;
+        console.info(`[Perf] ${req.method} ${loggedUrl} status=${res.statusCode} total=${formatDuration(total)} viewer=${viewer} ip=${req.realIp || '-'}${marks}`);
     });
     next();
 });
@@ -6244,6 +6246,37 @@ app.put('/api/ui-templates/:id/heat', authenticateAdmin, (req, res) => {
     }
 });
 
+// A native browser download cannot attach the plaza's Authorization header. Only the
+// file route accepts this card-scoped ticket; it is signed with a separate key.
+const CARD_DOWNLOAD_TICKET_KEY = crypto.createHmac('sha256', JWT_SECRET).update('card-download-ticket-v1').digest();
+
+function createCardDownloadTicket(req, cardId) {
+    const { id, username, role, token_version } = req.admin || req.user;
+    const sessionExpiry = jwt.decode(getRequestAuthToken(req)).exp;
+    const exp = Math.min(sessionExpiry, Math.floor(Date.now() / 1000) + 300);
+    return jwt.sign({ id, username, role, token_version, exp }, CARD_DOWNLOAD_TICKET_KEY, { audience: cardId });
+}
+
+function authenticateCardFile(req, res, next) {
+    const ticket = req.query.ticket;
+    if (ticket === undefined) return optionalUserAuth(req, res, next);
+    res.locals.cardMediaCacheControl = 'private, no-store';
+    res.set('Cache-Control', res.locals.cardMediaCacheControl);
+    try {
+        const claims = jwt.verify(ticket, CARD_DOWNLOAD_TICKET_KEY, { algorithms: ['HS256'], audience: req.params.id });
+        if (claims.role === 'admin') {
+            req.admin = validateAdminTokenPayload(claims);
+            if (!req.admin) return res.sendStatus(404);
+        } else {
+            req.user = validateUserTokenPayload(claims);
+            if (!userEmailBound(req.user)) return res.sendStatus(404);
+        }
+    } catch {
+        return res.sendStatus(404);
+    }
+    next();
+}
+
 app.post('/api/cards/:id/download', requireUserOrAdmin, (req, res) => {
     try {
         const { id } = req.params;
@@ -6303,6 +6336,11 @@ app.post('/api/cards/:id/download', requireUserOrAdmin, (req, res) => {
         }
         logOperation({ userType: req.user ? 'user' : 'admin', userId: req.user?.id || req.admin?.id, username: req.user?.username || req.admin?.username, action: 'download', targetType: 'card', targetId: id, ip: getRequestIp(req) });
 
+        let downloadUrl = `/api/cards/${encodeURIComponent(id)}/download/file?v=${CARD_DOWNLOAD_CACHE_VERSION}&revision=${encodeURIComponent(card.updated_at || '')}`;
+        if (req.body?.delivery === 'browser') {
+            res.set('Cache-Control', 'private, no-store');
+            downloadUrl += '&ticket=' + createCardDownloadTicket(req, id);
+        }
         res.json({
             success: true,
             new_credits: newCredits,
@@ -6310,7 +6348,7 @@ app.post('/api/cards/:id/download', requireUserOrAdmin, (req, res) => {
             downloads_count: latestDownloads,
             free_download: isFreeDownload,
             previously_downloaded: previouslyDownloaded,
-            download_url: `/api/cards/${encodeURIComponent(id)}/download/file?v=${CARD_DOWNLOAD_CACHE_VERSION}&revision=${encodeURIComponent(card.updated_at || '')}`
+            download_url: downloadUrl
         });
     } catch (err) {
         if (err.statusCode) {
@@ -6321,7 +6359,7 @@ app.post('/api/cards/:id/download', requireUserOrAdmin, (req, res) => {
     }
 });
 
-app.get('/api/cards/:id/download/file', optionalUserAuth, requireVisibleCardAsset, async (req, res) => {
+app.get('/api/cards/:id/download/file', authenticateCardFile, requireVisibleCardAsset, async (req, res) => {
     try {
         const card = db.prepare('SELECT id, name, avatar_url, data, review_status, uploader_user_id FROM character_cards WHERE id = ?').get(req.params.id);
         if (!card) {
