@@ -10,13 +10,16 @@ const DiscoveryFront = (() => {
         return Date.parse(value);
     }
 
+    function firstPublishedAt(card) {
+        return card.first_approved_at || card.created_at;
+    }
+
     function timelineHeadings(cards, sort, formatter) {
-        const field = { newest: 'created_at', updated: 'latest_rank_at' }[sort];
         const headings = new Map();
-        if (!field) return headings;
+        if (sort !== 'newest' && sort !== 'updated') return headings;
         let previousDay = '';
         for (const card of cards) {
-            const time = catalogTime(card[field]);
+            const time = catalogTime(sort === 'newest' ? firstPublishedAt(card) : card.latest_rank_at);
             if (!Number.isFinite(time)) continue;
             const day = formatter.format(time);
             if (day !== previousDay) headings.set(card.id, { label: day, dateTime: new Date(time).toISOString() });
@@ -155,7 +158,8 @@ const DiscoveryFront = (() => {
             const rankedById = new Map(ranked.value.map(card => [card.id, card]));
             return arrivalRows.value.filter(canRead).map(card => {
                 const match = rankedById.get(card.id);
-                return match && canRead(match) ? match : card;
+                if (!match || !canRead(match)) return card;
+                return { ...match, first_approved_at: card.first_approved_at || match.first_approved_at };
             });
         });
         const arrivalIds = computed(() => new Set(arrivals.value.map(card => card.id)));
@@ -341,5 +345,5 @@ const DiscoveryFront = (() => {
             turn
         });
     }
-    return { use, useArrivalShelf, catalogTime, timelineHeadings, createAuthorNames };
+    return { use, useArrivalShelf, catalogTime, firstPublishedAt, timelineHeadings, createAuthorNames };
 })();

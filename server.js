@@ -3849,6 +3849,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const joinParams = [];
         const orderParams = [];
         let joinClause = DISCOVERY_JOIN;
+        const publicNewCards = sortMode === 'newest' && zone === 'reviewed' && !mineOnly && !authorId;
         const latestPublic = sortMode === 'latest' && zone === 'reviewed' && !mineOnly && !authorId;
         const publicRecommendations = sortMode === 'random' && zone === 'reviewed' && !mineOnly && !authorId;
         // Signed-in viewers can also see pending or rejected entries. Keep them after public releases.
@@ -3923,6 +3924,11 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             if (zone === 'reviewed' && !mineOnly && !authorId) whereParts.push("cc.review_status = 'approved'");
             if (sortMode === 'featured') whereParts.push('cc.is_featured = 1');
             orderByClause = 'julianday(cc.created_at) DESC, cc.id DESC';
+            if (publicNewCards) {
+                joinClause += ' LEFT JOIN recommendation_publications pub ON pub.card_id = cc.id';
+                // A later reapproval must not move an existing work back to the new-arrival shelf.
+                orderByClause = "COALESCE(julianday(NULLIF(pub.first_at, 0), 'unixepoch'), julianday(cc.created_at)) DESC, cc.id DESC";
+            }
         } else if (sortMode === 'releases') {
             // Replacing a file advances latest_rank_at; editing its listing only advances updated_at.
             whereParts.push("cc.review_status = 'approved'",
@@ -3977,6 +3983,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
                     cc.downloads_count, cc.uploader_user_id, (SELECT username FROM users WHERE id = cc.uploader_user_id) AS uploader_username,
                     cc.created_at, cc.latest_rank_at, cc.updated_at, cc.views_count, cc.is_featured, cc.review_status, cc.audience,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
+                    ${publicNewCards ? "strftime('%Y-%m-%dT%H:%M:%SZ', NULLIF(pub.first_at, 0), 'unixepoch') AS first_approved_at," : ''}
                     ${favoriteCountSql} AS favorite_count, cc.worldbook_entry_count, COALESCE(cc.has_ui_templates, 0) AS has_ui_templates,
                     COALESCE(cc.ui_template_count, 0) AS ui_template_count,
                     COALESCE(cc.ui_template_variable_count, 0) AS ui_template_variable_count,

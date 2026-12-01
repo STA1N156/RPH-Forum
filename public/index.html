@@ -21,7 +21,7 @@
     <script src="/card-list-copy.js?v=1"></script>
     <script src="/card-file.js?v=1"></script>
     <script src="/discovery-history.js"></script>
-    <script src="/discovery-front.js?v=20261201-browse"></script>
+    <script src="/discovery-front.js?v=20261201-first-publication"></script>
     <!-- Local API backend replaces Supabase -->
     <script src="/marked.min.js"></script>
     <script src="/purify.min.js"></script>
@@ -617,7 +617,7 @@
                                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                 {{ latestLabel }}
                             </button>
-                            <button v-if="isDiscoveryList" title="按首次上传时间排序" @click="cardSort = 'newest'; showSortDropdown = false" class="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all hover:bg-gray-50" :class="cardSort === 'newest' ? 'text-gray-900' : 'text-gray-500'">
+                            <button v-if="isDiscoveryList" title="按首次过审上架时间排序" @click="cardSort = 'newest'; showSortDropdown = false" class="w-full flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold transition-all hover:bg-gray-50" :class="cardSort === 'newest' ? 'text-gray-900' : 'text-gray-500'">
                                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                 最近新卡
                             </button>
@@ -708,7 +708,7 @@
                             <div v-if="!isFrontLocked(card)" class="arrival-caption">
                                 <div class="arrival-meta">
                                     <work-byline :card="card" @open="openAuthor"></work-byline>
-                                    <time v-if="card.created_at" :datetime="shelfDateTime(card.created_at)">{{ arrivalDate(card.created_at) }}</time>
+                                    <time v-if="firstPublishedAt(card)" :datetime="shelfDateTime(firstPublishedAt(card))">{{ arrivalDate(firstPublishedAt(card)) }}</time>
                                 </div>
                                 <work-metrics :card="card" :heat="shelfHeat(card)"></work-metrics>
                             </div>
@@ -7258,7 +7258,7 @@
                     isDiscoveryList, discoveryGenres, discoveryGenre, shuffleDiscovery, blockRules, blockedTags, blockedAuthors, blockCount, isBlockedAuthor, toggleAuthorBlock, titleDraft, titleWords, addTitleWord, removeTitleWord,
                     authorQuery, authorResults, authorSearchState, resetAuthorResults, searchBlockAuthors, blockDialog, openBlockSettings,
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
-                    cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, homeFiltersOpen, homeSorts, selectHomeSort, popularSorts, isPopularSort, isRankedList, lastPopularSort, openCatalogSort, showPicksLayout, feedToolbar, editionRanked, front, randomTitle, randomFooter, randomBatchDisabled, randomBatchLabel, changeRandomBatch, arrivalRail, arrivalNav, frontCover, isFrontLocked, openFrontCard, arrivalDate, updateDate, shelfDateTime, releaseDates,
+                    cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, homeFiltersOpen, homeSorts, selectHomeSort, popularSorts, isPopularSort, isRankedList, lastPopularSort, openCatalogSort, showPicksLayout, feedToolbar, editionRanked, front, randomTitle, randomFooter, randomBatchDisabled, randomBatchLabel, changeRandomBatch, arrivalRail, arrivalNav, frontCover, isFrontLocked, openFrontCard, firstPublishedAt: DiscoveryFront.firstPublishedAt, arrivalDate, updateDate, shelfDateTime, releaseDates,
                     openFavorites, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
                     plazaActivity, openCardFromLink, latestLabel, submissionQuota, quotaFull, cardPauseNotice, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox, rejectionHistory, moderationAuthHeaders,
                     requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,

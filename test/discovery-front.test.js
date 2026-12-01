@@ -52,10 +52,12 @@ test('a late new-release response from a previous genre cannot replace the curre
 test('arrival retry repeats the failed group, wraps a shortened catalog, and preserves ranked receipts', async t => {
     const ranked = [card(1, '新卡', { recommendation_receipt: 'from-ranked' }), card(2, '老卡轮换'), card(3, '自由探索')];
     const { front, take } = fixture(t, ranked);
-    take('newest').reply([card(1), card(4, null, { hidden: true }), card(5, null, { review_status: 'pending' })], 13);
+    const firstApproval = '2026-12-01T03:15:00Z';
+    take('newest').reply([card(1, null, { first_approved_at: firstApproval }), card(4, null, { hidden: true }), card(5, null, { review_status: 'pending' })], 13);
     await settled();
     assert.deepEqual(ids(front.arrivals), [1]);
     assert.equal(front.arrivals[0].recommendation_receipt, 'from-ranked');
+    assert.equal(front.arrivals[0].first_approved_at, firstApproval);
     assert.ok(front.hasMore);
 
     front.turnArrivals(1);
@@ -149,9 +151,9 @@ test('timeline headings group new cards and file releases by their respective lo
     const { timelineHeadings } = vm.runInContext('DiscoveryFront', context);
     const format = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', timeZone: 'Asia/Shanghai' });
     const cards = [
-        { id: 'a', created_at: '2026-11-07 16:10:00', latest_rank_at: '2026-11-20T18:10:00Z' },
+        { id: 'a', created_at: '2026-10-31 10:30:00', first_approved_at: '2026-11-07 16:10:00', reviewed_at: '2026-11-20T18:20:00Z', latest_rank_at: '2026-11-20T18:10:00Z' },
         { id: 'b', created_at: '2026-11-07T16:00:00Z', latest_rank_at: '2026-11-20 15:10:00' },
-        { id: 'c', created_at: '2026-11-07T15:00:00Z', latest_rank_at: '2026-11-20T09:10:00Z' },
+        { id: 'c', created_at: '2026-11-07T15:00:00Z', first_approved_at: null, latest_rank_at: '2026-11-20T09:10:00Z' },
         { id: 'missing', created_at: 'invalid', latest_rank_at: null }
     ];
     const dates = sort => Array.from(timelineHeadings(cards, sort, format), ([id, heading]) => [id, heading.label]);

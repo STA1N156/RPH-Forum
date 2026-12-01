@@ -70,6 +70,40 @@ test('the public release timeline paginates file replacements in timestamp order
     assert.equal((await page({ sort: 'updated', q: 'note-' })).count, 80);
 });
 
+test('public new arrivals are paged by first approval, including late debuts and reviewed revisions', async t => {
+    const { db, base, password } = await startForum(t);
+    const insert = db.prepare('INSERT INTO character_cards(id,name,created_at,review_status,reviewed_at) VALUES (?,?,?,?,?)');
+    insert.run('late-debut', 'Late debut', '2020-01-01', 'pending', null);
+    insert.run('returning', 'Returning', '2020-05-01', 'pending', null);
+    insert.run('legacy', 'Legacy', '2020-06-01', 'approved', '2020-06-02');
+    db.prepare("INSERT INTO recommendation_publications(card_id,first_at) VALUES ('returning',unixepoch('2020-05-02'))").run();
+
+    const login = await fetch(base + '/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password })
+    });
+    assert.equal(login.status, 200);
+    const headers = { 'Content-Type': 'application/json', origin: base, cookie: login.headers.get('set-cookie').split(';')[0] };
+    for (const id of ['late-debut', 'returning']) {
+        const approval = await fetch(base + '/api/admin/cards/' + id + '/review', {
+            method: 'PUT', headers, body: JSON.stringify({ status: 'approved' })
+        });
+        assert.equal(approval.status, 200, await approval.text());
+    }
+
+    async function page(offset) {
+        const response = await fetch(base + '/api/cards?zone=reviewed&sort=newest&limit=2&offset=' + offset);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('X-Total-Count'), '3');
+        return response.json();
+    }
+    const first = await page(0), second = await page(2);
+    assert.deepEqual(first.map(card => card.id), ['late-debut', 'legacy']);
+    assert.deepEqual(second.map(card => card.id), ['returning']);
+    assert.equal(Date.parse(first[0].first_approved_at), Math.floor(Date.parse(first[0].reviewed_at) / 1000) * 1000);
+    assert.equal(Date.parse(first[1].first_approved_at || first[1].created_at), Date.parse('2020-06-01'));
+    assert.equal(Date.parse(second[0].first_approved_at), Date.parse('2020-05-02'));
+});
+
 async function adminCardEditor(base, password) {
     const login = await fetch(base + '/api/auth/login', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password })
