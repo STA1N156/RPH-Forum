@@ -982,6 +982,26 @@ function initDatabase() {
         DELETE FROM card_publication_slots WHERE card_id = OLD.id AND approved = 0;
     END`);
 
+    // The column and grandfathered accounts commit together. Later restarts never
+    // infer a player's role from activity that occurred after this migration.
+    db.transaction(() => {
+        if (db.pragma('table_info(users)').some(column => column.name === 'is_certified_author')) return;
+        const hasPublications = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='recommendation_publications'").get();
+        db.exec(`
+            ALTER TABLE users ADD COLUMN is_certified_author INTEGER NOT NULL DEFAULT 0 CHECK (is_certified_author IN (0, 1));
+            UPDATE users SET is_certified_author = 1 WHERE id IN (
+                SELECT uploader_user_id FROM character_cards
+                UNION ALL SELECT user_id FROM card_publication_slots
+                UNION ALL SELECT user_id FROM card_submissions
+                UNION ALL SELECT actor_user_id FROM user_notifications
+                    WHERE type IN ('card_new', 'card_update') AND card_id IS NOT NULL
+                UNION ALL SELECT user_id FROM operation_logs WHERE user_type = 'user' AND target_type = 'card'
+                    AND target_id IS NOT NULL AND action IN ('upload', 'upload_pending', 'edit', 'delete')
+                ${hasPublications ? 'UNION ALL SELECT author_id FROM recommendation_publications' : ''}
+            );
+        `);
+    }).immediate();
+
     // Seed internal admin user. Login only checks ADMIN_PASSWORD.
     const adminUsername = 'admin';
     if (process.env.NODE_ENV === 'production' && (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD === '123456')) {

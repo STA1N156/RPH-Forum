@@ -1,6 +1,5 @@
 /* Independent home shelves share the active catalog filters. */
 const DiscoveryFront = (() => {
-    const arrivalGroupSize = 6;
     const updateShelfSize = 8;
 
     function catalogTime(value) {
@@ -121,9 +120,10 @@ const DiscoveryFront = (() => {
         });
     }
 
-    function use({ query, scope, seed, ranked, readPage, canRead, total, arrivalImage }) {
+    function use({ query, scope, seed, ranked, readPage, canRead, total, arrivalImage, compactArrivals }) {
         const { ref, computed, watch, reactive } = Vue;
         const revision = ref(0);
+        const arrivalPageSize = computed(() => compactArrivals?.value ? 12 : 6);
         const arrivalPage = ref(0);
         const requestedArrivalPage = ref(0);
         const arrivalDirection = ref(0);
@@ -143,23 +143,23 @@ const DiscoveryFront = (() => {
             return { signal: controller.signal, current: () => current, finish: () => clearTimeout(timer) };
         }
 
-        watch([query, scope, revision], () => {
+        watch([query, scope, revision, arrivalPageSize], () => {
             arrivalRows.value = [];
             arrivalPage.value = 0;
             requestedArrivalPage.value = 0;
             arrivalDirection.value = 0;
             arrivalTotal.value = null;
         });
-        watch([query, scope, revision, requestedArrivalPage, arrivalRetry], async ([filters, , , page], _, onCleanup) => {
+        watch([query, scope, revision, requestedArrivalPage, arrivalPageSize, arrivalRetry], async ([filters, , , page, size], _, onCleanup) => {
             arrivalState.value = 'loading';
             if (!filters) return;
             const req = request(onCleanup);
             try {
-                const { items, total } = await readPage(filters, { sort: 'newest', limit: arrivalGroupSize, offset: arrivalGroupSize * page }, req.signal);
+                const { items, total } = await readPage(filters, { sort: 'newest', limit: size, offset: size * page }, req.signal);
                 if (!req.current()) return;
                 arrivalTotal.value = total;
-                if (page && page * arrivalGroupSize >= total) {
-                    requestedArrivalPage.value = Math.max(0, Math.ceil(total / arrivalGroupSize) - 1);
+                if (page && page * size >= total) {
+                    requestedArrivalPage.value = Math.max(0, Math.ceil(total / size) - 1);
                     return;
                 }
                 const direction = Math.sign(page - arrivalPage.value);
@@ -184,19 +184,19 @@ const DiscoveryFront = (() => {
 
         function turnArrivals(step) {
             const target = arrivalPage.value + step;
-            if (target < 0 || target * arrivalGroupSize >= arrivalTotal.value) return;
+            if (target < 0 || target * arrivalPageSize.value >= arrivalTotal.value) return;
             if (target !== requestedArrivalPage.value) requestedArrivalPage.value = target;
             else if (arrivalState.value === 'error') arrivalRetry.value++;
         }
 
-        watch([query, scope, revision, updateRetry], async ([filters], _, onCleanup) => {
+        watch([query, scope, revision, arrivalPageSize, updateRetry], async ([filters, , , size], _, onCleanup) => {
             updateRows.value = [];
             updateState.value = filters ? 'loading' : 'idle';
             if (!filters) return;
             const req = request(onCleanup);
             // Allow for every visible arrival to overlap with the release page.
             try {
-                const { items } = await readPage(filters, { sort: 'releases', excerpt: 'expanded', limit: updateShelfSize + arrivalGroupSize, offset: 0 }, req.signal);
+                const { items } = await readPage(filters, { sort: 'releases', excerpt: 'expanded', limit: updateShelfSize + size, offset: 0 }, req.signal);
                 if (!req.current()) return;
                 updateRows.value = items.filter(card => card.id != null && card.review_status === 'approved' && canRead(card));
                 updateState.value = 'ready';
@@ -332,7 +332,7 @@ const DiscoveryFront = (() => {
         return reactive({
             interests,
             updates, updateShelfSize, updateState, retryUpdates: () => { updateRetry.value++; },
-            arrivals, arrivalState, arrivalPage, arrivalDirection, hasMore: computed(() => (arrivalPage.value + 1) * arrivalGroupSize < arrivalTotal.value),
+            arrivals, arrivalState, arrivalPage, arrivalPageSize, arrivalDirection, hasMore: computed(() => (arrivalPage.value + 1) * arrivalPageSize.value < arrivalTotal.value),
             retryArrivals: () => { arrivalRetry.value++; }, refresh: () => { revision.value++; },
             turnArrivals,
             randomCards, randomState, randomBatch, canShuffle, shuffleRandom, retryRandom

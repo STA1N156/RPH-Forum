@@ -336,13 +336,17 @@
                         </button>
                         <!-- Dropdown -->
                         <div v-if="showUserMenu" class="user-menu absolute right-0 top-full mt-2 bg-white z-50 animate-scale-in">
+                            <p class="account-role">{{ canModerate ? (isAdmin ? '管理员' : '审核员') : isCertifiedAuthor ? '认证作者' : '玩家' }}</p>
                             <button v-if="canModerate" @click="openQuotaInbox" class="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">补档申请审核</button>
-                            <button @click="canModerate && (contentSection = 'all'); currentTab = 'mine'; showUserMenu = false" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
+                            <button v-if="canModerate || isCertifiedAuthor" @click="contentSection = 'all'; currentTab = 'mine'; showUserMenu = false" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
                                 <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
                                 {{ canModerate ? '审核队列' : '我的卡片' }}
                             </button>
                             <button @click="openFavorites" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
                                 <span aria-hidden="true">☆</span> 我的收藏
+                            </button>
+                            <button v-if="contentSection === 'uitemplates' && !canModerate" @click="currentTab = 'mine'; showUserMenu = false" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
+                                <span aria-hidden="true">▤</span> 我的 UI 模板
                             </button>
                             <button @click="openNewApiModal" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
                                 <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V6m0 10v2m-7-6a7 7 0 1114 0 7 7 0 01-14 0z"/></svg>
@@ -426,7 +430,7 @@
         <typhon-cup v-if="cupOpen" @leave="cupOpen = false"></typhon-cup>
         <!-- Main Content -->
         <main v-else :inert="Boolean(selectedCard)" :class="{ 'discovery-home': isDiscoveryList, 'author-catalog': currentTab === 'author', 'plaza-home': currentTab === 'all' }" class="site-main flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full">
-            <h1 v-if="currentTab === 'mine'" class="sr-only">{{ canModerate ? '审核队列' : '我的卡片' }}</h1>
+            <h1 v-if="currentTab === 'mine'" class="sr-only">{{ canModerate ? '审核队列' : contentSection === 'uitemplates' ? '我的 UI 模板' : '我的卡片' }}</h1>
             <details ref="archiveInbox" id="archive-inbox" v-if="currentTab === 'mine' && canModerate && contentSection === 'all'" class="quota-inbox" @toggle="$event.currentTarget.open && loadQuotaInbox()">
                 <summary>补档申请审核</summary>
                 <button type="button" @click="loadQuotaInbox" :disabled="inboxLoading">刷新申请</button>
@@ -574,7 +578,7 @@
             <div class="catalog-navigation">
             <div class="catalog-tabs mb-4 animate-fade-in">
                 <div role="group" aria-label="作品类型" v-active-underline="contentSection" class="flex items-center gap-2 overflow-x-auto no-scrollbar">
-                    <button @click="contentSection = 'all'" :aria-pressed="contentSection === 'all'"
+                    <button v-if="currentTab !== 'mine' || canModerate || isCertifiedAuthor" @click="contentSection = 'all'" :aria-pressed="contentSection === 'all'"
                             class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 flex-shrink-0"
                             :class="contentSection === 'all'
                                 ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-100'
@@ -739,7 +743,7 @@
                             <button type="button" class="shelf-all arrival-all" ref="arrivalAll" aria-label="查看全部新作" @click="openCatalogSort('newest')">查看全部 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
                         </div>
                     </header>
-                    <ol v-if="front.arrivals.length" :key="'arrivals-' + front.arrivalPage" class="arrival-list" data-byline-shelf="arrivals" :data-shelf-turn="front.arrivalDirection || undefined" :aria-busy="front.arrivalState === 'loading'" id="arrival-list" ref="arrivalRail" :start="front.arrivalPage * 6 + 1">
+                    <ol v-if="front.arrivals.length" :key="'arrivals-' + front.arrivalPage" class="arrival-list" data-byline-shelf="arrivals" :data-shelf-turn="front.arrivalDirection || undefined" :aria-busy="front.arrivalState === 'loading'" id="arrival-list" ref="arrivalRail" :start="front.arrivalPage * front.arrivalPageSize + 1">
                         <li v-for="card in front.arrivals" :key="card.id" v-recommendation-impression="card"
                             v-shelf-enter="'arrival'" v-cover-tone="!isFrontLocked(card) && card.thumbnail_url">
                             <a class="arrival-item" :title="isFrontLocked(card) ? '查看分级作品' : card.name" :href="'/card/' + encodeURIComponent(card.id)" @click.exact.prevent="openFrontCard(card, $event.currentTarget)">
@@ -764,9 +768,8 @@
                             </div>
                         </li>
                     </ol>
-                    <!-- 加载中先放 6 个同尺寸的占位，数据到了原地替换，下面的区块不会被推下去 -->
                     <ol v-else-if="front.arrivalState === 'loading'" class="arrival-list arrival-pending" role="status" aria-label="正在加载新作">
-                        <li v-for="n in 6" :key="n" aria-hidden="true"><span class="arrival-thumb skeleton-block"></span><span class="pending-copy"><span class="skeleton-block"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></span></li>
+                        <li v-for="n in front.arrivalPageSize" :key="n" aria-hidden="true"><span class="arrival-thumb skeleton-block"></span><span class="pending-copy"><span class="skeleton-block"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></span></li>
                     </ol>
                     <div v-if="front.arrivalState === 'error' || (!front.arrivals.length && front.arrivalState !== 'loading')" class="front-state" role="status">
                         <template v-if="front.arrivalState === 'error'">新作加载失败 <button type="button" @click="$refs.arrivalAll.focus({ preventScroll: true }); front.retryArrivals()">重试</button></template>
@@ -1406,18 +1409,31 @@
         </div>
 
         <!-- Upload Modal -->
-        <div v-if="showUploadModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-            <div class="modal-panel bg-white rounded-[2rem] w-full max-w-md shadow-2xl transform transition-all scale-100 flex flex-col max-h-[90vh] overflow-hidden">
+        <dialog v-if="showUploadModal" ref="uploadDialog" class="author-upload-dialog" :class="{ 'is-reading': contentSection !== 'uitemplates' && uploadStep !== 'file' }"
+                aria-labelledby="author-upload-title" @cancel.prevent="closeUpload">
+            <div class="modal-panel bg-white rounded-[2rem] w-full max-w-md shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
                 <div class="modal-head border-b flex justify-between items-center flex-shrink-0">
-                    <h3 class="text-xl font-bold text-gray-800 flex items-center">
-                        <svg class="w-6 h-6 mr-2 text-primary-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
-                        {{ contentSection === 'uitemplates' ? '上传UI模板' : '上传角色卡' }}
-                    </h3>
-                    <button @click="showUploadModal = false" class="modal-close">
+                    <h2 ref="uploadTitle" id="author-upload-title" tabindex="-1">{{ contentSection === 'uitemplates' ? '上传 UI 模板' : uploadStep === 'rules' ? '角色卡上传须知' : uploadStep === 'quiz' ? '作者认证' : '上传角色卡' }}</h2>
+                    <button type="button" @click="closeUpload" class="modal-close" aria-label="关闭上传窗口">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
                 </div>
                 <div class="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex flex-col h-full">
+                    <template v-if="contentSection !== 'uitemplates' && uploadStep !== 'file'">
+                        <p v-if="cardPauseNotice" class="author-quiz-error" role="status">{{ cardPauseNotice }}</p>
+                        <template v-if="uploadStep === 'rules'">
+                            <author-upload-rules></author-upload-rules>
+                            <div class="author-upload-actions">
+                                <button type="button" @click="closeUpload">取消</button>
+                                <button type="button" class="btn-primary" :disabled="!authorRulesState.ready || !!cardPauseNotice" @click="continueUpload">
+                                    {{ !isLoggedIn && !isAdmin ? '已阅读，登录后继续' : needsCertification ? '已阅读，开始答题' : '已阅读，继续上传' }}
+                                </button>
+                            </div>
+                        </template>
+                        <author-upload-gate v-else :endpoint="certificationEndpoint" :auth-headers="userAuthHeaders" :paused="!!cardPauseNotice"
+                            @back="uploadStep = 'rules'" @certified="finishCertification" @next="continueUpload"></author-upload-gate>
+                    </template>
+                    <template v-else>
                     <div v-if="contentSection !== 'uitemplates' && isLoggedIn" class="submission-quota" aria-live="polite">
                         <div><strong>本周已用新卡名额</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
                         <p v-if="submissionQuota?.pending != null && submissionQuota?.approved != null">待审占用 {{ submissionQuota.pending }} 张 · 已过审 {{ submissionQuota.approved }} 张<template v-if="submissionQuota.extra"> · 含 {{ submissionQuota.extra }} 张补档名额</template></p>
@@ -1490,20 +1506,21 @@
                     </div>
 
                     <div v-else-if="quotaFull || cardPauseNotice" class="quota-full-action">
-                        <button @click="showUploadModal = false; currentTab = 'mine'">查看我的作品</button>
+                        <button @click="closeUpload(); currentTab = 'mine'">查看我的作品</button>
                     </div>
-                    <div v-else-if="!uploadingCard"
-                         @click="$refs.fileInput.click()"
+                    <template v-else-if="!uploadingCard">
+                        <button type="button" @click="$refs.fileInput.click()"
                          class="upload-drop border-2 border-dashed p-8 sm:p-12 text-center cursor-pointer group relative overflow-hidden flex-1 flex flex-col items-center justify-center min-h-[300px]">
-                        <div class="relative z-10">
-                            <div class="w-16 h-16 sm:w-20 sm:h-20 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4 sm:mb-6 group-hover:bg-primary-100 group-hover:text-primary-600 transition-all transform group-hover:scale-110 group-hover:rotate-3">
+                        <span class="relative z-10 flex flex-col items-center">
+                            <span class="w-16 h-16 sm:w-20 sm:h-20 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4 sm:mb-6 group-hover:bg-primary-100 group-hover:text-primary-600 transition-all transform group-hover:scale-110 group-hover:rotate-3">
                                 <svg class="w-8 h-8 sm:w-10 sm:h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path></svg>
-                            </div>
-                            <p class="text-base sm:text-lg font-bold text-gray-700">点击上传角色卡</p>
-                            <p class="text-xs sm:text-sm text-gray-400 mt-2">支持 .png 或 .json 格式</p>
-                        </div>
+                            </span>
+                            <span class="text-base sm:text-lg font-bold text-gray-700">点击上传角色卡</span>
+                            <span class="text-xs sm:text-sm text-gray-400 mt-2">支持 .png 或 .json 格式</span>
+                        </span>
+                        </button>
                         <input type="file" ref="fileInput" accept=".png,.json" @change="handleFileSelect" class="hidden">
-                    </div>
+                    </template>
 
                     <div v-else class="flex flex-col h-full animate-slide-up">
                         <!-- Compact Preview -->
@@ -1535,9 +1552,10 @@
                             <button @click="uploadingCard = null" :disabled="isUploading" class="w-full text-gray-400 text-sm font-bold py-2 hover:text-gray-600 transition-colors">重新选择文件</button>
                         </div>
                     </div>
+                    </template>
                 </div>
             </div>
-        </div>
+        </dialog>
 
         <!-- Edit UI Template Modal -->
         <div v-if="showTemplateEditModal && editingTemplate" class="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
@@ -2641,8 +2659,38 @@
             </div>`
         };
 
+        function uploadComponent(src) {
+            let attempt = 0;
+            const state = reactive({ ready: false, retry: null });
+            const component = Vue.defineAsyncComponent({
+                async loader() {
+                    const url = new URL(src, location.href);
+                    // Browsers remember failed module loads by URL, including transient network failures.
+                    if (attempt++) url.searchParams.set('retry', String(attempt));
+                    const { default: component } = await import(url.href);
+                    state.ready = true;
+                    return component;
+                },
+                delay: 0,
+                loadingComponent: {
+                    setup: () => ({ state }),
+                    template: `<p role="status" class="author-module-status">
+                        <template v-if="state.retry">暂时无法加载。<button type="button" @click="state.retry()">重试</button></template>
+                        <template v-else>正在加载…</template>
+                    </p>`
+                },
+                onError(error, retry) {
+                    state.retry = () => { state.retry = null; retry(); };
+                }
+            });
+            return { state, component };
+        }
+        const authorRules = uploadComponent('/author-upload-rules.js');
         const app = createApp({
-            components: { WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, TyphonCup, RejectionHistory, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
+            components: {
+                AuthorUploadRules: authorRules.component,
+                AuthorUploadGate: uploadComponent('/author-upload-gate.js').component,
+                WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, TyphonCup, RejectionHistory, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
             setup() {
                 const defaultAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==';
                 
@@ -2895,6 +2943,11 @@
                 let announcementCountdownVersion = '';
                 const downloadCredits = computed(() => currentUser.value ? currentUser.value.download_credits : parseInt(safeStorage.getItem('download_credits') || '0'));
                 const showUploadModal = ref(false);
+                const uploadDialog = ref(null);
+                const uploadTitle = ref(null);
+                const uploadStep = ref('rules');
+                let uploadOrigin;
+                let resumeCardAfterLogin = false;
                 const showEditModal = ref(false);
                 const showSearchModal = ref(false);
                 const searchInput = ref(null);
@@ -3075,6 +3128,8 @@
                 const currentUser = ref(null);
                 const isLoggedIn = computed(() => !!currentUser.value);
                 const canModerate = computed(() => isAdmin.value || Boolean(currentUser.value?.is_moderator));
+                const isCertifiedAuthor = computed(() => Boolean(currentUser.value?.is_certified_author));
+                const needsCertification = computed(() => isLoggedIn.value && !isCertifiedAuthor.value);
                 const requiresEmailBinding = computed(() => Boolean(currentUser.value?.requires_email_binding));
                 const showUserAuthModal = ref(false);
                 const userAuthMode = ref('login'); // 'login', 'register', or 'forgot'
@@ -5276,18 +5331,61 @@
                     } catch (err) { showToast(err.message || '审核失败', 'error'); }
                     finally { row.busy = false; loadQuotaInbox(); }
                 };
-                const handleUploadClick = () => {
+                const certificationEndpoint = API_BASE + '/api/user/author-certification';
+                const closeUpload = () => { showUploadModal.value = false; };
+                const continueUpload = () => {
+                    if (!authorRules.state.ready || cardPauseNotice.value) return;
                     if (!isLoggedIn.value && !isAdmin.value) {
-                        showUserAuthModal.value = true;
+                        resumeCardAfterLogin = true;
+                        closeUpload();
                         userAuthMode.value = 'login';
-                        showToast(contentSection.value === 'uitemplates' ? '请先登录后再上传UI模板' : '请先登录后再上传角色卡', 'warning');
+                        showUserAuthModal.value = true;
                         return;
                     }
+                    uploadStep.value = needsCertification.value ? 'quiz' : 'file';
+                };
+                const finishCertification = () => {
+                    if (!showUploadModal.value || uploadStep.value !== 'quiz' || !currentUser.value) return;
+                    currentUser.value = { ...currentUser.value, is_certified_author: true };
+                };
+                const handleUploadClick = event => {
+                    if (showUploadModal.value) return;
+                    uploadOrigin = event?.currentTarget || document.activeElement;
                     if (contentSection.value === 'uitemplates') {
+                        if (!isLoggedIn.value && !isAdmin.value) {
+                            userAuthMode.value = 'login';
+                            showUserAuthModal.value = true;
+                            return;
+                        }
                         uploadingTemplate.value = null;
+                        uploadStep.value = 'file';
+                    } else {
+                        uploadingCard.value = null;
+                        uploadStep.value = 'rules';
                     }
                     showUploadModal.value = true;
                 };
+                watch([showUploadModal, uploadStep], async ([open], [wasOpen]) => {
+                    if (open) {
+                        await nextTick();
+                        const dialog = uploadDialog.value;
+                        if (!dialog) return;
+                        if (!dialog.open) dialog.showModal();
+                        dialog.querySelector('.custom-scrollbar').scrollTop = 0;
+                        uploadTitle.value?.focus({ preventScroll: true });
+                    } else if (wasOpen && !resumeCardAfterLogin) {
+                        await nextTick();
+                        if (uploadOrigin?.isConnected) uploadOrigin.focus({ preventScroll: true });
+                    }
+                });
+                watch([showUserAuthModal, showEmailBindModal, isLoggedIn], ([auth, bind, loggedIn]) => {
+                    if (!resumeCardAfterLogin || auth || bind) return;
+                    resumeCardAfterLogin = false;
+                    if (loggedIn && contentSection.value !== 'uitemplates') {
+                        continueUpload();
+                        showUploadModal.value = true;
+                    } else if (uploadOrigin?.isConnected) uploadOrigin.focus({ preventScroll: true });
+                });
 
                 const confirmTemplateUpload = async () => {
                     if (!uploadingTemplate.value || isUploadingTemplate.value) return;
@@ -5485,7 +5583,7 @@
                     return { headers, body: JSON.stringify(metadata) };
                 };
                 const confirmUpload = async () => {
-                    if (!uploadingCard.value || isUploading.value || cardPauseNotice.value) return;
+                    if (!uploadingCard.value || isUploading.value || uploadStep.value !== 'file' || needsCertification.value || cardPauseNotice.value || quotaFull.value) return;
                     const token = quotaToken.value;
                     isUploading.value = true;
                     try {
@@ -6653,8 +6751,12 @@
                 // ============== Edit Card ==============
                 const editingCard = ref(null);
                 const isEditUploading = ref(false);
+                watch([userToken, isAdmin], () => {
+                    if (showUploadModal.value) closeUpload();
+                }, { flush: 'sync' });
                 watch(() => currentUser.value?.id, (id, previous) => {
                     if (!previous || id === previous) return;
+                    if (currentTab.value === 'mine' && !canModerate.value && (!id || (!isCertifiedAuthor.value && contentSection.value !== 'uitemplates'))) currentTab.value = 'all';
                     showEditModal.value = false;
                     editingCard.value = null;
                     if (contentSection.value !== 'uitemplates') {
@@ -7189,6 +7291,7 @@
                 };
                 const front = DiscoveryFront.use({
                     arrivalImage,
+                    compactArrivals: computed(() => windowWidth.value <= 767),
                     total: cardCatalogTotal,
                     ranked: editionRanked, seed: discoverySeed,
                     scope: viewerScope,
@@ -7458,7 +7561,8 @@
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
                     TIP_PRESETS, tipsEnabled, canTipAuthor, showTipModal, danmakuItems, removeDanmaku, tipCookies, tipMessage, tipCookiesValid, tipSubmitting, openTipModal, submitTip, receivedTips, authorHueStyle, formatJoinDate, isSelf, followBusy, toggleFollow, pickAvatar, loading, searchQuery, selectedTag, clearCardFilters, pagedCards, defaultAvatar,
-                    cupOpen, enterCup, showUploadModal, showSearchModal, searchTrigger, searchInput, openSearch, closeSearch,
+                    cupOpen, enterCup, showUploadModal, uploadDialog, uploadTitle, uploadStep, closeUpload, continueUpload, finishCertification,
+                    isCertifiedAuthor, needsCertification, certificationEndpoint, userAuthHeaders, authorRulesState: authorRules.state, showSearchModal, searchTrigger, searchInput, openSearch, closeSearch,
                     searchDraft, searchMode, setSearchMode, searchPlaceholder, publicAuthors: authorLookup.result, submitWorkSearch, onSearchEnter, showUserMenu, uploadingCard, uploadingTemplate, isUploading, isUploadingTemplate,
                     editingTemplate, showTemplateEditModal, isTemplateEditSaving, startEditTemplate, handleEditTemplateFileSelect, confirmEditTemplate,
                     selectedTemplate, selectedTemplateLoading, selectedTemplatePreviewItems, openTemplateDetail, closeTemplateDetail,

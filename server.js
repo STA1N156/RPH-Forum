@@ -196,8 +196,6 @@ app.use(helmet({
     frameguard: false // Allow embedding in iframe from other sites
 }));
 app.use(compression());
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use(cookieParser());
 app.use('/api', (req, res, next) => {
     if (!req.cookies?.[ADMIN_AUTH_COOKIE] || ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
@@ -345,13 +343,19 @@ app.use((req, res, next) => {
     next();
 });
 
+// Authorize new submissions before accepting either a JSON card or a PNG form.
+const readJsonBody = express.json({ limit: '50mb' });
+const readFormBody = express.urlencoded({ extended: true, limit: '50mb' });
+app.post('/api/cards', requireUserOrAdmin, requireCardSubmissionAccess, readJsonBody, readFormBody, readCardSubmission, createCharacterCard);
+app.use(readJsonBody, readFormBody);
+
 const htmlAssetCache = new Map();
 const publicAssetCache = new Map();
 const CACHED_PUBLIC_ASSETS = new Set([
     'app.css', 'modern.css', 'theme.js', 'card-list-copy.js', 'discovery-history.js', 'discovery-front.js',
     'vue.global.js', 'marked.min.js', 'purify.min.js',
     'plaza-discovery.css',
-    'card-cover-tone.js', 'shelf-entrance.js'
+    'card-cover-tone.js', 'shelf-entrance.js', 'author-upload-gate.js', 'author-upload-rules.js'
 ]);
 
 // Precompressed copies; Brotli comes out about a fifth smaller than gzip on these text files.
@@ -606,7 +610,7 @@ function validateAdminTokenPayload(decoded) {
 
 function validateUserTokenPayload(decoded) {
     if (!decoded || decoded.role !== 'user') return null;
-    const user = db.prepare('SELECT id, username, email, email_verified, download_credits, token_version, is_moderator, is_banned, ban_reason, comment_email_notifications FROM users WHERE id = ?').get(decoded.id);
+    const user = db.prepare('SELECT id, username, email, email_verified, download_credits, token_version, is_moderator, is_certified_author, is_banned, ban_reason, comment_email_notifications FROM users WHERE id = ?').get(decoded.id);
     if (!user || user.username !== decoded.username || Number(user.token_version || 0) !== Number(decoded.token_version || 0)) {
         return null;
     }
@@ -621,6 +625,7 @@ function validateUserTokenPayload(decoded) {
         email: user.email || '',
         email_verified: Number(user.email_verified || 0),
         is_moderator: Number(user.is_moderator || 0),
+        is_certified_author: user.is_certified_author === 1,
         comment_email_notifications: Number(user.comment_email_notifications || 0),
         role: 'user',
         token_version: user.token_version || 0
@@ -1399,6 +1404,15 @@ function verifyEmailCode({ email, purpose, userId, code }) {
     return { ok: true };
 }
 
+function getAccountProfile(userId) {
+    return db.prepare(`
+        SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies,
+               comment_email_notifications, download_credits, token_version, is_moderator, is_certified_author,
+               created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at
+        FROM users WHERE id = ?
+    `).get(userId);
+}
+
 function buildUserResponse(user) {
     return {
         id: user.id,
@@ -1415,6 +1429,7 @@ function buildUserResponse(user) {
         avatar_updated_at: user.avatar_updated_at || null,
         username_changed_at: user.username_changed_at || null,
         is_moderator: Number(user.is_moderator || 0),
+        is_certified_author: user.is_certified_author === 1,
         is_banned: user.is_banned || 0,
         ban_reason: user.ban_reason || null
     };
@@ -2278,7 +2293,7 @@ app.post('/api/user/register', async (req, res) => {
             'INSERT INTO users (username, email, email_verified, password_hash, download_credits, comment_email_notifications, last_login) VALUES (?, ?, 1, ?, ?, 1, ?)'
         ).run(normalizedUsername, email, hash, REGISTRATION_DOWNLOAD_CREDITS, now);
 
-        const user = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, token_version, is_moderator, created_at FROM users WHERE id = ?').get(result.lastInsertRowid);
+        const user = getAccountProfile(result.lastInsertRowid);
         logOperation({ userType: 'user', userId: user.id, username: user.username, action: 'register', targetType: 'user', targetId: String(user.id), ip: getRequestIp(req) });
         const token = generateUserToken(user, res);
         res.json({ token, user: buildUserResponse(user) });
@@ -2332,11 +2347,68 @@ app.get('/api/user/me', authenticateUserAllowUnbound, (req, res) => {
     setCardAssetCookie(res, getBearerToken(req));
     res.set('Cache-Control', 'no-store');
     markPerf(req, 'user-me-start', { userId: req.user.id });
-    const user = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, is_moderator, created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at FROM users WHERE id = ?').get(req.user.id);
+    const user = getAccountProfile(req.user.id);
     markPerf(req, 'user-me-db-read', { found: Boolean(user) });
     if (!user) return res.status(404).json({ error: '用户不存在' });
     res.json({ user: buildUserResponse(user) });
     markPerf(req, 'user-me-response-json');
+});
+
+const authorQuestions = [
+    {
+        id: 'attribution', topic: '开源与署名',
+        prompt: '参考了别人的技术或世界书骨架，投稿时要注明什么？',
+        options: ['参考的作者和作品', '只写自己的名字'],
+        answer: 0, hint: '广场鼓励开源交流，请写清参考了谁的哪部作品。搬运他人作品还需获得授权。'
+    },
+    {
+        id: 'story', topic: '角色卡与小说',
+        prompt: '只有小说正文、玩家只能按章阅读的作品，可以当作角色卡投稿吗？',
+        options: ['可以', '不可以'],
+        answer: 1, hint: '角色卡可以有完整剧情，也要给玩家留下参与的空间，让角色或世界回应玩家的行动。'
+    },
+    {
+        id: 'worldbook', topic: '世界书关键词',
+        prompt: '生成回复前，系统会在哪里查找世界书的关键词？',
+        options: ['角色卡的标题和简介里', '最近的聊天消息里'],
+        answer: 1, hint: '关键词是条目的触发词。系统会在设定的扫描范围内，查找玩家和角色说过的话。'
+    },
+    {
+        id: 'recursion', topic: '条目触发',
+        prompt: '一个世界书条目的正文，能在同一轮里触发其他条目吗？',
+        options: ['能', '不能'],
+        answer: 1, hint: 'RP-Hub 没有递归触发。同一轮里，每个关键词条目都单独匹配聊天内容。'
+    },
+    {
+        id: 'status_ui', topic: '正则 UI 和变量 UI',
+        prompt: '正则 UI 和变量 UI 都能做角色状态栏吗？',
+        options: ['都能', '只有变量 UI 能'],
+        answer: 0, hint: '显示正则可以把消息里匹配到的文字排成状态栏。变量 UI 可以读取已记录的变量值来显示。'
+    },
+    {
+        id: 'ui_snapshot', topic: '面板快照',
+        prompt: '为什么每楼的变量面板要尽量精简？',
+        options: ['每楼都要把当时的面板存进聊天记录', '面板的大小决定了世界书能触发多少条'],
+        answer: 0, hint: '回复上下方的变量面板会随该楼保存快照。每楼的内容越多，长聊后的存档就越大。'
+    }
+];
+
+app.get('/api/user/author-certification', authenticateUser, (req, res) => {
+    const certified = req.user.is_certified_author;
+    const questions = certified ? [] : authorQuestions.map(({ id, topic, prompt, options, hint }) => ({ id, topic, prompt, options, hint }));
+    res.set('Cache-Control', 'no-store').json({ certified, questions });
+});
+
+app.post('/api/user/author-certification', authenticateUser, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const answers = req.body?.answers;
+    const results = authorQuestions.map(({ id, answer }) => ({ id, correct: answers?.[id] === answer, correctAnswer: answer }));
+    const incorrect = results.filter(result => !result.correct).map(result => result.id);
+    if (incorrect.length) {
+        return res.status(422).json({ certified: !!req.user.is_certified_author, error: '请修改错题后再次提交。', incorrect, results });
+    }
+    db.prepare('UPDATE users SET is_certified_author = 1 WHERE id = ? AND is_certified_author = 0').run(req.user.id);
+    res.json({ certified: true, results });
 });
 
 app.post('/api/user/logout', (req, res) => {
@@ -2367,7 +2439,7 @@ app.put('/api/user/preferences', authenticateUser, (req, res) => {
             || req.body.comment_email_notifications === 'true';
         db.prepare('UPDATE users SET comment_email_notifications = ? WHERE id = ?')
             .run(commentEmailNotifications ? 1 : 0, req.user.id);
-        const user = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, token_version, is_moderator, created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at FROM users WHERE id = ?').get(req.user.id);
+        const user = getAccountProfile(req.user.id);
         logOperation({
             userType: 'user',
             userId: req.user.id,
@@ -2409,7 +2481,7 @@ app.put('/api/user/username', authenticateUser, (req, res) => {
             ip: getRequestIp(req),
             details: { from: current.username, to: username }
         });
-        const user = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, token_version, is_moderator, created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at FROM users WHERE id = ?').get(req.user.id);
+        const user = getAccountProfile(req.user.id);
         // Login tokens carry the name, so this device gets a fresh one; sessions elsewhere end.
         res.json({ success: true, token: generateUserToken(user, res), user: buildUserResponse(user) });
     } catch (err) {
@@ -2502,7 +2574,7 @@ app.post('/api/user/bind-email', authenticateUserAllowUnbound, (req, res) => {
         if (!codeCheck.ok) return res.status(400).json({ error: codeCheck.error });
 
         db.prepare('UPDATE users SET email = ?, email_verified = 1, token_version = token_version + 1 WHERE id = ?').run(email, req.user.id);
-        const updated = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, token_version, is_moderator, created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at FROM users WHERE id = ?').get(req.user.id);
+        const updated = getAccountProfile(req.user.id);
         logOperation({ userType: 'user', userId: req.user.id, username: req.user.username, action: 'bind_email', targetType: 'user', targetId: String(req.user.id), ip: getRequestIp(req), details: { email: maskEmail(email) } });
         const token = generateUserToken(updated, res);
         res.json({ success: true, token, user: buildUserResponse(updated) });
@@ -2572,7 +2644,7 @@ app.put('/api/user/newapi/bind', authenticateUser, async (req, res) => {
         });
         assertNewApiAccountOwner(userInfo, req.user);
         db.prepare('UPDATE users SET newapi_user_id = ? WHERE id = ?').run(rawId, req.user.id);
-        const user = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, token_version, is_moderator, created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at FROM users WHERE id = ?').get(req.user.id);
+        const user = getAccountProfile(req.user.id);
         logOperation({
             userType: 'user',
             userId: req.user.id,
@@ -2595,11 +2667,11 @@ app.delete('/api/user/newapi/bind', authenticateUser, (req, res) => {
     try {
         const current = db.prepare('SELECT newapi_user_id FROM users WHERE id = ?').get(req.user.id);
         if (!current?.newapi_user_id) {
-            const user = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, token_version, is_moderator, created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at FROM users WHERE id = ?').get(req.user.id);
+            const user = getAccountProfile(req.user.id);
             return res.json({ success: true, user: buildUserResponse(user), reward: getUserNewApiRewardStats(req.user.id) });
         }
         db.prepare("UPDATE users SET newapi_user_id = '' WHERE id = ?").run(req.user.id);
-        const user = db.prepare('SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies, comment_email_notifications, download_credits, token_version, is_moderator, created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at FROM users WHERE id = ?').get(req.user.id);
+        const user = getAccountProfile(req.user.id);
         logOperation({
             userType: 'user',
             userId: req.user.id,
@@ -5718,11 +5790,19 @@ function readCardSubmission(req, res, next) {
     });
 }
 
-app.post('/api/cards', requireUserOrAdmin, readCardSubmission, (req, res) => {
+function requireCardSubmissionAccess(req, res, next) {
+    if (req.admin) return next();
+    if (!req.user.is_certified_author) {
+        return res.status(403).json({ code: 'AUTHOR_CERTIFICATION_REQUIRED', error: '请先完成作者认证，再投稿角色卡。' });
+    }
+    const pause = cardSubmissionPause(req.user.id);
+    if (pause) return res.status(429).json(pause);
+    next();
+}
+
+function createCharacterCard(req, res) {
     try {
         const uploaderUserId = req.user?.id ?? null;
-        const pause = cardSubmissionPause(uploaderUserId);
-        if (pause) return res.status(429).json(pause);
         const { name, description, avatar_url, data, creator_notes } = req.body;
         const audience = parseCardAudience(req.body.audience) || 'general';
         if (!name) {
@@ -5839,7 +5919,7 @@ app.post('/api/cards', requireUserOrAdmin, readCardSubmission, (req, res) => {
         console.error('Create card error:', err);
         res.status(500).json({ error: '创建卡片失败' });
     }
-});
+}
 
 app.delete('/api/cards/:id', (req, res) => {
     const token = getRequestAuthToken(req);

@@ -58,9 +58,9 @@ async function startForum(t) {
     const passwordHash = bcrypt.hashSync(password, 4);
     async function account(username, email, isModerator = false) {
         const { lastInsertRowid: id } = db.prepare(`
-            INSERT INTO users (username, password_hash, email, email_verified, is_moderator)
-            VALUES (?, ?, ?, 1, ?)
-        `).run(username, passwordHash, email, Number(isModerator));
+            INSERT INTO users (username, password_hash, email, email_verified, is_moderator, is_certified_author)
+            VALUES (?, ?, ?, 1, ?, ?)
+        `).run(username, passwordHash, email, Number(isModerator), Number(!isModerator));
         const { token } = await request('POST', '/api/user/login', null, { username, password });
         return { id, token };
     }

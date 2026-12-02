@@ -186,7 +186,7 @@ test('a narrow arrival shelf requests visible covers first, warms a neighbor, an
     context.ResizeObserver = class { observe() {} disconnect() {} };
     t.after(() => { delete context.ResizeObserver; });
     const rail = Vue.shallowRef(null);
-    const rows = Array.from({ length: 6 }, (_, i) => card(i + 1));
+    const rows = Array.from({ length: 12 }, (_, i) => card(i + 1));
     const front = Vue.reactive({ arrivals: rows, arrivalPage: 0, arrivalDirection: 0, hasMore: true });
     const scope = Vue.effectScope();
     t.after(() => scope.stop());
@@ -197,7 +197,7 @@ test('a narrow arrival shelf requests visible covers first, warms a neighbor, an
         children: images.map((image, i) => ({
             offsetLeft: i * 145, offsetWidth: 135, querySelector: () => image
         })),
-        clientWidth: 390, scrollWidth: 860, scrollLeft: 0, dataset: {}, onscrollend: null,
+        clientWidth: 390, scrollWidth: 145 * rows.length - 10, scrollLeft: 0, dataset: {}, onscrollend: null,
         addEventListener: (name, fn) => listeners.set(name, fn),
         removeEventListener: name => listeners.delete(name)
     };
@@ -211,12 +211,16 @@ test('a narrow arrival shelf requests visible covers first, warms a neighbor, an
     assert.equal(shelf.covers.get(4).ahead, true);
     rail.value.scrollLeft = 125;
     listeners.get('scroll')();
-    assert.deepEqual([...shelf.covers.keys()], [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual([...shelf.covers.keys()], [1, 2, 3, 4, 5, 6, 7]);
     assert.equal(shelf.covers.get(4).ahead, false);
     assert.equal(shelf.covers.get(4).compact, true);
     assert.equal(rail.value.dataset.shelfGliding, 'true');
     listeners.get('scrollend')();
     assert.equal(rail.value.dataset.shelfGliding, undefined);
+    rail.value.scrollLeft = rail.value.scrollWidth - rail.value.clientWidth;
+    listeners.get('scroll')();
+    assert.equal(shelf.covers.get(12).ahead, false);
+    assert.equal(shelf.covers.has(8), false);
     rail.value = null;
     await settled();
     assert.equal(shelf.covers.size, 0);
@@ -293,6 +297,59 @@ test('the updates shelf takes one ordered release page and skips the current arr
     take('newest').reply(others.slice(0, 6), 14);
     await settled();
     assert.deepEqual(ids(front.updates), ids([...newcomers, ...others.slice(6)]));
+});
+
+test('resizing the arrival shelf switches between six and twelve works and discards obsolete responses', async t => {
+    const compactArrivals = Vue.ref(false);
+    const { front, take } = fixture(t, [], { compactArrivals });
+    const works = Array.from({ length: 30 }, (_, index) => card(index + 1));
+    const serveArrivals = (limit, offset) => {
+        const request = take('newest');
+        assert.deepEqual([request.limit, request.offset], [limit, offset]);
+        request.reply(works.slice(offset, offset + limit), works.length);
+    };
+
+    assert.equal(front.arrivalPageSize, 6);
+    serveArrivals(6, 0);
+    const oldUpdates = take('releases');
+    assert.equal(oldUpdates.limit, 14);
+    await settled();
+    front.turnArrivals(1);
+    await settled();
+    const oldTurn = take('newest');
+    assert.equal(oldTurn.offset, 6);
+
+    compactArrivals.value = true;
+    await settled();
+    assert.ok(oldTurn.signal.aborted && oldUpdates.signal.aborted);
+    assert.equal(front.arrivalPageSize, 12);
+    serveArrivals(12, 0);
+    const mobileUpdates = take('releases');
+    assert.deepEqual([mobileUpdates.limit, mobileUpdates.offset], [20, 0]);
+    mobileUpdates.reply(works.slice(0, 20), works.length);
+    await settled();
+    oldTurn.reply([card('old-arrival')], 1);
+    oldUpdates.reply([card('old-update')], 1);
+    await settled();
+    assert.deepEqual(ids(front.arrivals), ids(works.slice(0, 12)));
+    assert.deepEqual(ids(front.updates), ids(works.slice(12, 20)));
+    front.turnArrivals(1);
+    await settled();
+    serveArrivals(12, 12);
+    await settled();
+    assert.equal(front.arrivalPage, 1);
+
+    compactArrivals.value = false;
+    await settled();
+    assert.equal(front.arrivalPageSize, 6);
+    assert.equal(front.arrivalPage, 0);
+    serveArrivals(6, 0);
+    await settled();
+    front.turnArrivals(1);
+    await settled();
+    serveArrivals(6, 6);
+    await settled();
+    assert.deepEqual(ids(front.arrivals), ids(works.slice(6, 12)));
 });
 
 test('updates retry independently and an old account response cannot restore restricted cards', async t => {
