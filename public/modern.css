@@ -911,19 +911,27 @@ body.forum-shell {
 .card-actions button svg { width: 16px; height: 16px; }
 
 /* ---------- Pagination ---------- */
-.pager { gap: 10px !important; margin-top: 28px !important; }
-.pager button {
-    min-width: 34px;
-    height: 34px;
-    border-color: var(--c-border) !important;
-    border-radius: 10px !important;
+.pager { gap: 10px; margin-top: 28px; }
+.pager-pages { display: flex; justify-content: center; align-items: center; gap: clamp(2px, .8vw, 6px); max-width: 100%; }
+.pager-pages button {
+    display: grid;
+    place-items: center;
+    min-width: 36px;
+    height: 36px;
+    padding-inline: 5px;
+    border: 1px solid var(--c-border);
+    border-radius: 10px;
     background: var(--c-surface);
-    color: var(--c-text-2) !important;
-    font-size: 13px !important;
-    font-weight: 500 !important;
+    color: var(--c-text-2);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
 }
-.pager button:not(:disabled):hover { border-color: var(--c-border-strong) !important; color: var(--c-text) !important; }
-.pager button.bg-primary-500 { border-color: rgb(var(--gray-900)) !important; background: rgb(var(--gray-900)) !important; color: rgb(var(--gray-50)) !important; box-shadow: none !important; }
+.pager-pages button:not(:disabled):hover { border-color: var(--c-border-strong); color: var(--c-text); }
+.pager-pages button[aria-current="page"] { background: var(--c-accent-soft); border-color: var(--c-accent); color: var(--c-accent); font-weight: 650; }
+.pager-pages .pager-arrow { font-size: 21px; font-weight: 400; }
+.pager-pages button:disabled { opacity: .35; }
+.pager-gap { color: var(--c-text-4); font-size: 13px; }
 .pager > span,
 .pager > div > span { color: var(--c-text-4) !important; font-weight: 500 !important; }
 .pager input { height: 28px !important; width: 44px !important; border-radius: 8px !important; font-weight: 500 !important; }
@@ -1031,6 +1039,19 @@ body.forum-shell {
 .btn-primary:disabled { filter: saturate(0.4); box-shadow: none !important; }
 
 .plaza-search-modal { overflow-y: auto; padding-block: clamp(16px, 10vh, 96px) 16px; }
+.search-modes { display: flex; gap: 4px; margin-bottom: 14px; }
+.search-modes > button { padding: 6px 16px; border-radius: 10px; color: var(--c-text-2); font-weight: 600; }
+.search-modes > button[aria-pressed="true"] { background: var(--c-accent-soft); color: var(--c-accent-text); }
+.search-author-hits:not(:empty) { margin-top: 14px; }
+.search-author-hits p { font-size: 14px; color: var(--c-text-2); }
+.search-author-hits ul { max-height: min(38dvh, 300px); overflow: auto; overscroll-behavior: contain; }
+.search-author-hits a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 10px; border-radius: 8px; color: var(--c-text); }
+.search-author-hits a:hover, .search-author-hits a:focus-visible { background: var(--c-accent-soft); }
+.search-author-hits .user-avatar-img { width: 28px; height: 28px; flex: none; font-size: 14px; }
+.search-author-hits a > span:nth-child(2) { overflow-wrap: anywhere; }
+.search-author-hits a > span:last-child { margin-inline-start: auto; color: var(--c-text-3); }
+.catalog-search-summary { display: flex; align-items: baseline; gap: 12px; margin-block: 12px; color: var(--c-text); font-weight: 600; overflow-wrap: anywhere; }
+.catalog-search-summary button { color: var(--c-accent-text); font-size: 13px; white-space: nowrap; }
 .search-tag-refresh {
     display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto;
     min-height: 36px; padding-inline: 8px; border-radius: 8px;
@@ -2154,8 +2175,9 @@ body.forum-shell {
     .discovery-home .forum-card-list:not(.random-grid) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) {
-    .pager .pager-endpoint { display: none; }
-    .pager button { min-height: 44px; }
+    .pager-pages { width: 100%; gap: 2px; }
+    .pager-pages button { flex: 0 1 40px; min-width: 0; height: 44px; padding-inline: 1px; }
+    .pager-gap { flex: 0 1 16px; text-align: center; }
 }
 .catalog-cell { display: contents; }
 .timeline-cell { display: grid; min-width: 0; grid-template-rows: 1.5em 1fr; row-gap: 6px; }

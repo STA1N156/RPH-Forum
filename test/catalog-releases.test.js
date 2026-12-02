@@ -104,6 +104,89 @@ test('public new arrivals are paged by first approval, including late debuts and
     assert.equal(Date.parse(second[0].first_approved_at), Date.parse('2020-05-02'));
 });
 
+test('work search ranks only title and tag matches, across shelves and pages', async t => {
+    const { db, base, password } = await startForum(t);
+    const insert = db.prepare(`INSERT INTO character_cards
+        (id, name, review_status, description, creator_notes, created_at, reviewed_at, latest_rank_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, '2026-11-01', '2026-11-02', '2026-11-03', '2026-11-03')`);
+    const addTag = db.prepare('INSERT INTO character_card_tags(card_id, tag, tag_key) VALUES (?, ?, ?)');
+    function add(id, name, tags = [], status = 'approved', description = '') {
+        insert.run(id, name, status, description, tags.map(tag => '#' + tag).join(' '));
+        for (const tag of tags) addTag.run(id, tag, tag.toLowerCase());
+    }
+    add('title', 'RPG');
+    add('tag', '梦境', ['RPG', 'RPG游戏']);
+    add('prefix', 'RPG冒险');
+    add('contains', '我的rpg');
+    add('partial-tag', '另一张', ['JRPG', 'ARPG']);
+    add('prose-only', '日记', [], 'approved', 'rpg 只在简介');
+    add('pending', 'RPG 待审', [], 'pending');
+    add('rated', 'RPG 限定', ['R18']);
+    add('literal', '100%_完成');
+
+    async function page(params, headers) {
+        const response = await fetch(base + '/api/cards?' + new URLSearchParams({
+            zone: 'reviewed', sort: 'latest', q: 'rPg', view: 'list', ...params
+        }), { headers });
+        assert.equal(response.status, 200);
+        return { ids: (await response.json()).map(row => row.id), count: Number(response.headers.get('X-Total-Count')) };
+    }
+    assert.ok((await page({})).ids.includes('prose-only'));
+    const scoped = { search_scope: 'work' };
+    const expected = ['title', 'tag', 'prefix', 'contains', 'partial-tag'];
+    for (const sort of ['latest', 'random', 'newest', 'releases', 'hot']) {
+        assert.deepEqual(await page({ ...scoped, sort }), { ids: expected, count: 5 });
+    }
+    assert.deepEqual(await page({ ...scoped, limit: 2, offset: 2 }), { ids: expected.slice(2, 4), count: 5 });
+    assert.deepEqual((await page({ ...scoped, blocked: '["RPG"]' })).ids, expected.filter(id => id !== 'tag'));
+    assert.deepEqual((await page({ ...scoped, q: '#rpg' })).ids, ['tag', 'partial-tag']);
+    assert.deepEqual((await page({ ...scoped, q: '%_' })).ids, ['literal']);
+    assert.ok((await page({})).ids.includes('prose-only'));
+
+    const author = db.prepare("INSERT INTO users(username,password_hash) SELECT 'writer', password_hash FROM admin_users LIMIT 1").run();
+    db.prepare("UPDATE character_cards SET uploader_user_id = ? WHERE id = 'pending'").run(author.lastInsertRowid);
+    const login = await fetch(base + '/api/user/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'writer', password }) });
+    assert.equal(login.status, 200);
+    const headers = { authorization: 'Bearer ' + (await login.json()).token };
+    assert.deepEqual((await page({ ...scoped, q: '待审', mine: '1' }, headers)).ids, ['pending']);
+    assert.deepEqual(await page({ ...scoped, sort: 'random', exclude_r18: '1' }, headers), { ids: expected, count: 5 });
+});
+
+test('author search prioritizes exact and prefix names and only exposes eligible profiles', async t => {
+    const { db, base, password } = await startForum(t);
+    const addUser = db.prepare('INSERT INTO users(username,password_hash) SELECT ?,password_hash FROM admin_users LIMIT 1');
+    const addCard = db.prepare('INSERT INTO character_cards(id,name,uploader_user_id,review_status,reviewed_at) VALUES (?,?,?,?,?)');
+    for (const [name, status] of [['Luna', 'approved'], ['LunaMoon', 'approved'], ['aLuna', 'unreviewed'],
+        ['xLunaPending', 'pending'], ['xLunaAdult', 'approved']]) {
+        const id = addUser.run(name).lastInsertRowid;
+        addCard.run(name, '共同作品名', id, status, status === 'approved' ? '2026-11-02' : null);
+    }
+    db.prepare("INSERT INTO character_card_tags(card_id,tag,tag_key) VALUES ('xLunaAdult','R18','r18')").run();
+    const addTemplate = db.prepare(`INSERT INTO ui_templates(id,title,file_name,content,uploader_user_id,review_status,reviewed_at)
+        VALUES (?, '示例', 'sample.html', '', ?, ?, ?)`);
+    for (const [name, status] of [['luna', 'approved'], ['LunaDraft', 'pending']]) {
+        const id = addUser.run(name).lastInsertRowid;
+        addTemplate.run(name, id, status, status === 'approved' ? '2026-11-02' : null);
+    }
+    async function authors(q, headers, extra = {}) {
+        const response = await fetch(base + '/api/authors/search?' + new URLSearchParams({ q, ...extra }), { headers });
+        assert.equal(response.status, 200);
+        return (await response.json()).map(author => author.username);
+    }
+    const visible = ['Luna', 'LunaMoon', 'aLuna'];
+    assert.deepEqual(await authors('lUnA'), visible);
+    assert.deepEqual(await authors('lUnA', undefined, { scope: 'public' }), ['Luna', 'luna', 'LunaMoon', 'aLuna']);
+    assert.deepEqual(await authors('共同作品名'), []);
+    assert.deepEqual(await authors('%'), []);
+    const login = await fetch(base + '/api/user/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'Luna', password }) });
+    assert.equal(login.status, 200);
+    const headers = { authorization: 'Bearer ' + (await login.json()).token };
+    assert.deepEqual(await authors('Luna', headers), [...visible, 'xLunaAdult']);
+    assert.deepEqual(await authors('Luna', headers, { exclude_r18: '1' }), visible);
+});
+
 async function adminCardEditor(base, password) {
     const login = await fetch(base + '/api/auth/login', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password })
@@ -296,6 +379,14 @@ test('compact browse rows preserve full-detail text, cache isolation and visibil
     const details = await fetch(base + '/api/cards/edition').then(r => r.json());
     assert.equal(details.description, body);
     assert.equal(details.creator_notes, authorNotes);
+    db.prepare(`UPDATE character_cards SET created_at = '2026-01-01', latest_rank_at = '2026-01-02',
+        updated_at = '2026-01-02' WHERE id = 'edition'`).run();
+    const releasesUrl = base + '/api/cards?zone=reviewed&sort=releases&view=list';
+    for (const [suffix, expected] of [['', '欢迎探索。第二句！'], ['&excerpt=expanded', '欢迎探索。第二句！这句在详情。'], ['', '欢迎探索。第二句！']]) {
+        const [release] = await fetch(releasesUrl + suffix).then(r => r.json());
+        assert.equal(release.list_copy.excerpt, expected);
+        assert.equal('creator_notes' in release, false);
+    }
     assert.equal((await fetch(base + '/api/cards/rated')).status, 404);
     assert.equal((await fetch(base + '/api/cards/pending')).status, 404);
     for (const filters of [{ blocked: '["沙盒"]' }, { blocked_authors: JSON.stringify([author]) }, { blocked_titles: '["藏书"]' }]) {

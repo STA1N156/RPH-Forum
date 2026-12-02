@@ -23,28 +23,34 @@ const CardListCopy = (() => {
         return { tags: [...tags], text: lines.join('\n') };
     }
 
-    function excerpt(value) {
+    function excerpt(value, expanded) {
         if (typeof value !== 'string') return '';
         const lines = [];
+        const limit = expanded ? 240 : 140;
+        let length = 0;
         for (const line of value.split(/\r?\n/)) {
             const text = line.trim().split(/【\s*RP[- ]?HUB\s*防盗标识/i, 1)[0].trim();
             if (!text || creditLine.test(text)) continue;
             if (sourceLine.test(text) || /<\/?[a-z][^<>]*>/i.test(text)) break;
             const prose = text.replace(/^\s*(?:[-*+]\s+|#{1,6}\s+|>\s*)/, '')
                 .replace(/\[([^\]]+)\]\([^\n)]*\)/g, '$1').replace(/\*\*(.+?)\*\*/g, '$1');
-            if (/[\p{L}\p{N}]/u.test(prose)) lines.push(prose);
-            if (lines.length === 2) break;
+            if (!/[\p{L}\p{N}]/u.test(prose)) continue;
+            lines.push(prose);
+            length += prose.length;
+            if (expanded ? length > limit * 2 : lines.length === 2) break;
         }
-        const text = lines.join(' ').replace(/\s+/g, ' ').trim();
-        const [, second] = text.matchAll(/(?:[。！？!?]+|\.(?=\s|$))[”’」』"]*/g);
-        const end = second ? second.index + second[0].length : text.length;
-        const chars = Array.from(text.slice(0, Math.min(end, 280)));
-        return chars.length > 140 ? chars.slice(0, 139).join('') + '…' : chars.join('');
+        let text = lines.join(' ').replace(/\s+/g, ' ').trim();
+        if (!expanded) {
+            const [, second] = text.matchAll(/(?:[。！？!?]+|\.(?=\s|$))[”’」』"]*/g);
+            if (second) text = text.slice(0, second.index + second[0].length);
+        }
+        const chars = Array.from(text.slice(0, 2 * limit + 2));
+        return chars.length > limit ? chars.slice(0, limit - 1).join('') + '…' : chars.join('');
     }
 
-    function read(card) {
+    function read(card, { expanded = false } = {}) {
         const notes = readNotes(card.creator_notes);
-        return { tags: notes.tags, excerpt: excerpt(notes.text) || excerpt(card.description) };
+        return { tags: notes.tags, excerpt: excerpt(notes.text, expanded) || excerpt(card.description, expanded) };
     }
 
     return { read, readNotes };

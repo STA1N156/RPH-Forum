@@ -36,3 +36,9 @@ test('code is never rendered as a listing synopsis and long notes stop after two
     assert.deepEqual(read({ creator_notes: 'color: #fff;' }), { tags: [], excerpt: '' });
     assert.equal(read({ creator_notes: '长'.repeat(220) }).excerpt, '长'.repeat(139) + '…');
 });
+
+test('expanded shelf excerpts continue through paragraphs and still omit tags, credits and source', () => {
+    const card = { creator_notes: '#西幻\n第一句。第二句！\n\n第三句。\n- 第四句。\nCreated by someone\n```js\nlet hidden' };
+    assert.deepEqual(read(card, { expanded: true }), { tags: ['西幻'], excerpt: '第一句。第二句！ 第三句。 第四句。' });
+    assert.equal(read({ description: '星🌠'.repeat(160) }, { expanded: true }).excerpt, '星🌠'.repeat(119) + '星…');
+});

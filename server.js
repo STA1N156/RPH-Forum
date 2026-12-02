@@ -347,7 +347,12 @@ app.use((req, res, next) => {
 
 const htmlAssetCache = new Map();
 const publicAssetCache = new Map();
-const CACHED_PUBLIC_ASSETS = new Set(['app.css', 'modern.css', 'theme.js', 'discovery-history.js', 'vue.global.js', 'marked.min.js', 'purify.min.js']);
+const CACHED_PUBLIC_ASSETS = new Set([
+    'app.css', 'modern.css', 'theme.js', 'card-list-copy.js', 'discovery-history.js', 'discovery-front.js',
+    'vue.global.js', 'marked.min.js', 'purify.min.js',
+    'plaza-discovery.css',
+    'card-cover-tone.js', 'shelf-entrance.js'
+]);
 
 // Precompressed copies; Brotli comes out about a fifth smaller than gzip on these text files.
 function compressAsset(body) {
@@ -372,9 +377,10 @@ function sendPrecompressed(req, res, asset) {
 // The page links the cached static files with their content hash, so browsers can keep them for a year
 // and still fetch a changed file right after a deploy.
 function versionPublicAssetUrls(html) {
-    return html.replace(/(["'])\/([\w.-]+\.(?:css|js))(?:\?v=[^"']*)?\1/g, (match, quote, fileName) => (
-        CACHED_PUBLIC_ASSETS.has(fileName) ? `${quote}/${fileName}?v=${getCachedPublicAsset(fileName).hash}${quote}` : match
-    ));
+    return html.replace(/(["'])\/([\w.-]+\.(?:css|js))(?:\?v=[^"']*)?\1/g, (match, quote, fileName) => {
+        const asset = getCachedPublicAsset(fileName);
+        return asset ? `${quote}/${fileName}?v=${asset.hash}${quote}` : match;
+    });
 }
 
 function getCachedHtmlAsset(fileName) {
@@ -382,7 +388,7 @@ function getCachedHtmlAsset(fileName) {
     const stat = fs.statSync(filePath);
     const rulesPath = fileName === 'index.html' ? path.join(PUBLIC_DIR, 'recommendation-rules.html') : null;
     const rulesStat = rulesPath && fs.statSync(rulesPath);
-    const assetSignature = [...CACHED_PUBLIC_ASSETS].map(name => getCachedPublicAsset(name).hash).join(',');
+    const assetSignature = [...CACHED_PUBLIC_ASSETS].map(name => getCachedPublicAsset(name)?.hash || '').join(',');
     const cached = htmlAssetCache.get(fileName);
     if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs && cached.assetSignature === assetSignature && cached.rulesMtime === rulesStat?.mtimeMs) return cached;
 
@@ -433,7 +439,8 @@ function sendCachedHtml(req, res, fileName) {
 function getCachedPublicAsset(fileName) {
     if (!CACHED_PUBLIC_ASSETS.has(fileName)) return null;
     const filePath = path.join(PUBLIC_DIR, fileName);
-    const stat = fs.statSync(filePath);
+    const stat = fs.statSync(filePath, { throwIfNoEntry: false });
+    if (!stat?.isFile()) return null;
     const cached = publicAssetCache.get(fileName);
     if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached;
 
@@ -458,7 +465,8 @@ function sendCachedPublicAsset(req, res, fileName) {
         const asset = getCachedPublicAsset(fileName);
         if (!asset) return res.status(404).end();
         res.set('Content-Type', asset.contentType);
-        res.set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=604800');
+        res.set('Cache-Control', req.query.v === asset.hash
+            ? 'public, max-age=31536000, immutable' : 'no-cache');
         res.set('ETag', asset.etag);
         res.set('Last-Modified', asset.lastModified);
         res.set('Vary', 'Accept-Encoding');
@@ -3501,11 +3509,17 @@ app.get('/api/authors/search', optionalUserAuth, async (req, res, next) => {
     const term = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     if (!term || term.length > 80) return res.json([]);
     try {
+        const excludeR18 = isGuestViewer(req) || req.query.exclude_r18 === '1';
+        const templateAuthors = req.query.scope === 'public'
+            ? "OR EXISTS (SELECT 1 FROM ui_templates ut WHERE ut.uploader_user_id = u.id AND ut.review_status = 'approved')"
+            : '';
         const authors = await sqliteReadPool.all(`SELECT u.id, u.username FROM users u
-            WHERE instr(lower(u.username), lower(?)) > 0 AND EXISTS (
+            WHERE instr(lower(u.username), lower(?)) > 0 AND (EXISTS (
                 SELECT 1 FROM character_card_catalog cc WHERE cc.uploader_user_id = u.id
-                AND cc.review_status IN ('approved','unreviewed') ${isGuestViewer(req) ? 'AND ' + NON_R18_CARD : ''}
-            ) ORDER BY (u.username = ? COLLATE NOCASE) DESC, length(u.username), u.id LIMIT 12`, [term, term]);
+                AND cc.review_status IN ('approved','unreviewed') ${excludeR18 ? 'AND ' + NON_R18_CARD : ''}
+            ) ${templateAuthors})
+            ORDER BY (u.username = ? COLLATE NOCASE) DESC, (instr(lower(u.username), lower(?)) = 1) DESC,
+                length(u.username), u.id LIMIT 12`, [term, term, term]);
         res.json(authors);
     } catch (err) { next(err); }
 });
@@ -3817,7 +3831,9 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const zone = req.query.zone === 'unreviewed' ? 'unreviewed' : 'reviewed';
         const idsOnly = req.query.ids_only === '1';
         const listView = req.query.view === 'list';
+        const expandedExcerpt = listView && sortMode === 'releases' && req.query.excerpt === 'expanded';
         const searchQuery = String(req.query.q || '').trim().toLowerCase().slice(0, 100);
+        const workSearch = Boolean(searchQuery) && req.query.search_scope === 'work';
         const tagFilter = String(req.query.tag || '').trim().toLowerCase().slice(0, 100);
         const mineOnly = req.query.mine === '1';
         const audience = parseCardAudience(req.query.audience);
@@ -3833,9 +3849,9 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             ? Math.min(requestedOffset, 1000000)
             : 0;
         markPerf(req, 'cards-start', { sortMode, zone, idsOnly, limit, offset, hasSearch: Boolean(searchQuery), hasTag: Boolean(tagFilter), mineOnly });
-        const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, tagFilter, mineOnly, audience, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
+        const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, workSearch, tagFilter, mineOnly, audience, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
         const pageKey = idsOnly ? 'ids' : `${listView ? 'list' : 'full'}-${limit}-${offset}`;
-        const representation = `${pageKey}-${filterHash}`;
+        const representation = `${pageKey}-${filterHash}${expandedExcerpt ? '-expanded' : ''}`;
         // Follows change without touching the cache revision, so the "following" list is never cached.
         const cacheKey = sortMode === 'following' || sortMode === 'random' ? null : getCardListCacheKey(req, sortMode, zone, representation);
         const cached = cacheKey && getFreshCardListCache(cacheKey);
@@ -3905,7 +3921,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             whereParts.push(NON_R18_CARD);
         }
 
-        if (searchQuery) {
+        if (searchQuery && !workSearch) {
             const searchPattern = `%${searchQuery}%`;
             whereParts.push('cc.search_text LIKE ?');
             params.push(searchPattern);
@@ -3921,7 +3937,6 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         }
 
         if (sortMode === 'random') {
-            if (zone === 'reviewed' && !mineOnly && !authorId) whereParts.push("cc.review_status = 'approved'");
             orderByClause = 'card_shuffle_key(cc.id, ?) ASC, cc.id ASC';
             orderParams.push(seed);
         } else if (sortMode === 'newest' || sortMode === 'featured') {
@@ -3951,6 +3966,21 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             orderByClause = `${cardPeriodHeatExpr('cc', periodModifier)} DESC, ${heatExpr} DESC, cc.created_at DESC`;
         }
 
+        if (workSearch) {
+            const tagQuery = searchQuery.replace(/^#(?=\S)/, '');
+            const titlePosition = 'instr(lower(cc.name), ?)';
+            whereParts.push(`(${titlePosition} > 0 OR EXISTS (
+                SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND instr(t.tag_key, ?) > 0))`);
+            params.push(searchQuery, tagQuery);
+            // A card may match several tags as well as its title; it still occupies a single result.
+            orderByClause = `CASE
+                    WHEN lower(cc.name) = ? THEN 0
+                    WHEN EXISTS (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = ?) THEN 1
+                    WHEN ${titlePosition} = 1 THEN 2
+                    WHEN ${titlePosition} > 0 THEN 3
+                    ELSE 4 END, ${orderByClause}, cc.id DESC`;
+            orderParams.unshift(searchQuery, tagQuery, searchQuery, searchQuery);
+        }
         const whereClause = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
         markPerf(req, 'cards-query-built', { whereParts: whereParts.length, params: params.length });
         const useFastLane = !idsOnly && !searchQuery && !tagFilter && !mineOnly && !authorId
@@ -3959,7 +3989,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const readAll = useFastLane ? sqliteReadPool.fastAll.bind(sqliteReadPool) : sqliteReadPool.all.bind(sqliteReadPool);
         let rankedDeck = null,
             rankedPage = [];
-        if (publicRecommendations) {
+        if (publicRecommendations && !workSearch) {
             const history = recommendationHistory(req.query);
             const key = JSON.stringify([filterHash, seed, recommendationRevision, history]);
             rankedDeck = await sqliteReadPool.run('recommend', null, {
@@ -4022,7 +4052,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             if (listView) {
                 // Search and rating use the original tag grammar; display copy skips markup and credits.
                 card.tags = extractCardTags(card.creator_notes);
-                card.list_copy = readListCopy(card);
+                card.list_copy = readListCopy(card, { expanded: expandedExcerpt });
                 card.is_r18 = Boolean(card.is_r18);
                 delete card.description;
                 delete card.creator_notes;
@@ -5031,6 +5061,10 @@ function warmPublicAssetCache() {
     for (const fileName of CACHED_PUBLIC_ASSETS) {
         try {
             const asset = getCachedPublicAsset(fileName);
+            if (!asset) {
+                console.warn(`[AssetCache] missing asset ${fileName}`);
+                continue;
+            }
             console.info(`[AssetCache] warmed asset ${fileName} bytes=${asset.body.length} gzip=${asset.gzip.length}`);
         } catch (err) {
             console.warn(`[AssetCache] failed to warm asset ${fileName}:`, err.message);

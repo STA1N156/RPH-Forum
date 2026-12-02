@@ -1,5 +1,5 @@
 ﻿<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-card-material="cut">
 <head>
     <meta charset="UTF-8">
     <script src="/theme.js?v=20261011-dark"></script>
@@ -235,6 +235,7 @@
     </style>
     <link rel="stylesheet" href="/modern.css?v=20261202-plaza-navigation">
     <link rel="stylesheet" href="/plaza-refresh.css?v=20261202-plaza-navigation">
+    <link rel="stylesheet" href="/plaza-discovery.css">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -267,9 +268,9 @@
                 </div>
                 
                 <div class="header-actions flex items-center">
-                    <button ref="searchTrigger" @click="openSearch" class="header-search" aria-label="搜索">
+                    <button ref="searchTrigger" @click="openSearch" class="header-search" aria-label="搜索作品或作者" aria-haspopup="dialog">
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
-                        <span class="header-search__text hidden sm:inline">{{ contentSection === 'uitemplates' ? '搜索 UI 模板' : '搜索角色卡、标签' }}</span>
+                        <span class="header-search__text hidden sm:inline">{{ contentSection === 'uitemplates' ? '搜索 UI 模板或作者' : '搜索作品或作者' }}</span>
                     </button>
                     <button type="button" class="header-block" aria-haspopup="dialog" aria-controls="plaza-block-settings"
                             :aria-label="blockCount ? '屏蔽设置，已设 ' + blockCount + ' 条卡片屏蔽规则' : '屏蔽设置'" title="屏蔽设置" @click="openBlockSettings()">
@@ -572,7 +573,7 @@
             </a>
             <div class="catalog-navigation">
             <div class="catalog-tabs mb-4 animate-fade-in">
-                <div role="group" aria-label="作品类型" class="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                <div role="group" aria-label="作品类型" v-active-underline="contentSection" class="flex items-center gap-2 overflow-x-auto no-scrollbar">
                     <button @click="contentSection = 'all'" :aria-pressed="contentSection === 'all'"
                             class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 flex-shrink-0"
                             :class="contentSection === 'all'
@@ -612,10 +613,10 @@
             </p>
 
             <!-- Sort + Tags row -->
-            <nav v-if="isDiscoveryList" ref="feedToolbar" class="home-feed-nav" aria-label="角色卡浏览">
-                <div class="home-feed-sorts" v-active-underline="isPopularSort ? 'popular' : cardSort">
+            <nav v-if="isDiscoveryList" ref="feedToolbar" tabindex="-1" class="home-feed-nav" aria-label="角色卡浏览">
+                <div class="home-feed-sorts" v-active-underline="cardSort === 'random' ? showPicksLayout : (isPopularSort ? 'popular' : cardSort)">
                     <button v-for="item in homeSorts" :key="item.value" type="button" :data-sort="item.value" :aria-pressed="item.value === 'random' ? showPicksLayout : cardSort === item.value" @click="selectHomeSort(item.value)"><span class="home-sort-long">{{ item.label }}</span><span class="home-sort-short">{{ item.short }}</span></button>
-                    <button type="button" data-sort="popular" :aria-pressed="isPopularSort" @click="cardSort = lastPopularSort">热门</button>
+                    <button type="button" data-sort="popular" :aria-pressed="isPopularSort" @click="selectHomeSort(lastPopularSort)">热门</button>
                 </div>
                 <div class="home-feed-filters">
                     <div class="home-genres-control">
@@ -630,7 +631,7 @@
                         <button v-if="selectedTag" type="button" class="active-tag" :aria-label="'移除标签筛选：' + selectedTag" @click="selectedTag = ''">
                             <span>#{{ selectedTag }}</span><span aria-hidden="true">×</span>
                         </button>
-                        <button v-if="cardSort === 'random' && !showPicksLayout" class="discovery-shuffle" type="button" @click="shuffleDiscovery">换一批</button>
+                        <button v-if="cardSort === 'random' && !showPicksLayout && !searchQuery && !selectedTag" class="discovery-shuffle" type="button" @click="shuffleDiscovery">换一批</button>
                     </div>
                 </div>
                 <div v-if="isPopularSort" class="home-popular-periods" role="group" aria-label="热门榜单">
@@ -722,6 +723,10 @@
                 </div>
             </div>
 
+            <div v-if="searchQuery" class="catalog-search-summary">
+                <span>“{{ searchQuery }}”的搜索结果</span>
+                <button type="button" @click="searchQuery = ''" aria-label="清除作品关键词">清除</button>
+            </div>
             <div v-if="showPicksLayout" class="discovery-front">
                 <section class="arrival-desk" aria-labelledby="arrival-title">
                     <header class="shelf-heading arrival-heading">
@@ -734,19 +739,20 @@
                             <button type="button" class="shelf-all arrival-all" ref="arrivalAll" aria-label="查看全部新作" @click="openCatalogSort('newest')">查看全部 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
                         </div>
                     </header>
-                    <ol v-if="front.arrivals.length" class="arrival-list" data-byline-shelf="arrivals" :data-shelf-turn="front.arrivalDirection || undefined" :aria-busy="front.arrivalState === 'loading'" id="arrival-list" ref="arrivalRail" :start="front.arrivalPage * 6 + 1">
-                        <li v-for="card in front.arrivals" :key="card.id" v-recommendation-impression="card">
+                    <ol v-if="front.arrivals.length" :key="'arrivals-' + front.arrivalPage" class="arrival-list" data-byline-shelf="arrivals" :data-shelf-turn="front.arrivalDirection || undefined" :aria-busy="front.arrivalState === 'loading'" id="arrival-list" ref="arrivalRail" :start="front.arrivalPage * 6 + 1">
+                        <li v-for="card in front.arrivals" :key="card.id" v-recommendation-impression="card"
+                            v-shelf-enter="'arrival'" v-cover-tone="!isFrontLocked(card) && card.thumbnail_url">
                             <a class="arrival-item" :title="isFrontLocked(card) ? '查看分级作品' : card.name" :href="'/card/' + encodeURIComponent(card.id)" @click.exact.prevent="openFrontCard(card, $event.currentTarget)">
                                 <span class="arrival-thumb">
-                                    <img v-if="!isFrontLocked(card)" :src="sizedThumbnailUrl(card.thumbnail_url, 240) || defaultAvatar"
-                                         :srcset="card.thumbnail_url?.includes('/thumbnail?') ? sizedThumbnailUrl(card.thumbnail_url, 480) + ' 2x' : null"
+                                    <img v-if="!isFrontLocked(card)" v-bind="arrivalNav.covers.has(card.id) ? arrivalImage(card, arrivalNav.covers.get(card.id)) : null"
                                          :data-card-id="card.id" alt="" decoding="async" @load="markCardThumbnailLoaded(card, $event)" @error="markCardThumbnailError(card, $event)">
                                     <svg v-else aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
                                     <work-cover-counts v-if="!isFrontLocked(card)" :card="card"></work-cover-counts>
                                 </span>
                                 <span class="arrival-text">
                                     <work-tags v-if="!isFrontLocked(card)" :card="card"></work-tags>
-                                    <strong>{{ isFrontLocked(card) ? '查看分级作品' : card.name }}</strong>
+                                    <strong v-title-lines>{{ isFrontLocked(card) ? '查看分级作品' : card.name }}</strong>
+                                    <span v-if="!isFrontLocked(card) && card.list_copy?.excerpt" class="arrival-excerpt">{{ card.list_copy.excerpt }}</span>
                                 </span>
                             </a>
                             <div v-if="!isFrontLocked(card)" class="arrival-caption">
@@ -776,29 +782,36 @@
                         </button>
                     </header>
                     <ol v-if="front.updates.length" class="updates-list" data-byline-shelf="updates">
-                        <li v-for="card in front.updates" :key="card.id" class="update-item">
+                        <li v-for="card in front.updates" :key="card.id" class="update-item" v-shelf-enter="'update'"
+                            v-cover-tone="!isFrontLocked(card) && card.thumbnail_url">
                             <div class="update-cover">
                                 <span v-if="isFrontLocked(card)">R18</span>
-                                <img v-else :src="frontCover(card, 240) || defaultAvatar" alt="" loading="lazy" decoding="async"
-                                     @error.once="$event.target.src = defaultAvatar">
-                                <work-cover-counts v-if="!isFrontLocked(card)" :card="card"></work-cover-counts>
+                                <img v-else :src="frontCover(card, 240) || defaultAvatar"
+                                     :srcset="card.thumbnail_url?.includes('/thumbnail?') ? frontCover(card, 240) + ' 240w, ' + frontCover(card, 480) + ' 480w' : null"
+                                     sizes="auto, (max-width: 700px) clamp(104px, 32.3vw, 142px), clamp(116px, 11.3vw, 160px)" alt="" loading="lazy" decoding="async"
+                                     @error.once="$event.target.removeAttribute('srcset'); $event.target.src = defaultAvatar">
                             </div>
                             <div class="update-copy">
-                                <work-tags v-if="!isFrontLocked(card)" :card="card"></work-tags>
+                                <div v-if="!isFrontLocked(card)" class="update-kicker">
+                                    <work-tags :card="card"></work-tags>
+                                    <time v-if="card.latest_rank_at" :datetime="shelfDateTime(card.latest_rank_at)">{{ arrivalDate(card.latest_rank_at) }} <b>{{ updateTime(card.latest_rank_at) }}</b><span class="sr-only"> 更新</span></time>
+                                </div>
                                 <a class="update-title" :href="'/card/' + encodeURIComponent(card.id)" @click.exact.prevent="openFrontCard(card, $event.currentTarget)">{{ isFrontLocked(card) ? '查看分级作品' : card.name }}</a>
                                 <template v-if="!isFrontLocked(card)">
+                                    <div v-if="card.list_copy?.excerpt" class="update-reading">
+                                        <p class="update-excerpt">{{ card.list_copy.excerpt }}</p>
+                                    </div>
+                                    <work-cover-counts :card="card" inline></work-cover-counts>
                                     <div class="update-byline">
                                         <work-byline :card="card" @open="openAuthor"></work-byline>
-                                        <time v-if="card.latest_rank_at" :datetime="shelfDateTime(card.latest_rank_at)">{{ updateDate(card.latest_rank_at) }} 更新</time>
+                                        <work-metrics :card="card" :heat="shelfHeat(card)"></work-metrics>
                                     </div>
-                                    <p v-if="card.list_copy?.excerpt" class="update-excerpt">{{ card.list_copy.excerpt }}</p>
-                                    <work-metrics :card="card" :heat="shelfHeat(card)"></work-metrics>
                                 </template>
                             </div>
                         </li>
                     </ol>
                     <div v-else-if="front.updateState === 'loading'" class="updates-list updates-pending" role="status" aria-label="正在加载最近更新">
-                        <div v-for="n in 6" :key="n" class="update-item" aria-hidden="true">
+                        <div v-for="n in front.updateShelfSize" :key="n" class="update-item" aria-hidden="true">
                             <span class="update-cover skeleton-block"></span>
                             <span class="update-copy"><span class="skeleton-block"></span><span class="skeleton-block"></span></span>
                         </div>
@@ -832,8 +845,8 @@
 
             <header v-if="showPicksLayout" class="random-heading">
                 <div class="shelf-title"><h2 id="random-title" ref="randomTitle" tabindex="-1">随机发现</h2></div>
-                <button type="button" class="random-shuffle" :aria-disabled="randomBatchDisabled" @click="changeRandomBatch">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path id="random-shuffle-icon" d="m17 3 4 4-4 4m0 2 4 4-4 4M3 6h3c4.5 0 6.5 11 11 11h4M3 18h3c1.6 0 3-1.3 4.3-3.2m3.4-5.7C14.6 7.8 15.8 7 17 7h4"/></svg>
+                <button type="button" class="random-shuffle" :aria-disabled="randomBatchDisabled" :aria-busy="front.randomState === 'loading'" @click="changeRandomBatch">
+                    <svg :key="front.randomBatch" :data-shuffled="front.randomBatch && front.randomState === 'ready' ? '' : null" viewBox="0 0 24 24" aria-hidden="true"><path id="random-shuffle-icon" d="m17 3 4 4-4 4m0 2 4 4-4 4M3 6h3c4.5 0 6.5 11 11 11h4M3 18h3c1.6 0 3-1.3 4.3-3.2m3.4-5.7C14.6 7.8 15.8 7 17 7h4"/></svg>
                     {{ randomBatchLabel }}
                 </button>
             </header>
@@ -962,6 +975,7 @@
                          :class="releaseDates.size ? 'timeline-cell' : 'catalog-cell'">
                     <h2 v-if="releaseDates.has(card.id)" class="release-day"><time :datetime="releaseDates.get(card.id).dateTime">{{ releaseDates.get(card.id).label }}</time></h2>
                     <div v-if="contentSection !== 'uitemplates'" v-recommendation-impression="card" :class="{ 'random-card': showPicksLayout }"
+                         v-cover-tone="isDiscoveryList && !isFrontLocked(card) && card.thumbnail_url" v-shelf-enter="isDiscoveryList && 'card'"
                          @click="isR18Card(card) && !r18Confirmed ? showR18Disclaimer() : previewCard(card, $event.currentTarget)"
                          class="content-card group relative flex bg-white rounded-3xl border border-gray-100 shadow-sm hover:shadow-lg hover:shadow-primary-500/5 transition-all duration-300 cursor-pointer hover:border-primary-100 min-h-[12rem] sm:min-h-[16rem] h-auto overflow-hidden">
                     
@@ -985,7 +999,7 @@
 
                     <!-- Info -->
                     <div class="card-body flex-1 flex flex-col min-w-0">
-                        <work-tags v-if="!isFrontLocked(card)" :card="card"></work-tags>
+                        <work-tags v-if="!isFrontLocked(card)" :card="card" :keyword="searchQuery || selectedTag"></work-tags>
                         <div class="flex flex-col gap-2">
                             <div class="flex justify-between items-start gap-2">
                                 <div class="flex-1 min-w-0">
@@ -1062,50 +1076,27 @@
             </div>
 
             <div v-if="showPicksLayout && front.randomCards.length && (front.canShuffle || front.randomState === 'error')" class="random-footer">
-                <button ref="randomFooter" type="button" class="random-shuffle" :aria-disabled="randomBatchDisabled" @click="changeRandomBatch">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#random-shuffle-icon"/></svg>
+                <button ref="randomFooter" type="button" class="random-shuffle" :aria-disabled="randomBatchDisabled" :aria-busy="front.randomState === 'loading'" @click="changeRandomBatch">
+                    <svg :key="front.randomBatch" :data-shuffled="front.randomBatch && front.randomState === 'ready' ? '' : null" viewBox="0 0 24 24" aria-hidden="true"><use href="#random-shuffle-icon"/></svg>
                     {{ randomBatchLabel }}
                 </button>
             </div>
 
             <!-- Pagination -->
-            <div v-if="!showPicksLayout && !loading && totalPages > 0" class="pager flex flex-col items-center">
-                <!-- Page buttons -->
-                <div class="flex items-center gap-1.5">
-                    <button aria-label="第一页" @click="goToPage(1)" :disabled="currentPage === 1"
-                            class="pager-endpoint px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all disabled:opacity-30"
-                            :class="currentPage === 1 ? 'text-gray-300 border-gray-100' : 'text-gray-500 border-gray-200 hover:border-primary-300 hover:text-primary-600'">
-                        «
-                    </button>
-                    <button aria-label="上一页" @click="goToPage(currentPage - 1)" :disabled="currentPage === 1"
-                            class="px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all disabled:opacity-30"
-                            :class="currentPage === 1 ? 'text-gray-300 border-gray-100' : 'text-gray-500 border-gray-200 hover:border-primary-300 hover:text-primary-600'">
-                        ‹
-                    </button>
+            <div v-if="!showPicksLayout && (!loading || turningCatalogPage) && totalPages > 0" class="pager flex flex-col items-center">
+                <nav class="pager-pages" aria-label="作品列表分页" :aria-busy="turningCatalogPage">
+                    <button type="button" class="pager-arrow" aria-label="上一页" :disabled="currentPage === 1" @click="goToPage(currentPage - 1, $event)">‹</button>
                     <template v-for="(p, index) in pageNumbers" :key="p === '...' ? 'gap-' + index : p">
-                        <span v-if="p === '...'" class="px-1.5 text-xs text-gray-300 font-bold">···</span>
-                        <button v-else :aria-current="currentPage === p ? 'page' : undefined" :aria-label="'第 ' + p + ' 页'" @click="goToPage(p)"
-                                class="w-8 h-8 rounded-xl text-xs font-bold border transition-all"
-                                :class="currentPage === p ? 'bg-primary-500 text-white border-primary-500 shadow-sm' : 'text-gray-500 border-gray-200 hover:border-primary-300 hover:text-primary-600'">
-                            {{ p }}
-                        </button>
+                        <span v-if="p === '...'" class="pager-gap" aria-hidden="true">…</span>
+                        <button v-else type="button" :aria-current="currentPage === p ? 'page' : undefined" :aria-label="'第 ' + p + ' 页'" @click="goToPage(p, $event)">{{ p }}</button>
                     </template>
-                    <button aria-label="下一页" @click="goToPage(currentPage + 1)" :disabled="currentPage === totalPages"
-                            class="px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all disabled:opacity-30"
-                            :class="currentPage === totalPages ? 'text-gray-300 border-gray-100' : 'text-gray-500 border-gray-200 hover:border-primary-300 hover:text-primary-600'">
-                        ›
-                    </button>
-                    <button aria-label="最后一页" @click="goToPage(totalPages)" :disabled="currentPage === totalPages"
-                            class="pager-endpoint px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all disabled:opacity-30"
-                            :class="currentPage === totalPages ? 'text-gray-300 border-gray-100' : 'text-gray-500 border-gray-200 hover:border-primary-300 hover:text-primary-600'">
-                        »
-                    </button>
-                </div>
+                    <button type="button" class="pager-arrow" aria-label="下一页" :disabled="currentPage === totalPages" @click="goToPage(currentPage + 1, $event)">›</button>
+                </nav>
                 <!-- Total count below page buttons -->
-                <span class="text-xs font-bold text-gray-400">共 {{ currentListLength }} {{ contentSection === 'uitemplates' ? '个模板' : '张' }} · 第 {{ currentPage }} / {{ totalPages }} 页<span v-if="cardPageLoading"> · 正在加载第 {{ pendingCardPage }} 页</span></span>
+                <span role="status" class="text-xs font-bold text-gray-400">共 {{ currentListLength }} {{ contentSection === 'uitemplates' ? '个模板' : '张' }} · 第 {{ currentPage }} / {{ totalPages }} 页<span v-if="cardPageLoading"> · 正在加载第 {{ pendingCardPage }} 页</span></span>
                 <div class="flex items-center gap-1.5">
                     <span class="text-xs font-bold text-gray-400">跳到</span>
-                    <input v-model="jumpPageInput"
+                    <input v-model="jumpPageInput" aria-label="跳到指定页"
                            @blur="jumpToPage"
                            @keyup.enter="jumpToPage"
                            type="text"
@@ -1197,13 +1188,13 @@
                         <form class="discovery-custom" @submit.prevent="searchBlockAuthors">
                             <label class="sr-only" for="block-author-query">作者昵称</label>
                             <div><input id="block-author-query" v-model="authorQuery" type="search" maxlength="80" autocomplete="off" placeholder="输入作者昵称" @input="resetAuthorResults" @keydown.enter="$event.isComposing && $event.preventDefault()">
-                                <button type="submit" :disabled="!authorQuery.trim() || authorSearchState === 'loading'">搜索</button></div>
+                                <button type="submit" :disabled="!authorQuery.trim() || blockAuthorResults.state === 'loading'">搜索</button></div>
                         </form>
                         <div class="block-author-results" aria-live="polite">
-                            <small v-if="authorSearchState === 'loading'">正在搜索…</small>
-                            <small v-if="authorSearchState === 'error'">搜索失败，请重试。</small>
-                            <small v-if="authorSearchState === 'done' && !authorResults.length">未找到有公开角色卡的作者</small>
-                            <div v-for="author in authorResults" :key="author.id">
+                            <small v-if="blockAuthorResults.state === 'loading'">正在搜索…</small>
+                            <small v-if="blockAuthorResults.state === 'error'">搜索失败，请重试。</small>
+                            <small v-if="blockAuthorResults.state === 'done' && !blockAuthorResults.items.length">未找到有公开角色卡的作者</small>
+                            <div v-for="author in blockAuthorResults.items" :key="author.id">
                                 <span>{{ author.username }}</span>
                                 <button type="button" :disabled="isBlockedAuthor(author.id)" @click="toggleAuthorBlock(author)">{{ isBlockedAuthor(author.id) ? '已隐藏' : '隐藏' }}</button>
                             </div>
@@ -1228,19 +1219,36 @@
             </div>
         </dialog>
         <!-- Search Modal -->
-        <div v-if="showSearchModal" role="dialog" aria-modal="true" aria-label="搜索广场" @keydown.esc.stop="closeSearch" class="plaza-search-modal fixed inset-0 z-50 flex items-start justify-center pt-24 px-4 bg-gray-900/60 backdrop-blur-sm animate-fade-in" @click.self="closeSearch">
+        <transition name="cut-overlay">
+        <div v-if="showSearchModal" role="dialog" aria-modal="true" aria-label="搜索广场" @keydown.esc.stop="!$event.isComposing && closeSearch()" class="plaza-search-modal fixed inset-0 z-50 flex items-start justify-center pt-24 px-4 bg-gray-900/60 backdrop-blur-sm animate-fade-in" @click.self="closeSearch">
             <div class="modal-panel w-full max-w-xl bg-white rounded-[2rem] shadow-2xl overflow-hidden animate-slide-down">
                 <div class="p-5 sm:p-6">
+                    <div class="search-modes" role="group" aria-label="搜索范围">
+                        <button type="button" :aria-pressed="searchMode === 'works'" @click="setSearchMode('works')">{{ contentSection === 'uitemplates' ? 'UI 模板' : '作品' }}</button>
+                        <button type="button" :aria-pressed="searchMode === 'authors'" @click="setSearchMode('authors')">作者</button>
+                    </div>
                     <div class="relative flex items-center">
                         <svg class="w-5 h-5 text-gray-400 absolute left-4 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
-                        <input v-model="searchQuery" ref="searchInput" aria-label="搜索关键词" type="text" @keydown.enter="submitSearch" :placeholder="contentSection === 'uitemplates' ? '搜索UI模板名称、简介或文件名...' : '搜索角色卡名称、描述或标签...'" class="w-full border py-3 pl-12 pr-12 text-base outline-none">
-                        <button v-if="searchQuery" aria-label="清空搜索" @click="searchQuery = ''; searchInput.focus()" class="absolute right-4 text-gray-400 hover:text-gray-600 p-1 rounded-full hover:bg-gray-200 transition-all">
+                        <input v-model="searchDraft" ref="searchInput" :aria-label="searchPlaceholder" type="text" enterkeyhint="search" autocomplete="off" :maxlength="searchMode === 'authors' ? 80 : 100" @keydown.enter="onSearchEnter" :placeholder="searchPlaceholder" class="w-full border py-3 pl-12 pr-12 text-base outline-none">
+                        <button v-if="searchDraft" aria-label="清空输入" @click="searchDraft = ''; searchInput.focus()" class="absolute right-4 text-gray-400 hover:text-gray-600 p-1 rounded-full hover:bg-gray-200 transition-all">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                         </button>
                     </div>
 
-                    <!-- Popular Tags in Modal -->
-                    <div v-if="contentSection !== 'uitemplates' && modalPopularTags.length > 0" class="mt-6">
+                    <div v-if="searchMode === 'authors'" class="search-author-hits" aria-live="polite">
+                        <p v-if="publicAuthors.state === 'loading'">正在查找作者…</p>
+                        <p v-else-if="publicAuthors.state === 'error'">作者搜索失败，请重试。</p>
+                        <p v-else-if="publicAuthors.state === 'done' && !publicAuthors.items.length">没有找到匹配的作者，试试昵称中的几个字。</p>
+                        <ul v-else-if="publicAuthors.items.length" aria-label="匹配的作者">
+                            <li v-for="author in publicAuthors.items" :key="author.id">
+                                <a :href="'/author/' + author.id" @click.exact.prevent="showSearchModal = false; openAuthor(author.id)">
+                                    <user-avatar :user-id="author.id" :name="author.username"></user-avatar>
+                                    <span>{{ author.username }}</span><span aria-hidden="true">›</span>
+                                </a>
+                            </li>
+                        </ul>
+                    </div>
+                    <div v-if="searchMode === 'works' && contentSection !== 'uitemplates' && modalPopularTags.length > 0" class="mt-6">
                         <div class="flex items-center gap-2 mb-3 px-1">
                             <svg class="w-4 h-4 text-primary-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"></path></svg>
                             <span class="text-xs font-bold text-gray-500 uppercase tracking-wider">热门标签</span>
@@ -1251,7 +1259,7 @@
                         </div>
                         <div class="search-tag-options flex flex-wrap gap-2" aria-label="热门标签" role="group">
                             <button v-for="tag in modalPopularTags" :key="tag"
-                                    @click="searchTag(tag); submitSearch()"
+                                    @click="submitWorkSearch(tag)"
                                     class="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-200 border active:scale-95"
                                     :class="selectedTag === tag
                                         ? 'bg-primary-500 text-white border-primary-500 shadow-md shadow-primary-200'
@@ -1263,15 +1271,17 @@
                 </div>
                 <div class="bg-gray-50 px-6 py-4 border-t border-gray-100 flex justify-end">
                     <button @click="closeSearch" class="text-sm font-bold text-gray-500 hover:text-gray-800 px-4 py-2 rounded-xl hover:bg-gray-200 transition-all">关闭</button>
-                    <button @click="submitSearch" class="btn-primary ml-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-bold px-6 py-2 rounded-xl shadow-lg shadow-primary-200 transition-all active:scale-95">
-                        查看结果
+                    <button type="button" @click="submitSearch" :disabled="searchMode === 'authors' && (!searchDraft.trim() || publicAuthors.state === 'loading')" class="btn-primary ml-2 bg-primary-600 hover:bg-primary-700 text-white text-sm font-bold px-6 py-2 rounded-xl shadow-lg shadow-primary-200 transition-all active:scale-95">
+                        {{ searchMode === 'authors' ? '查找作者' : (contentSection === 'uitemplates' ? '查看模板' : '查看作品') }}
                     </button>
                 </div>
             </div>
         </div>
 
+        </transition>
         <!-- Tag Library Modal -->
-        <div v-if="showTagLibrary" class="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4 pb-4 bg-gray-900/60 backdrop-blur-sm animate-fade-in" @click.self="showTagLibrary = false">
+        <transition name="cut-overlay">
+        <div v-if="showTagLibrary" class="plaza-tag-library fixed inset-0 z-50 flex items-start justify-center pt-16 px-4 pb-4 bg-gray-900/60 backdrop-blur-sm animate-fade-in" @click.self="showTagLibrary = false">
             <div class="modal-panel w-full max-w-xl bg-white rounded-[2rem] shadow-2xl flex flex-col max-h-[80vh] animate-slide-down">
                 <div class="p-5 border-b border-gray-100 flex items-center justify-between flex-shrink-0">
                     <div class="flex items-center gap-2">
@@ -1305,6 +1315,8 @@
                 </div>
             </div>
         </div>
+
+        </transition>
 
         <!-- UI Template Detail Modal -->
         <div v-if="selectedTemplate" class="fixed inset-0 z-50 bg-white overflow-y-auto no-scrollbar template-detail-scroll animate-detail-slide-up-mobile md:flex md:items-center md:justify-center md:bg-black/60 md:p-4 md:backdrop-blur-sm md:overflow-hidden md:animate-fade-in">
@@ -2233,12 +2245,18 @@
         const isR18Card = card => card?.is_r18 === true || card?.is_r18 === 1 || (Array.isArray(card?.tags) && card.tags.some(isR18Tag));
 
         const WorkTags = {
-            props: { card: { type: Object, required: true }, full: Boolean },
+            props: { card: { type: Object, required: true }, full: Boolean, keyword: String },
             computed: {
                 tags() {
                     const authored = this.card.tags || [];
                     const values = this.full ? [this.card.discovery_genre, ...authored] : (this.card.list_copy?.tags ?? authored);
                     const tags = values.filter(tag => typeof tag === 'string' && tag.trim()).map(tag => tag.trim());
+                    const term = this.keyword?.trim().replace(/^#(?=\S)/, '').toLowerCase();
+                    if (term) {
+                        const match = tags.find(tag => tag.toLowerCase() === term)
+                            || tags.find(tag => tag.toLowerCase().includes(term));
+                        if (match) tags.unshift(match);
+                    }
                     if (isR18Card(this.card)) tags.unshift('R18');
                     const unique = [...new Set(tags.map(tag => isR18Tag(tag) ? 'R18' : tag))];
                     return this.full ? unique : unique.slice(0, 3);
@@ -2250,20 +2268,24 @@
         };
 
         const WorkCoverCounts = {
-            props: { card: { type: Object, required: true } },
+            props: { card: { type: Object, required: true }, inline: Boolean },
             computed: {
                 hasVariables() {
                     return this.card.ui_template_variable_count != null
                         && (this.card.ui_template_count > 0 || this.card.ui_template_variable_count > 0);
                 },
-                label() {
+                details() {
                     return [
                         this.card.worldbook_entry_count > 0 && `世界书 ${this.card.worldbook_entry_count} 条`,
                         this.hasVariables && `${this.card.ui_template_variable_count} 个变量`
-                    ].filter(Boolean).join('，');
-                }
+                    ].filter(Boolean);
+                },
+                label() { return this.details.join('，'); }
             },
-            template: `<span v-if="label" class="work-cover-counts" role="img" :aria-label="label" :title="label">
+            template: `<span v-if="inline && details.length" class="work-count-summary">
+                <span v-for="detail in details" :key="detail">{{ detail }}</span>
+            </span>
+            <span v-else-if="label" class="work-cover-counts" role="img" :aria-label="label" :title="label">
                 <span v-if="card.worldbook_entry_count > 0" class="work-count-book">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.1C9.3 4.3 6.2 4 3 4.6v13.6c3.2-.6 6.3-.3 9 1.5 2.7-1.8 5.8-2.1 9-1.5V4.6c-3.2-.6-6.3-.3-9 1.5Zm0 0v13.6"/></svg>{{ card.worldbook_entry_count }}
                 </span>
@@ -2651,7 +2673,6 @@
                     get: () => isDiscoveryList.value ? discoverySort.value : otherSort.value,
                     set: sort => { (isDiscoveryList.value ? discoverySort : otherSort).value = sort; }
                 });
-                const cardApiSort = computed(() => isDiscoveryList.value && cardSort.value === 'updated' ? 'releases' : cardSort.value);
                 const discoveryGenres = ['', '东幻', '西幻', '未来', '现代', '古代'];
                 const discoveryGenre = ref('');
                 const newSeed = () => Math.floor(Math.random() * 2147483647);
@@ -2700,30 +2721,46 @@
                 const removeTitleWord = word => { titleWords.value = titleWords.value.filter(item => item !== word); };
                 watch(titleWords, words => safeStorage.setItem(titleStorageKey, JSON.stringify(words)));
                 const authorQuery = ref('');
-                const authorResults = ref([]);
-                const authorSearchState = ref('idle');
-                let authorSearchId = 0;
-                const resetAuthorResults = () => {
-                    ++authorSearchId;
-                    authorResults.value = [];
-                    authorSearchState.value = 'idle';
-                };
-                const searchBlockAuthors = async () => {
-                    const term = authorQuery.value.trim();
-                    if (!term) return;
-                    const request = ++authorSearchId;
-                    authorSearchState.value = 'loading';
-                    try {
-                        const response = await fetch(API_BASE + '/api/authors/search?' + new URLSearchParams({ q: term }), { headers: getCardRequestHeaders() });
-                        if (!response.ok) throw Error();
-                        const results = await response.json();
-                        if (request !== authorSearchId) return;
-                        authorResults.value = results;
-                        authorSearchState.value = 'done';
-                    } catch {
-                        if (request === authorSearchId) authorSearchState.value = 'error';
+                function createAuthorLookup(scope) {
+                    const result = reactive({ items: [], state: 'idle' });
+                    let active;
+                    function reset() {
+                        active?.abort();
+                        active = null;
+                        result.items = [];
+                        result.state = 'idle';
                     }
-                };
+                    async function find(term) {
+                        reset();
+                        if (!term) return;
+                        const controller = new AbortController();
+                        active = controller;
+                        result.state = 'loading';
+                        const params = new URLSearchParams({ q: term });
+                        if (scope === 'public') {
+                            params.set('scope', scope);
+                            if (getCatalogScope() === 'guest') params.set('exclude_r18', '1');
+                        }
+                        try {
+                            const response = await fetch(API_BASE + '/api/authors/search?' + params, {
+                                headers: getCardRequestHeaders(), signal: controller.signal
+                            });
+                            if (!response.ok) throw Error();
+                            const items = await response.json();
+                            if (controller.signal.aborted) return;
+                            result.items = items;
+                            result.state = 'done';
+                        } catch {
+                            if (!controller.signal.aborted) result.state = 'error';
+                        } finally {
+                            if (active === controller) active = null;
+                        }
+                    }
+                    return { result, find, reset };
+                }
+                const blockAuthorLookup = createAuthorLookup('blocks');
+                const resetAuthorResults = blockAuthorLookup.reset;
+                const searchBlockAuthors = () => blockAuthorLookup.find(authorQuery.value.trim());
                 const blockCount = computed(() => blockedTags.value.length + blockedAuthors.value.length + titleWords.value.length);
                 const isBlockedAuthor = id => blockedAuthors.value.some(a => a.id === id);
                 const toggleAuthorBlock = ({ id, username }) => {
@@ -2814,17 +2851,23 @@
                 };
                 // An author page lists one uploader's public works; this is the profile shown above them.
                 const viewingAuthor = ref(null);
-                const sectionSearchQueries = reactive({ all: '', unreviewed: '', uitemplates: '' });
+                const filterKey = computed(() => [currentTab.value, currentTab.value === 'author' ? viewingAuthor.value?.id : '', contentSection.value].join('/'));
+                const sectionSearchQueries = reactive({});
                 const searchQuery = computed({
-                    get: () => sectionSearchQueries[contentSection.value] || '',
-                    set: (value) => { sectionSearchQueries[contentSection.value] = value; }
+                    get: () => sectionSearchQueries[filterKey.value] || '',
+                    set: (value) => { sectionSearchQueries[filterKey.value] = value; }
                 });
-                const sectionSelectedTags = reactive({ all: '', unreviewed: '' });
+                const sectionSelectedTags = reactive({});
                 const selectedTag = computed({
-                    get: () => sectionSelectedTags[contentSection.value] || '',
+                    get: () => sectionSelectedTags[filterKey.value] || '',
                     set: (value) => {
-                        if (contentSection.value !== 'uitemplates') sectionSelectedTags[contentSection.value] = value || '';
+                        if (contentSection.value !== 'uitemplates') sectionSelectedTags[filterKey.value] = value || '';
                     }
+                });
+                const cardApiSort = computed(() => {
+                    if (isDiscoveryList.value && cardSort.value === 'random' && (searchQuery.value || selectedTag.value)) return 'latest';
+                    if (isDiscoveryList.value && cardSort.value === 'updated') return 'releases';
+                    return cardSort.value;
                 });
                 const myUploadedIds = ref(JSON.parse(safeStorage.getItem('my_uploaded_ids') || '[]'));
                 const configuredPopularTags = ref([]);
@@ -2856,7 +2899,21 @@
                 const showSearchModal = ref(false);
                 const searchInput = ref(null);
                 const searchTrigger = ref(null);
+                const searchDraft = ref('');
+                const searchMode = ref('works');
+                const authorLookup = createAuthorLookup('public');
+                const searchPlaceholder = computed(() => {
+                    if (searchMode.value === 'authors') return '输入作者昵称';
+                    return contentSection.value === 'uitemplates' ? '输入模板名称、简介或文件名' : '输入作品标题或标签';
+                });
+                const setSearchMode = mode => {
+                    searchMode.value = mode;
+                    searchInput.value?.focus();
+                };
+                watch([searchDraft, searchMode, showSearchModal], authorLookup.reset, { flush: 'sync' });
                 const openSearch = async () => {
+                    searchMode.value = 'works';
+                    searchDraft.value = searchQuery.value;
                     showSearchModal.value = true;
                     await nextTick();
                     searchInput.value?.focus({ preventScroll: true });
@@ -3914,16 +3971,30 @@
                     selectedTag.value = '';
                 };
 
-                const submitSearch = () => {
-                    showSearchModal.value = false;
-                    if (!searchQuery.value && !selectedTag.value) return;
-                    if (isDiscoveryList.value && discoveryGenre.value) {
+                const submitWorkSearch = (tag = '') => {
+                    const query = tag ? '' : searchDraft.value.trim();
+                    const targetTag = tag && tag !== selectedTag.value ? tag : '';
+                    const newPublicSearch = isDiscoveryList.value && (query || targetTag);
+                    const resetSort = newPublicSearch && cardSort.value !== 'random';
+                    const changed = query !== searchQuery.value || targetTag !== selectedTag.value || resetSort
+                        || (newPublicSearch && discoveryGenre.value);
+                    searchQuery.value = query;
+                    selectedTag.value = targetTag;
+                    if (newPublicSearch) {
                         discoveryGenre.value = '';
-                        return; // The genre watcher fetches the unscoped search.
+                        cardSort.value = 'random';
                     }
-                    clearTimeout(filterFetchTimer);
-                    if (contentSection.value === 'uitemplates') fetchUiTemplates({ page: 1 });
-                    else fetchCards({ page: 1 });
+                    closeSearch();
+                    if (!changed && currentPage.value !== 1) goToPage(1);
+                };
+                const submitSearch = () => {
+                    if (searchMode.value === 'works') return submitWorkSearch();
+                    if (authorLookup.result.state !== 'loading') authorLookup.find(searchDraft.value.trim());
+                };
+                const onSearchEnter = event => {
+                    if (event.isComposing || event.keyCode === 229) return;
+                    event.preventDefault();
+                    submitSearch();
                 };
 
                 const isUiTemplateCard = (card) => {
@@ -4217,13 +4288,16 @@
                     });
                     if (requestedScope === 'guest') params.set('exclude_r18', '1');
                     if (!requestedMine && requestedZone === 'reviewed') params.set('view', 'list');
-                    if (requestedQuery) params.set('q', requestedQuery);
+                    if (requestedQuery) {
+                        params.set('q', requestedQuery);
+                        params.set('search_scope', 'work');
+                    }
                     if (requestedTag) params.set('tag', requestedTag);
                     if (requestedMine) params.set('mine', '1');
                     if (requestedAuthor) params.set('author', String(requestedAuthor));
                     if (isDiscoveryList.value) {
                         applyDiscoveryFilters(params);
-                        if (requestedSort === 'random') {
+                        if (cardApiSort.value === 'random') {
                             params.set('seed', String(discoverySeed.value));
                             for (const [key,value] of Object.entries(discoveryHistoryQuery)) params.set(key,value);
                         }
@@ -4655,12 +4729,13 @@
                     closeSelectedCard();
                     closeTemplateDetail();
                     // When nothing below changes no watcher fires, so the list is fetched here.
-                    const unchanged = currentTab.value === 'author' && contentSection.value === 'all' && !selectedTag.value;
+                    const unchanged = currentTab.value === 'author' && contentSection.value === 'all' && !selectedTag.value && !searchQuery.value;
                     if (viewingAuthor.value?.id !== authorId) viewingAuthor.value = { id: authorId };
                     authorBioEditing.value = false;
-                    selectedTag.value = '';
                     contentSection.value = 'all';
                     currentTab.value = 'author';
+                    searchQuery.value = '';
+                    selectedTag.value = '';
                     if (unchanged) fetchCards({ page: 1 });
                     await nextTick(); // Give the author page its history entry before moving to the top.
                     if (currentTab.value !== 'author' || viewingAuthor.value?.id !== authorId) return;
@@ -4685,14 +4760,14 @@
                         return;
                     }
                     contentSection.value = back.section;
-                    selectedTag.value = back.tag;
                     currentTab.value = back.tab;
+                    selectedTag.value = back.tag;
                     cardSort.value = back.sort;
                     // Tab watchers load page one. After they settle, restore the saved page underneath the detail.
                     await nextTick();
                     restoringAuthorTab = false;
                     if (currentTab.value !== back.tab) return;
-                    clearTimeout(filterFetchTimer);
+
                     await (back.section === 'uitemplates' ? fetchUiTemplates({ page: back.page }) : fetchCards({ page: back.page }));
                     await nextTick();
                     if (currentTab.value === back.tab) {
@@ -6954,76 +7029,50 @@
                 const totalPages = computed(() => Math.ceil(currentListLength.value / catalogPageSize.value));
 
 
-                const pageNumbers = computed(() => {
-                    const total = totalPages.value;
-                    const cur = currentPage.value;
-                    const compact = windowWidth.value <= 480;
-                    if (total <= (compact ? 5 : 7)) return Array.from({ length: total }, (_, i) => i + 1);
-                    const radius = compact ? 0 : 1;
-                    const center = compact ? Math.min(total - 1, Math.max(2, cur)) : cur;
-                    const first = Math.max(2, center - radius);
-                    const last = Math.min(total - 1, center + radius);
-                    const pages = [1];
-                    if (first > 2) pages.push('...');
-                    for (let p = first; p <= last; p++) pages.push(p);
-                    if (last < total - 1) pages.push('...');
-                    pages.push(total);
-                    return pages;
-                });
-
+                const pageNumbers = computed(() => DiscoveryFront.catalogPageNumbers(
+                    totalPages.value, currentPage.value, windowWidth.value <= 480
+                ));
+                const turningCatalogPage = ref(false);
                 const feedToolbar = ref(null);
-                const goToPage = async (target) => {
+                const goToPage = async (target, event) => {
                     const page = Math.min(Math.max(Number(target) || 1, 1), Math.max(totalPages.value, 1));
-                    if (page === currentPage.value || cardPageLoading.value) return;
-                    if (contentSection.value === 'uitemplates') await fetchUiTemplates({ page });
-                    else await fetchCards({ page });
-                    if (currentPage.value === page && isDiscoveryList.value) {
+                    if (page === currentPage.value || cardPageLoading.value || turningCatalogPage.value) return;
+                    const origin = event?.currentTarget;
+                    const keyboard = event?.type === 'keyup' || (event?.type === 'click' && event.detail === 0);
+                    turningCatalogPage.value = true;
+                    try {
+                        if (contentSection.value === 'uitemplates') await fetchUiTemplates({ page });
+                        else await fetchCards({ page });
+                        if (currentPage.value !== page || !isDiscoveryList.value) return;
                         await nextTick();
+                        if (keyboard && (document.activeElement === origin || document.activeElement === document.body)) {
+                            feedToolbar.value?.focus({ preventScroll: true });
+                        }
                         feedToolbar.value?.scrollIntoView({ block: 'start' });
+                    } finally {
+                        turningCatalogPage.value = false;
                     }
                 };
 
-                const jumpToPage = () => {
+                const jumpToPage = event => {
                     const target = parseInt(jumpPageInput.value, 10);
                     if (!Number.isFinite(target)) {
                         jumpPageInput.value = '';
                         return;
                     }
-                    goToPage(target);
+                    goToPage(target, event);
                     jumpPageInput.value = '';
                 };
 
-                let filterFetchTimer = null;
-                watch([searchQuery, selectedTag], () => {
-                    clearTimeout(filterFetchTimer);
-                    if (contentSection.value === 'uitemplates') {
-                        uiTemplatesRequestController?.abort();
-                        uiTemplatesRequestId += 1;
-                    } else {
-                        cardRequestController?.abort();
-                        cardsRequestId += 1;
-                    }
-                    loading.value = true;
-                    cardPageLoading.value = true;
-                    pendingCardPage.value = 1;
-                    filterFetchTimer = setTimeout(() => {
-                        if (contentSection.value === 'uitemplates') fetchUiTemplates({ page: 1 });
-                        else fetchCards({ page: 1 });
-                    }, 180);
-                });
-                watch([blockedTags, blockedAuthors, titleWords, discoveryGenre], () => {
-                    if (isDiscoveryList.value) {
-                        clearTimeout(filterFetchTimer);
-                        cards.value = [];
-                        cardCatalogTotal.value = 0;
-                        fetchCards({ page: 1 });
-                    }
-                });
-                watch(discoverySeed, () => { if (isDiscoveryList.value) fetchCards({ page: 1 }); });
-                watch([cardSort, currentTab, contentSection], ([sort, tab, section], [oldSort, oldTab, oldSection]) => {
-                    if (!selectedCard.value && detailRequest) stopPreviewOpening();
-                    if (sort === oldSort || tab !== oldTab || section !== oldSection) return;
-                    clearTimeout(filterFetchTimer);
+                watch([searchQuery, selectedTag, cardSort, currentTab, contentSection,
+                    blockedTags, blockedAuthors, titleWords, discoveryGenre, discoverySeed], (now, prev) => {
+                    const [query, tag, sort, tab, section] = now;
+                    const [oldQuery, oldTag, oldSort, oldTab, oldSection] = prev;
+                    const changedCatalog = tab !== oldTab || section !== oldSection;
+                    if ((changedCatalog || sort !== oldSort) && !selectedCard.value && detailRequest) stopPreviewOpening();
+                    // Section and tab transitions have their own loaders.
+                    if (changedCatalog) return;
+                    if (query === oldQuery && tag === oldTag && sort === oldSort && !isDiscoveryList.value) return;
                     if (contentSection.value === 'uitemplates') fetchUiTemplates({ page: 1 });
                     else fetchCards({ page: 1 });
                 });
@@ -7090,6 +7139,8 @@
                             fetchCards({ page: 1 });
                         }
                         clearCardFilters();
+                    } else {
+                        searchQuery.value = '';
                     }
                     cardSort.value = sort;
                 };
@@ -7130,7 +7181,14 @@
                         if (!controller.signal.aborted) showToast('作者信息加载失败', 'error');
                     }
                 });
+                const isFrontLocked = card => isR18Card(card) && !r18Confirmed.value;
+                const arrivalImage = (card, cover) => isFrontLocked(card) ? null : {
+                    fetchpriority: cover?.ahead ? 'low' : null,
+                    srcset: !cover?.compact && card.thumbnail_url?.includes('/thumbnail?') ? sizedThumbnailUrl(card.thumbnail_url, 480) + ' 2x' : null,
+                    src: sizedThumbnailUrl(card.thumbnail_url, 240) || defaultAvatar
+                };
                 const front = DiscoveryFront.use({
+                    arrivalImage,
                     total: cardCatalogTotal,
                     ranked: editionRanked, seed: discoverySeed,
                     scope: viewerScope,
@@ -7187,7 +7245,6 @@
                 });
                 const arrivalRail = ref(null);
                 const arrivalNav = DiscoveryFront.useArrivalShelf(arrivalRail, front);
-                const isFrontLocked = card => isR18Card(card) && !r18Confirmed.value;
                 const frontCover = (card, width = 480) => card && !isFrontLocked(card) ? sizedThumbnailUrl(card.thumbnail_url, width) : '';
                 const openFrontCard = (card, source) => {
                     if (!isFrontLocked(card)) return previewCard(card, source);
@@ -7199,8 +7256,8 @@
                     isDiscoveryList.value ? pagedCards.value : [], cardSort.value, fullDay
                 ));
                 const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' });
-                const updateStamp = new Intl.DateTimeFormat('zh-CN', {
-                    month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+                const updateClock = new Intl.DateTimeFormat('zh-CN', {
+                    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
                 });
                 const shelfDate = (value, formatter) => {
                     const time = DiscoveryFront.catalogTime(value);
@@ -7211,10 +7268,10 @@
                     return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
                 };
                 const arrivalDate = value => shelfDate(value, shortDate);
-                const updateDate = value => shelfDate(value, updateStamp);
+                const updateTime = value => shelfDate(value, updateClock);
                 watch(showPicksLayout, active => { if (active) loadPlazaActivity(); }, { immediate: true });
                 watch(contentSection, section => {
-                    clearTimeout(filterFetchTimer);
+
                     if (section === 'unreviewed' && cardSort.value === 'featured') {
                         cardSort.value = 'latest';
                         return;
@@ -7330,6 +7387,8 @@
                 });
 
                 onUnmounted(() => {
+                    authorLookup.reset();
+                    blockAuthorLookup.reset();
                     document.removeEventListener('pointerdown', dismissSortOutside, true);
                     document.removeEventListener('focusin', dismissSortOutside);
                     detailRequest?.abort();
@@ -7350,7 +7409,7 @@
                     clearInterval(danmakuTimer);
                     if (commentsLoadObserver) commentsLoadObserver.disconnect();
                     if (tagLibraryLoadObserver) tagLibraryLoadObserver.disconnect();
-                    clearTimeout(filterFetchTimer);
+
                     cardRequestController?.abort();
                     uiTemplatesRequestController?.abort();
                     cardTagsRequestController?.abort();
@@ -7389,9 +7448,9 @@
                 return {
                     isDark, themeFollowsParent, toggleTheme,
                     isDiscoveryList, discoveryGenres, discoveryGenre, shuffleDiscovery, blockRules, blockedTags, blockedAuthors, blockCount, isBlockedAuthor, toggleAuthorBlock, titleDraft, titleWords, addTitleWord, removeTitleWord,
-                    authorQuery, authorResults, authorSearchState, resetAuthorResults, searchBlockAuthors, blockDialog, openBlockSettings,
+                    authorQuery, blockAuthorResults: blockAuthorLookup.result, resetAuthorResults, searchBlockAuthors, blockDialog, openBlockSettings,
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
-                    cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, toggleSortMenu, closeSortMenu, selectDiscoveryGenre, onSortMenuKey, homeSorts, selectHomeSort, popularSorts, isPopularSort, isRankedList, lastPopularSort, openCatalogSort, showPicksLayout, feedToolbar, editionRanked, front, randomTitle, randomFooter, randomBatchDisabled, randomBatchLabel, changeRandomBatch, arrivalRail, arrivalNav, frontCover, isFrontLocked, openFrontCard, firstPublishedAt: DiscoveryFront.firstPublishedAt, arrivalDate, updateDate, shelfDateTime, releaseDates,
+                    cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, toggleSortMenu, closeSortMenu, selectDiscoveryGenre, onSortMenuKey, homeSorts, selectHomeSort, popularSorts, isPopularSort, isRankedList, lastPopularSort, openCatalogSort, showPicksLayout, feedToolbar, editionRanked, front, randomTitle, randomFooter, randomBatchDisabled, randomBatchLabel, changeRandomBatch, arrivalRail, arrivalNav, arrivalImage, frontCover, isFrontLocked, openFrontCard, firstPublishedAt: DiscoveryFront.firstPublishedAt, arrivalDate, updateTime, shelfDateTime, releaseDates,
                     openFavorites, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
                     plazaActivity, openCardFromLink, latestLabel, submissionQuota, quotaFull, cardPauseNotice, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox, rejectionHistory, moderationAuthHeaders,
                     requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
@@ -7399,7 +7458,8 @@
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
                     openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
                     TIP_PRESETS, tipsEnabled, canTipAuthor, showTipModal, danmakuItems, removeDanmaku, tipCookies, tipMessage, tipCookiesValid, tipSubmitting, openTipModal, submitTip, receivedTips, authorHueStyle, formatJoinDate, isSelf, followBusy, toggleFollow, pickAvatar, loading, searchQuery, selectedTag, clearCardFilters, pagedCards, defaultAvatar,
-                    cupOpen, enterCup, showUploadModal, showSearchModal, searchTrigger, searchInput, openSearch, closeSearch, showUserMenu, uploadingCard, uploadingTemplate, isUploading, isUploadingTemplate,
+                    cupOpen, enterCup, showUploadModal, showSearchModal, searchTrigger, searchInput, openSearch, closeSearch,
+                    searchDraft, searchMode, setSearchMode, searchPlaceholder, publicAuthors: authorLookup.result, submitWorkSearch, onSearchEnter, showUserMenu, uploadingCard, uploadingTemplate, isUploading, isUploadingTemplate,
                     editingTemplate, showTemplateEditModal, isTemplateEditSaving, startEditTemplate, handleEditTemplateFileSelect, confirmEditTemplate,
                     selectedTemplate, selectedTemplateLoading, selectedTemplatePreviewItems, openTemplateDetail, closeTemplateDetail,
                     handleFileSelect, handleTemplateFileSelect, confirmUpload, confirmTemplateUpload, handleUploadClick,
@@ -7433,7 +7493,7 @@
                     // Visit Tracking
                     totalVisits,
                     tagsExpanded, showTagLibrary, allTags, visibleTagLibrary, tagLibraryLoadSentinel, tagLibraryDisplayTotal, tagLibraryLoading,
-                    catalogPageSize, currentPage, totalPages, pageNumbers, currentListLength, goToPage, jumpPageInput, jumpToPage
+                    catalogPageSize, currentPage, totalPages, pageNumbers, turningCatalogPage, currentListLength, goToPage, jumpPageInput, jumpToPage
                 };
             }
         });
@@ -7451,12 +7511,26 @@
                 });
             }, { rootMargin: '200px 0px' })
             : null;
-        // Give the excerpt an extra line when the title fits on one at the current width.
+        // An excerpt can resize the whole shelf. Finish measuring every title before
+        // applying its line count on the next frame, outside ResizeObserver delivery.
+        const pendingTitleLines = new Map();
+        let titleLinesFrame = 0;
+        function applyTitleLines() {
+            titleLinesFrame = 0;
+            for (const [title, lines] of pendingTitleLines) {
+                const card = title.closest('.content-card, .arrival-list > li');
+                if (card && card.dataset.titleLines !== lines) card.dataset.titleLines = lines;
+            }
+            pendingTitleLines.clear();
+        }
         const titleLineObserver = 'ResizeObserver' in window
-            ? new ResizeObserver(entries => entries.forEach(({ target, contentRect }) => {
-                const lines = Math.round(contentRect.height / parseFloat(getComputedStyle(target).lineHeight));
-                target.closest('.content-card')?.setAttribute('data-title-lines', String(lines));
-            }))
+            ? new ResizeObserver(entries => {
+                for (const { target, contentRect } of entries) {
+                    const lineHeight = parseFloat(getComputedStyle(target).lineHeight);
+                    pendingTitleLines.set(target, String(Math.round(contentRect.height / lineHeight)));
+                }
+                if (!titleLinesFrame) titleLinesFrame = requestAnimationFrame(applyTitleLines);
+            })
             : null;
         function positionTabUnderline(group) {
             const active = group.querySelector('[aria-pressed="true"]');
@@ -7466,6 +7540,7 @@
             }
             group.style.setProperty('--tab-x', active.offsetLeft + 'px');
             group.style.setProperty('--tab-width', active.offsetWidth);
+            group.style.setProperty('--tab-bottom', (active.offsetTop + active.offsetHeight) + 'px');
             group.dataset.underline = '';
         }
         app.directive('active-underline', {
@@ -7481,10 +7556,49 @@
             },
             unmounted(group) { group._tabResize?.disconnect(); }
         });
+        // Load each decoration on its first enabled card. The catalogue can mount on its own.
+        function lazyCardDirective(load) {
+            let directive;
+            let requested = false;
+            let waiting = new Map();
+
+            function apply(hook, el, binding) {
+                if (directive) return directive[hook](el, binding);
+                if (!waiting) return;
+                if (!binding.value) {
+                    waiting.delete(el);
+                    return;
+                }
+                waiting.set(el, binding.value);
+                if (requested) return;
+                requested = true;
+                load().then(module => {
+                    directive = module.default;
+                    for (const [tile, value] of waiting) directive.mounted(tile, { value });
+                }).catch(error => console.warn('Could not apply card decoration:', error))
+                    .finally(() => { waiting = null; });
+            }
+
+            return {
+                mounted(el, binding) { apply('mounted', el, binding); },
+                updated(el, binding) {
+                    if (binding.value !== binding.oldValue) apply('updated', el, binding);
+                },
+                beforeUnmount(el) {
+                    waiting?.delete(el);
+                    directive?.beforeUnmount(el);
+                }
+            };
+        }
+        app.directive('cover-tone', lazyCardDirective(() => import('/card-cover-tone.js')));
+        app.directive('shelf-enter', lazyCardDirective(() => import('/shelf-entrance.js')));
         app.directive('recommendation-impression', discoveryHistory.directive);
         app.directive('title-lines', {
             mounted: element => titleLineObserver?.observe(element),
-            unmounted: element => titleLineObserver?.unobserve(element)
+            unmounted(element) {
+                titleLineObserver?.unobserve(element);
+                pendingTitleLines.delete(element);
+            }
         });
         app.directive('lazy-card-image', {
             mounted(element, binding) {

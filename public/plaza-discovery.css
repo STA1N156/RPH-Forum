@@ -1,0 +1,401 @@
+/* The glass lip catches light along the cut edge. The artwork and type remain sharp. */
+html[data-card-material="cut"] .discovery-home {
+    --cut-strength: 22%;
+    --rim-lit: rgb(255 255 255 / 47%);
+    --rim-shade: rgb(38 48 67 / 11%);
+    --rim-mist: rgb(255 255 255 / 14%);
+
+    :is(.arrival-list:not(.arrival-pending) > li, .character-card-list .content-card) {
+        --cut-ink: var(--cover-tone, var(--p-line-2));
+        position: relative;
+        isolation: isolate;
+        border-color: color-mix(in srgb, var(--cut-ink) 10%, var(--p-line)) !important;
+        border-radius: 9px !important;
+        box-shadow: 1px 2px 1px -1px color-mix(in srgb, var(--cut-ink) 16%, var(--p-line)),
+            0 6px 13px -10px rgb(22 29 44 / 38%) !important;
+
+        &::before {
+            content: "";
+            pointer-events: none;
+            position: absolute;
+            inset: 0;
+            /* Percentage margins use the tile width and follow the exact 3:4 art. */
+            margin-top: calc(400% / 3);
+            z-index: -1;
+            background:
+                linear-gradient(color-mix(in srgb, var(--cut-ink) var(--cut-strength), transparent), transparent)
+                    left top / 1px 32px no-repeat,
+                radial-gradient(ellipse 70% 48px at 0 0,
+                    color-mix(in srgb, var(--cut-ink) var(--cut-strength), transparent),
+                    color-mix(in srgb, var(--cut-ink) calc(var(--cut-strength) / 4), transparent) 48%, transparent 85%);
+        }
+
+        &::after {
+            content: "";
+            pointer-events: none;
+            position: absolute;
+            inset: 0;
+            border-radius: inherit;
+            z-index: 2;
+            box-shadow: inset 1px 1px 0 var(--rim-lit), inset -1px -1px 0 var(--rim-shade);
+        }
+    }
+
+    /* Only two pixels sample the decoded cover. The rest of the frame is a painted hairline. */
+    :is(.arrival-thumb, .character-card-list .card-cover):has(> img)::after {
+        display: block !important;
+        content: "";
+        pointer-events: none;
+        position: absolute;
+        inset: auto 0 0;
+        z-index: 1;
+        height: 2px;
+        border-radius: 0;
+        background: var(--rim-mist);
+        box-shadow: inset 0 -1px var(--rim-lit);
+        -webkit-backdrop-filter: blur(2px);
+        backdrop-filter: blur(2px);
+    }
+
+    .arrival-text strong { min-height: 0; }
+    .arrival-excerpt {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 1;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+        margin: 4px 0 0;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--p-ink-2);
+    }
+    .arrival-list > li:is([data-title-lines="1"], :not(:has(.work-tags))) .arrival-excerpt {
+        -webkit-line-clamp: 2;
+    }
+    .arrival-list > li[data-title-lines="1"]:not(:has(.work-tags)) .arrival-excerpt {
+        -webkit-line-clamp: 3;
+    }
+}
+html[data-card-material="cut"][data-app-theme="dark"] .discovery-home {
+    --rim-lit: rgb(239 246 255 / 25%);
+    --rim-shade: rgb(0 0 0 / 32%);
+    --rim-mist: rgb(177 196 219 / 9%);
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+    html[data-card-material="cut"] .discovery-home {
+        :is(.arrival-thumb, .character-card-list .card-cover):has(> img)::after,
+        :is(.arrival-list:not(.arrival-pending) > li, .character-card-list .content-card)::after {
+            content: none;
+        }
+    }
+}
+
+/* Echo the edge light on the single navigation bar above the catalogue. */
+html[data-card-material="cut"]:has(.discovery-home) .site-nav {
+    --nav-glint: rgb(255 255 255 / 68%);
+    border-color: color-mix(in srgb, var(--p-ink) 13%, var(--p-card));
+    box-shadow: inset 0 1px var(--nav-glint), 0 1px 2px rgb(21 30 48 / 6%), 0 8px 20px -12px rgb(21 30 48 / 25%);
+}
+html[data-card-material="cut"][data-app-theme="dark"]:has(.discovery-home) .site-nav {
+    --nav-glint: rgb(221 233 250 / 11%);
+}
+
+/* Recent updates read like facing catalogue pages, with artwork and credits on a shared baseline. */
+html[data-card-material="cut"] .updates-desk {
+    .shelf-heading {
+        display: grid;
+        grid-template-columns: auto minmax(12px, 1fr) auto;
+        gap: clamp(10px, 1.5vw, 22px);
+        padding-bottom: 0;
+        border: 0;
+    }
+    .shelf-heading::after {
+        content: "";
+        grid-area: 1 / 2;
+        height: 4px;
+        border-block: 1px solid var(--p-line-2);
+    }
+    .shelf-all { grid-column: 3; }
+    .shelf-title h2 { font-size: 24px !important; }
+
+    .updates-list { column-gap: clamp(24px, 3vw, 42px); }
+
+    .update-item {
+        --update-cover-width: clamp(116px, 11.3vw, 160px);
+        grid-template-columns: var(--update-cover-width) minmax(0, 1fr);
+        gap: clamp(13px, 1.3vw, 20px);
+        padding-block: 11px;
+        border-bottom-color: var(--p-line);
+    }
+    li.update-item {
+        --rule-ink: var(--cover-tone, var(--p-line-2));
+        border-image: linear-gradient(to right,
+            color-mix(in srgb, var(--rule-ink) 58%, var(--p-line)),
+            color-mix(in srgb, var(--rule-ink) 43%, var(--p-line)) var(--update-cover-width),
+            var(--p-line) 60%, var(--p-line-soft)) 1;
+    }
+    @media (forced-colors: active) {
+        li.update-item { border-image: none; border-bottom-color: CanvasText; }
+    }
+
+    .update-cover {
+        align-self: end;
+        aspect-ratio: 3 / 4;
+        border-radius: 7px;
+        box-shadow: 0 1px 2px rgb(14 21 35 / .14), 0 5px 10px -7px rgb(14 21 35 / .28);
+    }
+    .update-cover::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        box-shadow: inset 0 0 0 1px rgb(24 30 45 / .14), inset 0 -2px 0 rgb(255 255 255 / .24);
+        pointer-events: none;
+    }
+    .update-cover img { transform: none; }
+
+    .update-copy { gap: 6px; }
+    .update-kicker {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) max-content;
+        width: 100%;
+        align-items: baseline;
+        gap: 8px;
+        min-width: 0;
+    }
+    .update-kicker:empty { display: none; }
+    .update-kicker time {
+        grid-column: 2;
+        justify-self: end;
+        color: var(--p-ink-2);
+        white-space: nowrap;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+    }
+    .update-kicker time b {
+        margin-inline-start: 2px;
+        color: var(--p-ink);
+        font-weight: 650;
+    }
+    .update-title {
+        display: block;
+        overflow: visible;
+        overflow-wrap: anywhere;
+        max-width: 100%;
+        font-size: clamp(17px, 1.45vw, 21px);
+        line-height: 1.35;
+        font-weight: 700;
+    }
+    .update-reading {
+        flex: 1 0 3em;
+        align-self: stretch;
+        container: update-reading / size;
+        font-size: 13px;
+        line-height: 1.5;
+    }
+    .update-excerpt:not(:empty) {
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        margin: 0;
+        color: var(--p-ink-2);
+        font: inherit;
+        overflow-wrap: anywhere;
+    }
+    /* Give the excerpt as many complete lines as fit between the title and credits. */
+    @container update-reading (min-height: 4.5em) { .update-excerpt:not(:empty) { -webkit-line-clamp: 3; } }
+    @container update-reading (min-height: 6em) { .update-excerpt:not(:empty) { -webkit-line-clamp: 4; } }
+    @container update-reading (min-height: 7.5em) { .update-excerpt:not(:empty) { -webkit-line-clamp: 5; } }
+    @container update-reading (min-height: 9em) { .update-excerpt:not(:empty) { -webkit-line-clamp: 6; } }
+    @container update-reading (min-height: 10.5em) { .update-excerpt:not(:empty) { -webkit-line-clamp: 7; } }
+
+    .work-count-summary {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 3px 5px;
+        margin-top: auto;
+        color: var(--p-ink-2);
+        font-size: 11.5px;
+        line-height: 1.45;
+        font-variant-numeric: tabular-nums;
+    }
+    .work-count-summary > span {
+        white-space: nowrap;
+        padding: 1px 7px;
+        border-radius: 100px;
+        background: var(--p-sunken, var(--p-line-soft));
+        background: color-mix(in srgb, var(--cover-tone, var(--p-ink-2)) 8%, var(--p-card));
+    }
+
+    .update-byline {
+        width: 100%;
+        margin-top: auto;
+        padding-top: 1px;
+        justify-content: flex-start;
+        gap: 3px 10px;
+    }
+    .work-count-summary + .update-byline { margin-top: 0; }
+    .update-byline .work-byline { max-width: min(46%, 16em); }
+    .work-byline svg { background: transparent; }
+    .update-byline .work-metrics {
+        container-type: normal;
+        width: auto;
+        max-width: 100%;
+        margin: 0;
+        padding: 0;
+        gap: 2px 8px;
+    }
+    .work-stat .metric-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+    .work-stat[type="button"] { position: relative; z-index: 2; }
+
+    @media (min-width: 701px) {
+        .update-reading { font-size: 14px; }
+    }
+    @media (max-width: 700px) {
+        .shelf-title h2 { font-size: 21px !important; }
+        .update-item {
+            --update-cover-width: clamp(104px, 32.3vw, 142px);
+            gap: 11px;
+            padding-block: 9px;
+        }
+        .update-copy { gap: 4px; }
+        .update-title { font-size: 16px; }
+        .update-kicker { gap: 5px; }
+        .update-kicker time { font-size: 11.5px; }
+        .update-byline { flex-wrap: nowrap; gap: 6px; }
+        .update-byline .work-metrics { flex: none; max-width: 72%; column-gap: 6px; }
+    }
+}
+
+/* Retain the current site's filled genre pills and its dropdown arrow. The
+   work-type tabs have a single underline that follows the selected tab. */
+html[data-card-material="cut"] .plaza-home {
+    .catalog-tabs > [role="group"] { position: relative; }
+    .catalog-tabs > [data-underline]::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 20px;
+        height: 2px;
+        border-radius: 1px;
+        background: var(--p-accent);
+        transform: translate(var(--tab-x), calc(var(--tab-bottom) - 1px));
+        pointer-events: none;
+    }
+    .catalog-tabs > [data-underline] button[aria-pressed="true"]::after { content: none; }
+
+    /* A shelf entry gets one animation, driven by the intersection observer. */
+    .discovery-front [data-byline-shelf] > li,
+    .arrival-list[data-shelf-turn] .arrival-thumb img,
+    .character-card-list[data-byline-shelf="catalog"],
+    .character-card-list[data-byline-shelf="catalog"] .content-card { animation: none !important; }
+    &.discovery-home :is(.arrival-list > li, .character-card-list .content-card):hover,
+    &.discovery-home .arrival-item:hover .arrival-thumb,
+    &.discovery-home :is(.arrival-item, .update-item, .character-card-list .content-card):hover :is(.arrival-thumb, .update-cover, .card-cover) img {
+        transform: none !important;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        &.discovery-home :is(.arrival-list:not(.arrival-pending) > li, .character-card-list .content-card, li.update-item) {
+            translate: 0 var(--shelf-float, 0px);
+            transition: translate 180ms cubic-bezier(.2,.75,.3,1) !important;
+            &:has(:focus-visible) { translate: 0 calc(var(--shelf-float, 0px) - 3px); }
+            @media (hover: hover) and (pointer: fine) {
+                &:hover { translate: 0 calc(var(--shelf-float, 0px) - 3px); }
+            }
+            &:active { translate: 0 calc(var(--shelf-float, 0px) + 1px); transition-duration: 80ms !important; }
+        }
+        @supports (animation-timeline: view()) and (animation-range: entry 0% entry 80%) {
+            &.discovery-home :is(.catalog-cell, .timeline-cell, .updates-list > li.update-item) {
+                animation: cut-scroll-rise auto ease-out backwards !important;
+                animation-timeline: view(block) !important;
+                animation-range: entry 0% entry 80% !important;
+            }
+        }
+    }
+    .random-shuffle { min-inline-size: max(124px, 9.6em); }
+    .random-shuffle:hover svg { animation: none; }
+
+    @media (prefers-reduced-motion: no-preference) {
+        .catalog-tabs > [data-underline]::after { transition: transform 215ms var(--p-ease); }
+        .home-feed-sorts[data-underline]::after {
+            transition: transform 245ms var(--p-ease), width 190ms var(--p-ease) !important;
+        }
+        .discovery-genres button[aria-expanded]::after { transition: transform 170ms var(--p-ease); }
+        :is(#home-sort-position #catalog-sort-menu, .home-popular-periods) { animation: cut-menu-in 175ms var(--p-ease); }
+        .random-shuffle[aria-busy="true"] svg { animation: cut-shuffle-pending 900ms ease-in-out 160ms infinite alternate; }
+        .random-shuffle svg[data-shuffled] { animation: cut-shuffle-arrived 260ms var(--p-ease); }
+    }
+}
+@keyframes cut-scroll-rise { from { transform: translateY(7px); } to { transform: none; } }
+@keyframes cut-menu-in { from { opacity: .65; transform: translateY(-4px); } }
+@keyframes cut-shuffle-pending { to { opacity: .45; } }
+@keyframes cut-shuffle-arrived { from { opacity: .35; transform: translateX(-5px); } }
+
+/* The latest homepage opens search and the tag library as separate overlays. */
+html[data-card-material="cut"] :is(.plaza-search-modal, .plaza-tag-library) {
+    &, > .modal-panel { animation: none; }
+
+    @media (prefers-reduced-motion: no-preference) {
+        &.cut-overlay-enter-active { transition: opacity 190ms ease-out; }
+        &.cut-overlay-leave-active { transition: opacity 145ms ease-in; pointer-events: none; }
+        &:is(.cut-overlay-enter-from, .cut-overlay-leave-to) { opacity: 0; }
+        &:is(.cut-overlay-enter-active, .cut-overlay-leave-active) > .modal-panel {
+            transition: transform 150ms cubic-bezier(.2, .7, .25, 1);
+        }
+        &:is(.cut-overlay-enter-from, .cut-overlay-leave-to) > .modal-panel { transform: translateY(-6px); }
+    }
+}
+
+/* Native close(), Escape and click-away retain their focus restoration. */
+@media (prefers-reduced-motion: no-preference) {
+    @supports (transition-behavior: allow-discrete) {
+        html[data-card-material="cut"] #plaza-block-settings {
+            opacity: 0;
+            translate: 0 8px;
+            transition: opacity 130ms ease-in, translate 150ms ease-in,
+                        overlay 150ms allow-discrete, display 150ms allow-discrete;
+            &[open] {
+                opacity: 1;
+                translate: 0;
+                transition: opacity 160ms ease-out, translate 220ms cubic-bezier(.2, .7, .25, 1),
+                            overlay 220ms allow-discrete, display 220ms allow-discrete;
+            }
+            &:not([open]), &:not([open])::backdrop { pointer-events: none; }
+            &::backdrop {
+                opacity: 0;
+                transition: opacity 140ms ease, overlay 150ms allow-discrete, display 150ms allow-discrete;
+            }
+            &[open]::backdrop { opacity: 1; }
+            @starting-style {
+                &[open] { opacity: 0; translate: 0 8px; }
+                &[open]::backdrop { opacity: 0; }
+            }
+        }
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    html[data-card-material="cut"] .arrival-list[data-shelf-turn] {
+        --shelf-shift: 1.4%;
+        animation: cut-arrival-page 330ms var(--p-ease);
+    }
+    html[data-card-material="cut"] .arrival-list[data-shelf-turn="-1"] { --shelf-shift: -1.4%; }
+    .arrival-list[data-shelf-gliding] > li { --shelf-float: -2px; }
+    .arrival-list[data-shelf-gliding] > li:nth-child(even) { --shelf-float: -3px; }
+}
+/* Transform the committed page as one surface. Its starting edges fit inside
+   the rail, so the arrow and native snap positions always use layout geometry. */
+@keyframes cut-arrival-page {
+    from { opacity: .74; transform: translateX(var(--shelf-shift)) scale(.97); }
+    to { opacity: 1; transform: none; }
+}

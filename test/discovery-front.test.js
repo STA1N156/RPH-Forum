@@ -9,7 +9,7 @@ for (const file of ['vue.global.js', 'discovery-front.js']) {
     vm.runInContext(readFileSync(join(__dirname, '../public', file), 'utf8'), context, { filename: file });
 }
 const { Vue } = context;
-const { use, nextSearchTags } = vm.runInContext('DiscoveryFront', context);
+const { use, nextSearchTags, catalogPageNumbers } = vm.runInContext('DiscoveryFront', context);
 const settled = () => new Promise(resolve => setImmediate(resolve));
 const card = (id, reason, fields = {}) => ({ id, review_status: 'approved', recommendation_reason: reason, ...fields });
 const ids = rows => Array.from(rows, row => row.id);
@@ -35,6 +35,29 @@ function fixture(t, ranked = [], options = {}) {
     };
     return { front, query, take };
 }
+
+test('catalog pagination keeps both ends and immediate neighbours on every page', () => {
+    for (const compact of [true, false]) {
+        for (const total of [0, 1, 2, 6, 7, 8, 9, 10, 77, 207]) {
+            for (let current = 1; current <= Math.max(1, total); current++) {
+                const pages = Array.from(catalogPageNumbers(total, current, compact));
+                const numbers = pages.filter(Number.isInteger);
+                assert.deepEqual(numbers, [...new Set(numbers)].sort((a, b) => a - b));
+                assert.ok(pages.length <= (compact ? 7 : 9));
+                for (const page of [1, current - 1, current, current + 1, total]) {
+                    if (page >= 1 && page <= total) assert.ok(numbers.includes(page));
+                }
+                for (const [index, page] of pages.entries()) {
+                    if (page === '...') assert.ok(pages[index + 1] - pages[index - 1] >= 3);
+                }
+            }
+        }
+    }
+    assert.deepEqual(Array.from(catalogPageNumbers(77, 12, true)), [1, '...', 11, 12, 13, '...', 77]);
+    assert.deepEqual(Array.from(catalogPageNumbers(77, 1, true)), [1, 2, 3, 4, 5, '...', 77]);
+    assert.deepEqual(Array.from(catalogPageNumbers(77, 77, true)), [1, '...', 73, 74, 75, 76, 77]);
+    assert.deepEqual(Array.from(catalogPageNumbers(8, 4, false)), [1, 2, 3, 4, 5, 6, 7, 8]);
+});
 
 test('search refresh uses unseen tags first and fills only the remaining slots with previous tags', () => {
     const pool = ['a', 'b', 'c', 'd', 'e'];
@@ -107,6 +130,143 @@ test('arrival retry repeats the failed group, wraps a shortened catalog, and pre
     assert.deepEqual(ids(front.arrivals), [8, 9]);
 });
 
+test('arrival turns keep the current jackets until the leading new cover decodes, errors or is superseded', async t => {
+    const images = [];
+    context.Image = class {
+        constructor() { images.push(this); }
+        decode() { return new Promise(resolve => { this.finishDecode = resolve; }); }
+    };
+    t.after(() => { delete context.Image; });
+    const { front, query, take } = fixture(t, [], {
+        arrivalImage: row => row.locked ? null : { src: row.id + '-240', srcset: row.id + '-480 2x' }
+    });
+    const first = [card(1), card(2)];
+    const next = [card(6, null, { hidden: true }), card(7, null, { locked: true }), card(8), card(9)];
+    take('newest').reply(first, 12);
+    await settled();
+    assert.equal(images.length, 0);
+
+    front.turnArrivals(1);
+    await settled();
+    take('newest').reply(next, 12);
+    await settled();
+    assert.deepEqual(ids(front.arrivals), [1, 2]);
+    assert.equal(images[0].src, '8-240');
+    assert.equal(images[0].srcset, '8-480 2x');
+    images[0].onload();
+    await settled();
+    assert.equal(front.arrivalState, 'loading');
+    images[0].finishDecode();
+    await settled();
+    assert.deepEqual(ids(front.arrivals), [7, 8, 9]);
+
+    front.turnArrivals(-1);
+    await settled();
+    take('newest').reply(first, 12);
+    await settled();
+    assert.equal(images[1].src, '2-240');
+    images[1].onerror();
+    await settled();
+    assert.deepEqual(ids(front.arrivals), [1, 2]);
+
+    front.turnArrivals(1);
+    await settled();
+    take('newest').reply(next, 12);
+    await settled();
+    images[2].onload();
+    query.value = 'next genre';
+    await settled();
+    take('newest').reply([card(42)], 1);
+    images[2].finishDecode();
+    await settled();
+    assert.deepEqual(ids(front.arrivals), [42]);
+});
+
+test('a narrow arrival shelf requests visible covers first, warms a neighbor, and looks ahead on scroll', async t => {
+    context.ResizeObserver = class { observe() {} disconnect() {} };
+    t.after(() => { delete context.ResizeObserver; });
+    const rail = Vue.shallowRef(null);
+    const rows = Array.from({ length: 6 }, (_, i) => card(i + 1));
+    const front = Vue.reactive({ arrivals: rows, arrivalPage: 0, arrivalDirection: 0, hasMore: true });
+    const scope = Vue.effectScope();
+    t.after(() => scope.stop());
+    const shelf = scope.run(() => vm.runInContext('DiscoveryFront', context).useArrivalShelf(rail, front));
+    const listeners = new Map();
+    const images = rows.map(row => ({ complete: false, hasAttribute: () => shelf.covers.has(row.id) }));
+    rail.value = {
+        children: images.map((image, i) => ({
+            offsetLeft: i * 145, offsetWidth: 135, querySelector: () => image
+        })),
+        clientWidth: 390, scrollWidth: 860, scrollLeft: 0, dataset: {}, onscrollend: null,
+        addEventListener: (name, fn) => listeners.set(name, fn),
+        removeEventListener: name => listeners.delete(name)
+    };
+    await settled();
+    assert.deepEqual([...shelf.covers.keys()], [1, 2, 3]);
+    assert.equal(shelf.covers.get(1).compact, false);
+    images[0].complete = true;
+    listeners.get('load')();
+    assert.deepEqual([...shelf.covers.keys()], [1, 2, 3, 4]);
+    assert.equal(shelf.covers.get(4).compact, true);
+    assert.equal(shelf.covers.get(4).ahead, true);
+    rail.value.scrollLeft = 125;
+    listeners.get('scroll')();
+    assert.deepEqual([...shelf.covers.keys()], [1, 2, 3, 4, 5, 6]);
+    assert.equal(shelf.covers.get(4).ahead, false);
+    assert.equal(shelf.covers.get(4).compact, true);
+    assert.equal(rail.value.dataset.shelfGliding, 'true');
+    listeners.get('scrollend')();
+    assert.equal(rail.value.dataset.shelfGliding, undefined);
+    rail.value = null;
+    await settled();
+    assert.equal(shelf.covers.size, 0);
+    assert.equal(listeners.size, 0);
+});
+
+test('replacing the native scroller on a batch turn opens the adjacent edge and releases the old rail', async t => {
+    context.ResizeObserver = class { observe() {} disconnect() {} };
+    t.after(() => { delete context.ResizeObserver; });
+    const rail = Vue.shallowRef(null);
+    const front = Vue.reactive({ arrivals: [card(1), card(2)], arrivalPage: 0, arrivalDirection: 0, hasMore: true });
+    const scope = Vue.effectScope();
+    t.after(() => scope.stop());
+    const nav = scope.run(() => vm.runInContext('DiscoveryFront', context).useArrivalShelf(rail, front));
+
+    function newRail() {
+        const listeners = new Map();
+        let left = 0;
+        return {
+            children: [0, 180].map(offsetLeft => ({ offsetLeft, offsetWidth: 170, querySelector: () => null })),
+            clientWidth: 260, scrollWidth: 350, dataset: {}, listeners,
+            get scrollLeft() { return left; },
+            set scrollLeft(value) { left = Math.min(90, Math.max(0, value)); },
+            addEventListener: (name, fn) => listeners.set(name, fn),
+            removeEventListener: name => listeners.delete(name)
+        };
+    }
+    const first = newRail();
+    rail.value = first;
+    await settled();
+    first.scrollLeft = 90;
+    first.listeners.get('scroll')();
+    front.arrivalPage = front.arrivalDirection = 1;
+    front.arrivals = [card(3), card(4)];
+    rail.value = newRail();
+    await settled();
+    assert.equal(first.listeners.size, 0);
+    assert.equal(first.dataset.shelfGliding, undefined);
+    assert.equal(rail.value.scrollLeft, 0);
+    assert.deepEqual([...nav.covers.keys()], [3, 4]);
+
+    front.arrivalPage = 0;
+    front.arrivalDirection = -1;
+    front.arrivals = [card(1), card(2)];
+    rail.value = newRail();
+    await settled();
+    assert.equal(rail.value.scrollLeft, 90);
+    assert.deepEqual([...nav.covers.keys()], [1, 2]);
+});
+
 test('a public arrival never inherits restricted metadata from an earlier ranking response', async t => {
     const { front, take } = fixture(t, [card(1, '新卡', { hidden: true })]);
     take('newest').reply([card(1, null, { name: '公开作品' })]);
@@ -118,10 +278,11 @@ test('a public arrival never inherits restricted metadata from an earlier rankin
 test('the updates shelf takes one ordered release page and skips the current arrivals', async t => {
     const { front, take } = fixture(t);
     const newcomers = Array.from({ length: 6 }, (_, i) => card(i));
-    const others = Array.from({ length: 6 }, (_, i) => card(i + 6));
-    take('newest').reply(newcomers, 12);
+    const others = Array.from({ length: 8 }, (_, i) => card(i + 6));
+    take('newest').reply(newcomers, 14);
     const releases = take('releases');
-    assert.equal(releases.limit, 12);
+    assert.equal(releases.limit, 14);
+    assert.equal(releases.excerpt, 'expanded');
     assert.equal(releases.offset, 0);
     releases.reply([...newcomers, ...others], 150);
     await settled();
@@ -129,9 +290,9 @@ test('the updates shelf takes one ordered release page and skips the current arr
     assert.deepEqual(ids(front.updates), ids(others));
     front.turnArrivals(1);
     await settled();
-    take('newest').reply(others, 12);
+    take('newest').reply(others.slice(0, 6), 14);
     await settled();
-    assert.deepEqual(ids(front.updates), ids(newcomers));
+    assert.deepEqual(ids(front.updates), ids([...newcomers, ...others.slice(6)]));
 });
 
 test('updates retry independently and an old account response cannot restore restricted cards', async t => {

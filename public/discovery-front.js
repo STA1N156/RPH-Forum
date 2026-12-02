@@ -1,6 +1,7 @@
 /* Independent home shelves share the active catalog filters. */
 const DiscoveryFront = (() => {
-    const groupSize = 6;
+    const arrivalGroupSize = 6;
+    const updateShelfSize = 8;
 
     function catalogTime(value) {
         // Older SQLite rows used CURRENT_TIMESTAMP (UTC) without an offset.
@@ -12,6 +13,21 @@ const DiscoveryFront = (() => {
 
     function firstPublishedAt(card) {
         return card.first_approved_at || card.created_at;
+    }
+
+    function catalogPageNumbers(total, current, compact) {
+        const radius = compact ? 1 : 2;
+        const slots = radius * 2 + 5;
+        if (total <= slots) return Array.from({ length: total }, (_, index) => index + 1);
+
+        // Shift unused neighbour slots inward at either end of the catalog.
+        const center = Math.max(radius + 3, Math.min(current, total - radius - 2));
+        const first = center - radius;
+        const last = center + radius;
+        const pages = [1, first === 3 ? 2 : '...'];
+        for (let page = first; page <= last; page++) pages.push(page);
+        pages.push(last === total - 2 ? total - 1 : '...', total);
+        return pages;
     }
 
     function timelineHeadings(cards, sort, formatter) {
@@ -85,7 +101,27 @@ const DiscoveryFront = (() => {
         return fresh.concat(repeats).slice(0, size);
     }
 
-    function use({ query, scope, seed, ranked, readPage, canRead, total }) {
+    // Keep the old batch on screen while the first jacket of an explicit page turn is decoded.
+    function warmArrivalCover(sources, signal) {
+        if (!sources || signal.aborted) return;
+        return new Promise(resolve => {
+            const image = new Image();
+            const timer = setTimeout(done, 1500);
+            function done() {
+                clearTimeout(timer);
+                signal.removeEventListener('abort', done);
+                image.onload = image.onerror = null;
+                resolve();
+            }
+            image.onload = () => image.decode ? image.decode().then(done, done) : done();
+            image.onerror = done;
+            signal.addEventListener('abort', done, { once: true });
+            if (sources.srcset) image.srcset = sources.srcset;
+            image.src = sources.src;
+        });
+    }
+
+    function use({ query, scope, seed, ranked, readPage, canRead, total, arrivalImage }) {
         const { ref, computed, watch, reactive } = Vue;
         const revision = ref(0);
         const arrivalPage = ref(0);
@@ -119,15 +155,23 @@ const DiscoveryFront = (() => {
             if (!filters) return;
             const req = request(onCleanup);
             try {
-                const { items, total } = await readPage(filters, { sort: 'newest', limit: groupSize, offset: groupSize * page }, req.signal);
+                const { items, total } = await readPage(filters, { sort: 'newest', limit: arrivalGroupSize, offset: arrivalGroupSize * page }, req.signal);
                 if (!req.current()) return;
                 arrivalTotal.value = total;
-                if (page && page * groupSize >= total) {
-                    requestedArrivalPage.value = Math.max(0, Math.ceil(total / groupSize) - 1);
+                if (page && page * arrivalGroupSize >= total) {
+                    requestedArrivalPage.value = Math.max(0, Math.ceil(total / arrivalGroupSize) - 1);
                     return;
                 }
-                arrivalDirection.value = Math.sign(page - arrivalPage.value);
-                arrivalRows.value = items.filter(card => card.review_status === 'approved');
+                const direction = Math.sign(page - arrivalPage.value);
+                const rows = items.filter(card => card.review_status === 'approved');
+                if (direction && arrivalRows.value.length && arrivalImage) {
+                    const ordered = direction > 0 ? rows : [...rows].reverse();
+                    const lead = ordered.filter(canRead).map(card => arrivalImage(card)).find(Boolean);
+                    await warmArrivalCover(lead, req.signal);
+                    if (!req.current()) return;
+                }
+                arrivalDirection.value = direction;
+                arrivalRows.value = rows;
                 arrivalPage.value = page;
                 arrivalState.value = 'ready';
             } catch {
@@ -140,7 +184,7 @@ const DiscoveryFront = (() => {
 
         function turnArrivals(step) {
             const target = arrivalPage.value + step;
-            if (target < 0 || target * groupSize >= arrivalTotal.value) return;
+            if (target < 0 || target * arrivalGroupSize >= arrivalTotal.value) return;
             if (target !== requestedArrivalPage.value) requestedArrivalPage.value = target;
             else if (arrivalState.value === 'error') arrivalRetry.value++;
         }
@@ -150,9 +194,9 @@ const DiscoveryFront = (() => {
             updateState.value = filters ? 'loading' : 'idle';
             if (!filters) return;
             const req = request(onCleanup);
-            // Reserve six alternatives so the shelf can avoid the six new arrivals currently displayed.
+            // Allow for every visible arrival to overlap with the release page.
             try {
-                const { items } = await readPage(filters, { sort: 'releases', limit: 2 * groupSize, offset: 0 }, req.signal);
+                const { items } = await readPage(filters, { sort: 'releases', excerpt: 'expanded', limit: updateShelfSize + arrivalGroupSize, offset: 0 }, req.signal);
                 if (!req.current()) return;
                 updateRows.value = items.filter(card => card.id != null && card.review_status === 'approved' && canRead(card));
                 updateState.value = 'ready';
@@ -172,7 +216,7 @@ const DiscoveryFront = (() => {
         const arrivalIds = computed(() => new Set(arrivals.value.map(card => card.id)));
         const updates = computed(() => updateRows.value.filter(card =>
             card.review_status === 'approved' && canRead(card) && !arrivalIds.value.has(card.id)
-        ).slice(0, groupSize));
+        ).slice(0, updateShelfSize));
         const interests = computed(() => {
             if (!query.value) return [];
             const usedIds = new Set([...arrivalIds.value, ...updates.value.map(card => card.id)]);
@@ -287,8 +331,8 @@ const DiscoveryFront = (() => {
 
         return reactive({
             interests,
-            updates, updateState, retryUpdates: () => { updateRetry.value++; },
-            arrivals, arrivalState, arrivalPage, arrivalDirection, hasMore: computed(() => (arrivalPage.value + 1) * groupSize < arrivalTotal.value),
+            updates, updateShelfSize, updateState, retryUpdates: () => { updateRetry.value++; },
+            arrivals, arrivalState, arrivalPage, arrivalDirection, hasMore: computed(() => (arrivalPage.value + 1) * arrivalGroupSize < arrivalTotal.value),
             retryArrivals: () => { arrivalRetry.value++; }, refresh: () => { revision.value++; },
             turnArrivals,
             randomCards, randomState, randomBatch, canShuffle, shuffleRandom, retryRandom
@@ -298,10 +342,13 @@ const DiscoveryFront = (() => {
         const { ref, computed, watch, reactive } = Vue;
         const before = ref(false);
         const after = ref(false);
+        const covers = reactive(new Map());
         let previousFirstId = null;
         let previousLeft = 0;
+        let prepareTurn;
 
-        watch([rail, () => front.arrivals[0]?.id, () => front.arrivals.length], ([el, firstId], _, onCleanup) => {
+        watch([rail, () => front.arrivals.map(card => card.id).join(',')], ([el], _, onCleanup) => {
+            covers.clear();
             if (!el) {
                 before.value = false;
                 after.value = false;
@@ -309,22 +356,83 @@ const DiscoveryFront = (() => {
             }
             // Remounting the same books restores their position. Returning to the previous
             // batch opens its right edge, next to the books the reader just left.
+            const firstId = front.arrivals[0]?.id;
             if (firstId !== previousFirstId) previousLeft = front.arrivalDirection < 0 ? el.scrollWidth : 0;
             previousFirstId = firstId;
             el.scrollLeft = previousLeft;
+            previousLeft = el.scrollLeft;
+            const tiles = Array.from(el.children, (tile, index) => ({ tile, index, id: front.arrivals[index].id }));
+            function requestCover(slot, ahead) {
+                const previous = covers.get(slot.id);
+                if (ahead && previous) return;
+                // A 240px neighbor fills a narrow jacket immediately on a fling. Keep its
+                // chosen size when it enters view so promotion never downloads a second image.
+                const compact = el.scrollWidth > el.clientWidth + 1 && slot.tile.offsetWidth <= 200 &&
+                    Boolean(ahead || previous?.compact);
+                if (!previous || previous.compact !== compact || previous.ahead !== ahead)
+                    covers.set(slot.id, { compact, ahead });
+            }
+            const requestCovers = (left, right, ahead = false) => {
+                const visible = tiles.filter(({ tile }) => tile.offsetLeft < right && tile.offsetLeft + tile.offsetWidth > left);
+                for (const slot of visible) requestCover(slot, ahead);
+                return visible;
+            };
+            function warmNeighbors(onIntent = false) {
+                if (!el.clientWidth) return;
+                const visible = requestCovers(el.scrollLeft, el.scrollLeft + el.clientWidth);
+                if (!visible.length) return;
+                // The visible batch starts first. As soon as one finishes, fill its freed
+                // network slot with one lightweight neighbor in each available direction.
+                if (!onIntent && !visible.some(({ tile }) => {
+                    const image = tile.querySelector('.arrival-thumb img');
+                    return !image || (image.hasAttribute('src') && image.complete);
+                })) return;
+                for (const neighbor of [tiles[visible[0].index - 1], tiles[visible.at(-1).index + 1]]) {
+                    if (neighbor) requestCover(neighbor, true);
+                }
+            }
+            prepareTurn = left => requestCovers(left, left + el.clientWidth, true);
+            const onCoverSettled = () => warmNeighbors();
+            const onPointerDown = () => warmNeighbors(true);
             const measure = () => {
                 if (!el.clientWidth) return;
+                const direction = Math.sign(el.scrollLeft - previousLeft);
                 previousLeft = el.scrollLeft;
                 before.value = el.scrollLeft > 1;
                 after.value = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
+                warmNeighbors();
+                if (direction) prepareTurn(el.scrollLeft + direction * el.clientWidth);
+            };
+            let settleTimer;
+            const hasScrollEnd = 'onscrollend' in el;
+            const settle = () => { delete el.dataset.shelfGliding; };
+            const onScroll = () => {
+                if (el.scrollLeft === previousLeft) return;
+                measure();
+                if (!el.dataset.shelfGliding) el.dataset.shelfGliding = 'true';
+                if (!hasScrollEnd) {
+                    clearTimeout(settleTimer);
+                    settleTimer = setTimeout(settle, 120);
+                }
             };
             measure();
             const observer = new ResizeObserver(measure);
             observer.observe(el);
-            el.addEventListener('scroll', measure, { passive: true });
+            el.addEventListener('scroll', onScroll, { passive: true });
+            if (hasScrollEnd) el.addEventListener('scrollend', settle);
+            el.addEventListener('load', onCoverSettled, true);
+            el.addEventListener('error', onCoverSettled, true);
+            el.addEventListener('pointerdown', onPointerDown, { passive: true });
             onCleanup(() => {
+                prepareTurn = null;
                 observer.disconnect();
-                el.removeEventListener('scroll', measure);
+                el.removeEventListener('scroll', onScroll);
+                if (hasScrollEnd) el.removeEventListener('scrollend', settle);
+                clearTimeout(settleTimer);
+                settle();
+                el.removeEventListener('load', onCoverSettled, true);
+                el.removeEventListener('error', onCoverSettled, true);
+                el.removeEventListener('pointerdown', onPointerDown);
             });
         }, { flush: 'post' });
 
@@ -344,13 +452,16 @@ const DiscoveryFront = (() => {
             const visible = Math.max(1, Math.floor((el.clientWidth + gap) / stride));
             const index = step > 0 ? Math.floor((el.scrollLeft + 1) / stride) : Math.ceil((el.scrollLeft - 1) / stride);
             const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            el.scrollTo({ left: (index + step * visible) * stride, behavior: reduced ? 'instant' : 'smooth' });
+            const left = Math.min(el.scrollWidth - el.clientWidth, Math.max(0, (index + step * visible) * stride));
+            prepareTurn?.(left);
+            el.scrollTo({ left, behavior: reduced ? 'instant' : 'smooth' });
         }
         return reactive({
+            covers,
             hasPrevious: computed(() => before.value || front.arrivalPage > 0),
             hasNext: computed(() => after.value || front.hasMore),
             turn
         });
     }
-    return { use, useArrivalShelf, catalogTime, firstPublishedAt, timelineHeadings, createAuthorNames, nextSearchTags };
+    return { use, useArrivalShelf, catalogTime, firstPublishedAt, catalogPageNumbers, timelineHeadings, createAuthorNames, nextSearchTags };
 })();
