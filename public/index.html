@@ -4775,7 +4775,9 @@
                             byline: shelf ? {
                                 shelf: shelf.dataset.bylineShelf,
                                 cardId: link.dataset.bylineCard, top: link.getBoundingClientRect().top, left: shelf.scrollLeft,
-                                group: shelf.dataset.bylineShelf === 'arrivals' ? front.arrivalPage : 0
+                                arrivalIndex: shelf.dataset.bylineShelf === 'arrivals'
+                                    ? shelf.start - 1 + Array.from(shelf.children).indexOf(link.closest('li'))
+                                    : null
                             } : null,
                             tab: currentTab.value, section: contentSection.value, tag: selectedTag.value, sort: cardSort.value, page: currentPage.value, scrollY: window.scrollY,
                             path: routePath.value
@@ -4842,21 +4844,29 @@
                             if (front.arrivalState === 'loading') return;
                             if (from.shelf !== 'arrivals' && front.updateState === 'loading') return;
                             if (from.shelf === 'catalog' && front.randomState === 'loading') return;
-                            if (from.group && from.group !== front.arrivalPage && !back.requestedGroup) {
-                                back.requestedGroup = true;
-                                front.turnArrivals(from.group - front.arrivalPage);
+                        }
+                        const shelf = from && document.querySelector('[data-byline-shelf="' + from.shelf + '"]');
+                        const link = shelf?.querySelector('[data-byline-card="' + CSS.escape(from.cardId) + '"]');
+                        if (!link && from?.arrivalIndex != null && showPicksLayout.value && front.arrivalState === 'ready') {
+                            const target = Math.floor(from.arrivalIndex / front.arrivalPageSize);
+                            if (target !== front.arrivalPage && back.requestedGroup !== target) {
+                                back.requestedGroup = target;
+                                front.turnArrivals(target - front.arrivalPage);
+                                // A group can disappear while the author page is open. Fall back if the turn was a no-op.
                                 restoreAuthorPosition();
                                 return;
                             }
                         }
-                        const shelf = from && document.querySelector('[data-byline-shelf="' + from.shelf + '"]');
-                        const link = shelf?.querySelector('[data-byline-card="' + CSS.escape(from.cardId) + '"]');
                         pendingAuthorReturn = null;
                         if (link) {
-                            shelf.scrollLeft = from.left;
+                            const tile = from.shelf === 'arrivals' && link.closest('li');
+                            shelf.scrollLeft = tile
+                                ? Math.min(tile.offsetLeft, Math.max(from.left, tile.offsetLeft + tile.offsetWidth - shelf.clientWidth))
+                                : from.left;
                             link.focus({ preventScroll: true });
                         }
-                        window.scrollTo({ top: link ? window.scrollY + link.getBoundingClientRect().top - from.top : back.scrollY, behavior: 'instant' });
+                        const top = link ? Math.max(0, Math.min(from.top, window.innerHeight - link.offsetHeight)) : 0;
+                        window.scrollTo({ top: link ? window.scrollY + link.getBoundingClientRect().top - top : back.scrollY, behavior: 'instant' });
                     });
                 };
 
