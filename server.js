@@ -91,7 +91,7 @@ const NEWAPI_QUOTA_PER_COOKIE = Math.max(1, parseInt(process.env.NEWAPI_QUOTA_PE
 const VIEW_HEAT_WEIGHT = 1.0;
 const COMMENT_HEAT_WEIGHT = 2;
 const DOWNLOAD_HEAT_WEIGHT = 2.5;
-const WEEKLY_FAVORITE_WEIGHT = 2;
+const RANKING_FAVORITE_WEIGHT = 4;
 const REGISTRATION_DOWNLOAD_CREDITS = 2;
 const COMMENT_REWARD_CREDITS = 2;
 const DAILY_CREDIT_COMMENT_LIMIT = 3;
@@ -1742,12 +1742,6 @@ function cardHeatOrderExpr(cardAlias) {
 function cardPeriodHeatExpr(cardAlias, periodModifier) {
     const cutoff = `datetime('now', '${periodModifier}')`;
     const notOwner = column => `${column} IS NOT ${cardAlias}.uploader_user_id`;
-    const favorites = periodModifier === getRankingPeriodModifier('weekly') ? `
-        + (SELECT COUNT(*) FROM card_favorite_history h
-           WHERE h.card_id = ${cardAlias}.id AND h.first_at BETWEEN unixepoch(${cutoff}) AND unixepoch('now')
-             AND ${notOwner('h.user_id')}
-             AND EXISTS (SELECT 1 FROM card_favorites f WHERE f.user_id = h.user_id AND f.card_id = h.card_id))
-          * ${WEEKLY_FAVORITE_WEIGHT}` : '';
     return `(
         (SELECT COUNT(*) FROM content_view_events cve
          WHERE cve.content_type = 'card' AND cve.content_id = ${cardAlias}.id AND cve.created_at >= date(${cutoff}) AND julianday(cve.created_at) >= julianday(${cutoff})
@@ -1758,7 +1752,11 @@ function cardPeriodHeatExpr(cardAlias, periodModifier) {
         + (SELECT COUNT(*) FROM card_downloads cd
            WHERE cd.card_id = ${cardAlias}.id AND cd.created_at >= date(${cutoff}) AND julianday(cd.created_at) >= julianday(${cutoff})
              AND ${notOwner('cd.user_id')}) * ${DOWNLOAD_HEAT_WEIGHT}
-        ${favorites}
+        + (SELECT COUNT(*) FROM card_favorite_history h
+           WHERE h.card_id = ${cardAlias}.id AND h.first_at BETWEEN unixepoch(${cutoff}) AND unixepoch('now')
+             AND ${notOwner('h.user_id')}
+             AND EXISTS (SELECT 1 FROM card_favorites f WHERE f.user_id = h.user_id AND f.card_id = h.card_id))
+          * ${RANKING_FAVORITE_WEIGHT}
     )`;
 }
 
@@ -3757,7 +3755,7 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
     try {
         let reviewedWhere = "review_status = 'approved'";
         const params = [];
-        if (!['random', 'newest', 'releases', 'featured'].includes(req.query.sort)) {
+        if (!['random', 'newest', 'releases', 'featured', 'favorites'].includes(req.query.sort)) {
             if (req.admin || isModeratorUser(req.user)) {
                 reviewedWhere = "review_status != 'unreviewed'";
             } else if (req.user) {
@@ -3943,6 +3941,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const representation = `${pageKey}-${filterHash}${expandedExcerpt ? '-expanded' : ''}`;
         // Follows change without touching the cache revision, so the "following" list is never cached.
         const cacheKey = sortMode === 'following' || sortMode === 'random' ? null : getCardListCacheKey(req, sortMode, zone, representation);
+        const readRevision = cardListCacheRevision;
         const cached = cacheKey && getFreshCardListCache(cacheKey);
         if (cached) {
             markPerf(req, 'cards-cache-hit', { bytes: cached.body.length, gzipBytes: cached.gzipBody?.length || 0 });
@@ -4050,7 +4049,11 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             whereParts.push(`cc.uploader_user_id ${FOLLOWED_UPLOADER_SQL}`);
             params.push(req.user?.id || 0);
         } else if (sortMode === 'hot') {
-            orderByClause = `${heatExpr} DESC, cc.downloads_count DESC, cc.created_at DESC`;
+            const readerFavorites = '(SELECT COUNT(*) FROM card_favorites f WHERE f.card_id = cc.id AND f.user_id IS NOT cc.uploader_user_id)';
+            orderByClause = `(${heatExpr} + ${readerFavorites} * ${RANKING_FAVORITE_WEIGHT}) DESC, cc.downloads_count DESC, cc.created_at DESC, cc.id DESC`;
+        } else if (sortMode === 'favorites') {
+            if (zone === 'reviewed' && !mineOnly && !authorId) whereParts.push("cc.review_status = 'approved'");
+            orderByClause = `${favoriteCountSql} DESC, cc.created_at DESC, cc.id DESC`;
         } else if (periodModifier) {
             orderByClause = `${cardPeriodHeatExpr('cc', periodModifier)} DESC, ${heatExpr} DESC, cc.created_at DESC`;
         }
@@ -4062,13 +4065,15 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
                 SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND instr(t.tag_key, ?) > 0))`);
             params.push(searchQuery, tagQuery);
             // A card may match several tags as well as its title; it still occupies a single result.
-            orderByClause = `CASE
-                    WHEN lower(cc.name) = ? THEN 0
-                    WHEN EXISTS (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = ?) THEN 1
-                    WHEN ${titlePosition} = 1 THEN 2
-                    WHEN ${titlePosition} > 0 THEN 3
-                    ELSE 4 END, ${orderByClause}, cc.id DESC`;
-            orderParams.unshift(searchQuery, tagQuery, searchQuery, searchQuery);
+            if (sortMode !== 'favorites') {
+                orderByClause = `CASE
+                        WHEN lower(cc.name) = ? THEN 0
+                        WHEN EXISTS (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = ?) THEN 1
+                        WHEN ${titlePosition} = 1 THEN 2
+                        WHEN ${titlePosition} > 0 THEN 3
+                        ELSE 4 END, ${orderByClause}, cc.id DESC`;
+                orderParams.unshift(searchQuery, tagQuery, searchQuery, searchQuery);
+            }
         }
         const whereClause = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
         markPerf(req, 'cards-query-built', { whereParts: whereParts.length, params: params.length });
@@ -4128,10 +4133,12 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         );
         const [totalRow, rawCards] = await Promise.all([totalQuery, cardsQuery]);
         const totalCount = Number(totalRow.count || 0);
+        // A favorite may have changed while the worker was reading the previous ranking.
+        const resultCacheKey = readRevision === cardListCacheRevision ? cacheKey : null;
         markPerf(req, 'cards-db-read', { rows: rawCards.length });
         if (idsOnly) {
             const ids = rawCards.map(card => card.id);
-            const newCache = setCardListCache(cacheKey, ids);
+            const newCache = setCardListCache(resultCacheKey, ids);
             markPerf(req, 'cards-cache-store', { rows: ids.length, bytes: newCache.body.length, gzipBytes: newCache.gzipBody.length, idsOnly: true });
             return sendCardListCache(req, res, newCache);
         }
@@ -4159,7 +4166,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             );
         });
         markPerf(req, 'cards-normalize-summary', { rows: cards.length });
-        const newCache = setCardListCache(cacheKey, cards, totalCount);
+        const newCache = setCardListCache(resultCacheKey, cards, totalCount);
         markPerf(req, 'cards-cache-store', { rows: cards.length, bytes: newCache.body.length, gzipBytes: newCache.gzipBody.length });
         return sendCardListCache(req, res, newCache);
     } catch (err) {

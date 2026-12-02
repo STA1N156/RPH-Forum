@@ -178,6 +178,11 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
 .home-popular-periods { gap: 6px !important; margin-top: 2px; padding-top: 0 !important; border-top: 0 !important; }
 .home-popular-periods button[aria-pressed="true"] { border-color: rgb(var(--orange-300)) !important; background: var(--p-heat-soft) !important; color: var(--p-heat-ink) !important; }
 
+.home-popular-periods .ranking-help {
+    justify-content: center; min-width: 40px; padding: 0 !important;
+    border-color: transparent !important; background: transparent !important;
+}
+
 /* ========== 4. 区块标题 ========== */
 .discovery-front { gap: 60px !important; margin: 0 0 24px !important; }
 .arrival-desk, .updates-desk, .taste-section { border: 0 !important; background: transparent !important; }

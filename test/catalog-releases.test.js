@@ -307,6 +307,126 @@ test('the weekly board ignores the uploader and counts each commenter once', asy
     assert.deepEqual((await response.json()).map(row => row.id), ['read-by-others', 'one-chatty-fan', 'self-promoted']);
 });
 
+test('four-point favorites rank character cards in each rolling window without increasing displayed or reward heat', async t => {
+    const { db, base, password } = await startForum(t);
+    const addUser = db.prepare(`INSERT INTO users (username, password_hash, email, email_verified)
+        SELECT ?, password_hash, ?, 1 FROM admin_users LIMIT 1`);
+    const [owner, reader, another] = ['author', 'reader', 'another'].map((name, i) =>
+        addUser.run(name, (123456780 + i) + '@qq.com').lastInsertRowid);
+    async function accountHeaders(username) {
+        const r = await fetch(base + '/api/user/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password }) });
+        assert.equal(r.status, 200);
+        return { authorization: 'Bearer ' + (await r.json()).token };
+    }
+    const authorHeaders = await accountHeaders('author');
+    const readerHeaders = await accountHeaders('reader');
+    const addCard = db.prepare(`INSERT INTO character_cards (id, name, review_status, reviewed_at, uploader_user_id, views_count, downloads_count)
+        VALUES (?, ?, 'approved', CURRENT_TIMESTAMP, ?, ?, ?)`);
+    const favorite = db.prepare("INSERT INTO card_favorites (card_id, user_id, created_at) VALUES (?, ?, datetime('now', ?))");
+    const ages = [23, 25, 167, 169, 719, 721];
+    for (const hours of ages) {
+        addCard.run('f' + hours, 'favorite', owner, 0, 0);
+        favorite.run('f' + hours, reader, '-' + hours + ' hours');
+    }
+    addCard.run('self', 'self', owner, 0, 0);
+    favorite.run('self', owner, '-1 hour');
+
+    // 3.5 < one eligible favorite (4) < 4.5, in every period of this fixture.
+    for (const [id, viewers] of [['lower', [reader]], ['upper', [reader, another]]]) {
+        addCard.run(id, id, owner, viewers.length, 1);
+        for (const user of viewers) db.prepare(`INSERT INTO content_view_events (content_type, content_id, user_id, created_at)
+            VALUES ('card', ?, ?, CURRENT_TIMESTAMP)`).run(id, user);
+        db.prepare('INSERT INTO card_downloads (card_id, user_id) VALUES (?, ?)').run(id, reader);
+    }
+    const windows = { daily: 24, weekly: 168, monthly: 720, hot: Infinity };
+    async function checkBoards(removedHours = []) {
+        for (const [sort, window] of Object.entries(windows)) {
+            const r = await fetch(base + '/api/cards?' + new URLSearchParams({ zone: 'reviewed', sort, view: 'list', limit: 20 }));
+            assert.equal(r.status, 200);
+            const ids = (await r.json()).map(row => row.id);
+            assert.equal(ids.length, ages.length + 3, sort);
+            assert.equal(ids[0], 'upper', sort);
+            const lower = ids.indexOf('lower');
+            assert.ok(lower > 0, sort);
+            const rankedFavorites = ages.filter(age => age < window && !removedHours.includes(age)).map(age => 'f' + age);
+            assert.deepEqual(ids.slice(1, lower).sort(), rankedFavorites.sort(), sort);
+            assert.ok(ids.indexOf('self') > lower, sort + ': uploader favorite');
+        }
+    }
+    const changeFavorite = async (method, hours) => {
+        const r = await fetch(base + '/api/user/favorites/f' + hours, { method, headers: readerHeaders });
+        assert.equal(r.status, 200);
+        return (await r.json()).favorite_count;
+    };
+    await checkBoards();
+    assert.equal(await changeFavorite('DELETE', 23), 0);
+    assert.equal(await changeFavorite('DELETE', 721), 0);
+    await checkBoards([23, 721]);
+    for (const age of [23, 721]) {
+        assert.equal(await changeFavorite('PUT', age), 1);
+        assert.equal(await changeFavorite('PUT', age), 1);
+    }
+    await checkBoards();
+
+    const detail = await fetch(base + '/api/cards/f23');
+    assert.equal(detail.status, 200);
+    assert.equal((await detail.json()).heat_score, 0);
+    const reward = await fetch(base + '/api/user/newapi/reward', { headers: authorHeaders });
+    assert.equal(reward.status, 200);
+    assert.equal((await reward.json()).card_heat, 9); // Each card's lifetime heat is rounded (3.5→4, 4.5→5).
+});
+
+test('the favorites board paginates by the public favorite count including uploader favorites', async t => {
+    const { db, base, password } = await startForum(t);
+    const user = db.prepare("INSERT INTO users(username, password_hash, email, email_verified) SELECT ?, password_hash, ?, 1 FROM admin_users LIMIT 1");
+    const [owner, a, b] = ['owner', 'a', 'b'].map((name, i) => user.run(name, (123456780 + i) + '@qq.com').lastInsertRowid);
+    const insertCard = db.prepare(`INSERT INTO character_cards
+        (id, name, uploader_user_id, review_status, reviewed_at, created_at, views_count)
+        VALUES (?, ?, ?, 'approved', CURRENT_TIMESTAMP, ?, ?)`);
+    const favorite = db.prepare('INSERT INTO card_favorites (card_id, user_id) VALUES (?, ?)');
+    function card(id, date, views, fans) {
+        insertCard.run(id, id, owner, date, views);
+        for (const fan of fans) favorite.run(id, fan);
+    }
+    card('favorite-leader', '2025-01-01', 0, [owner, a, b]);
+    card('heat-leader', '2026-01-01', 900, [a, b]);
+    for (const id of ['tie-b', 'tie-a', 'tie-c']) card(id, '2026-02-01', 10, [a]);
+    db.prepare("UPDATE character_cards SET created_at = '2025-02-01' WHERE id = 'tie-c'").run();
+    card('newest', '2026-03-01', 100, []);
+    card('pending-leader', '2026-04-01', 1000, [owner, a, b]);
+    db.prepare("UPDATE character_cards SET review_status = 'pending' WHERE id = 'pending-leader'").run();
+    db.prepare("INSERT INTO card_discovery(card_id, genre) VALUES ('heat-leader', '西幻')").run();
+    async function page(limit, offset, seed = 1) {
+        const r = await fetch(base + '/api/cards?' + new URLSearchParams({ sort: 'favorites', zone: 'reviewed', view: 'list', limit, offset, seed }));
+        assert.equal(r.status, 200);
+        assert.equal(r.headers.get('X-Total-Count'), '6');
+        const rows = await r.json();
+        assert.ok(rows.every(row => !Object.hasOwn(row, 'recommendation_reason')));
+        return rows.map(row => [row.id, row.favorite_count]);
+    }
+    const all = await page(6, 0);
+    assert.deepEqual(all.slice(0, 2), [['favorite-leader', 3], ['heat-leader', 2]]);
+    assert.deepEqual(all.slice(2, 5).map(([id]) => id), ['tie-b', 'tie-a', 'tie-c']);
+    assert.deepEqual(all.map(([, count]) => count), [3, 2, 1, 1, 1, 0]);
+    assert.deepEqual(all.at(-1), ['newest', 0]);
+    assert.deepEqual([...(await page(2, 0)), ...(await page(2, 2)), ...(await page(2, 4))], all);
+    assert.deepEqual(await page(6, 0, 138), all);
+    const login = await fetch(base + '/api/user/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'owner', password }) });
+    assert.equal(login.status, 200);
+    const headers = { authorization: 'Bearer ' + (await login.json()).token };
+    const counts = await fetch(base + '/api/cards/counts?sort=favorites', { headers });
+    assert.equal(counts.status, 200);
+    assert.equal((await counts.json()).reviewed, all.length);
+    const matches = await fetch(base + '/api/cards?sort=favorites&zone=reviewed&q=leader&search_scope=work', { headers });
+    assert.equal(matches.status, 200);
+    assert.deepEqual((await matches.json()).map(row => row.id), ['favorite-leader', 'heat-leader']);
+    const genre = await fetch(base + '/api/cards?' + new URLSearchParams({ sort: 'favorites', genre: '西幻' }));
+    assert.equal(genre.status, 200);
+    assert.deepEqual((await genre.json()).map(row => row.id), ['heat-leader']);
+});
+
 test('favorite cards expose the same tag and cover metadata as the catalog only while approved', async t => {
     const { db, base, password } = await startForum(t);
     const { lastInsertRowid: member } = db.prepare(
