@@ -234,7 +234,7 @@
         }
     </style>
     <link rel="stylesheet" href="/modern.css?v=20261203-approval-notes">
-    <link rel="stylesheet" href="/plaza-refresh.css?v=20261203-ranking-help">
+    <link rel="stylesheet" href="/plaza-refresh.css?v=20261203-section-switches-2">
     <link rel="stylesheet" href="/plaza-discovery.css?v=20261203-update-type">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
@@ -400,7 +400,7 @@
                     <strong>还没有收藏作品</strong>
                     <p>在角色卡详情里点 ☆ 收藏，之后可以在这里找到它。</p>
                 </div>
-                <ul v-else class="favorite-list">
+                <ul v-else class="favorite-list" data-byline-shelf="favorites">
                     <li v-for="item in favoriteShelf.items" :key="item.id">
                         <a v-if="item.name" class="favorite-entry" :href="'/card/' + encodeURIComponent(item.id)" @click.exact.prevent="$refs.favoritesDialog.close(); openCardFromLink(item.id)">
                             <span class="favorite-cover">
@@ -427,9 +427,9 @@
                     </li>
                 </ul>
                 <nav v-if="!favoriteShelf.loading && !favoriteShelf.error && favoriteShelf.total > favoriteShelf.pageSize" class="favorite-pages" aria-label="收藏分页">
-                    <button :disabled="favoriteShelf.page <= 1" @click="loadFavorites(favoriteShelf.page-1)">上一页</button>
+                    <button :disabled="favoriteShelf.page <= 1" @click="loadFavorites(favoriteShelf.page-1, true)">上一页</button>
                     <span>{{ favoriteShelf.page }} / {{ Math.ceil(favoriteShelf.total / favoriteShelf.pageSize) }}</span>
-                    <button :disabled="favoriteShelf.page * favoriteShelf.pageSize >= favoriteShelf.total" @click="loadFavorites(favoriteShelf.page+1)">下一页</button>
+                    <button :disabled="favoriteShelf.page * favoriteShelf.pageSize >= favoriteShelf.total" @click="loadFavorites(favoriteShelf.page+1, true)">下一页</button>
                 </nav>
             </section>
         </dialog>
@@ -631,7 +631,7 @@
                 </div>
                 <div class="home-feed-filters">
                     <div class="home-genres-control">
-                        <div class="discovery-genres" role="group" aria-label="角色卡题材">
+                        <div class="discovery-genres sliding-select" role="group" aria-label="角色卡题材" v-active-underline="discoveryGenre">
                             <button v-for="genre in discoveryGenres" :key="genre" type="button" :aria-pressed="discoveryGenre === genre"
                                 :aria-expanded="!genre && !discoveryGenre ? showSortDropdown : undefined" :aria-controls="!genre && !discoveryGenre && showSortDropdown ? 'catalog-sort-menu' : undefined"
                                 :title="!genre && !discoveryGenre ? '点击选择排序方式' : undefined" @click="selectDiscoveryGenre(genre, $event)">{{ genre || '全部题材' }}</button>
@@ -645,7 +645,7 @@
                         <button v-if="cardSort === 'random' && !showPicksLayout && !searchQuery && !selectedTag" class="discovery-shuffle" type="button" @click="shuffleDiscovery">换一批</button>
                     </div>
                 </div>
-                <div v-if="isPopularSort" class="home-popular-periods" role="group" aria-label="热门榜单">
+                <div v-if="isPopularSort" class="home-popular-periods sliding-select" role="group" aria-label="热门榜单" v-active-underline="cardSort">
                     <button v-for="sort in popularSorts" :key="sort.value" type="button" :aria-pressed="cardSort === sort.value" @click="cardSort = sort.value">{{ sort.label }}</button>
                     <button type="button" class="ranking-help" aria-label="查看热门榜单说明" aria-haspopup="dialog" aria-controls="ranking-guide" @click="$refs.rankingGuide.showModal()">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.3a2.6 2.6 0 0 1 5.1.3c0 2-2.6 2.1-2.6 4"/><circle cx="12" cy="16.5" r=".9" fill="currentColor" stroke="none"/></svg>
@@ -786,7 +786,7 @@
                     <ol v-else-if="front.arrivalState === 'loading'" class="arrival-list arrival-pending" role="status" aria-label="正在加载新作">
                         <li v-for="n in front.arrivalPageSize" :key="n" aria-hidden="true"><span class="arrival-thumb skeleton-block"></span><span class="pending-copy"><span class="skeleton-block"></span><span class="skeleton-block"></span><span class="skeleton-block"></span></span></li>
                     </ol>
-                    <div v-if="front.arrivalState === 'error' || (!front.arrivals.length && front.arrivalState !== 'loading')" class="front-state" role="status">
+                    <div v-if="front.arrivalState === 'error' || (!front.arrivals.length && front.arrivalState !== 'loading')" class="front-state" role="status" data-byline-shelf="arrivals">
                         <template v-if="front.arrivalState === 'error'">新作加载失败 <button type="button" @click="$refs.arrivalAll.focus({ preventScroll: true }); front.retryArrivals()">重试</button></template>
                         <template v-else>当前范围暂无作品</template>
                     </div>
@@ -885,7 +885,7 @@
             </div>
 
             <!-- Empty State -->
-            <div v-else-if="!showPicksLayout && currentListLength === 0" class="text-center py-32 animate-fade-in">
+            <div v-else-if="!showPicksLayout && currentListLength === 0" class="text-center py-32" data-byline-shelf="catalog">
                 <div class="w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-6 text-gray-300">
                     <svg class="w-12 h-12" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
                 </div>
@@ -897,7 +897,7 @@
             </div>
 
             <!-- Card List -->
-            <div v-else-if="!showPicksLayout || front.randomCards.length" class="forum-card-list flex flex-col gap-4 animate-fade-in" :class="{ 'character-card-list': contentSection !== 'uitemplates', 'random-grid': showPicksLayout }" data-byline-shelf="catalog" :data-rank-page="isRankedList ? currentPage : undefined" :style="isRankedList ? { counterReset: 'rank ' + (currentPage - 1) * catalogPageSize } : null" :data-shuffled="showPicksLayout && front.randomBatch || undefined" :aria-labelledby="showPicksLayout ? 'random-title' : undefined">
+            <div v-else-if="!showPicksLayout || front.randomCards.length" class="forum-card-list flex flex-col gap-4" :class="{ 'character-card-list': contentSection !== 'uitemplates', 'random-grid': showPicksLayout }" data-byline-shelf="catalog" :data-rank-page="isRankedList ? currentPage : undefined" :style="isRankedList ? { counterReset: 'rank ' + (currentPage - 1) * catalogPageSize } : null" :data-shuffled="showPicksLayout && front.randomBatch || undefined" :aria-labelledby="showPicksLayout ? 'random-title' : undefined">
 
                     <div v-if="contentSection === 'uitemplates'" v-for="template in uiTemplates" :key="template.id"
                          @click="openTemplateDetail(template)"
@@ -1142,10 +1142,10 @@
                 <header><h2 id="ranking-guide-title">热门榜单说明</h2><button type="button" class="discovery-close" aria-label="关闭榜单说明" autofocus @click="$refs.rankingGuide.close()">×</button></header>
                 <div class="space-y-4">
                     <section><h3 class="text-sm font-semibold">日榜 · 周榜 · 月榜</h3>
-                        <p>分别统计近 24 小时、7 天、30 天的读者互动。有效浏览每次 1 分，评论每人 2 分，有效下载每次 2.5 分。在榜期内首次收藏的读者，只要这张卡还在收藏夹，每人再加 4 分。</p>
+                        <p>分别统计近 24 小时、7 天、30 天的读者互动。有效浏览每次 1 分，评论每人 2 分，有效下载每次 2.5 分。在榜期内首次收藏的读者，只要这张卡还在收藏夹，每人再加 6 分。</p>
                     </section>
                     <section><h3 class="text-sm font-semibold">总榜</h3>
-                        <p>卡面热度来自累计浏览、评论和下载。总榜在此基础上，每位仍收藏这张卡的读者再加 4 分。取消收藏会扣回，重新收藏沿用首次日期。</p>
+                        <p>卡面热度来自累计浏览、评论和下载。总榜在此基础上，每位仍收藏这张卡的读者再加 6 分。取消收藏会扣回，重新收藏沿用首次日期。</p>
                     </section>
                     <section><h3 class="text-sm font-semibold">最多收藏</h3>
                         <p>按卡面星标数从高到低排，包含作者自藏。只有其他读者的收藏能为热榜加分。</p>
@@ -1193,7 +1193,7 @@
                 <header><h2 id="discovery-block-title">屏蔽设置</h2>
                     <button type="button" class="discovery-close" aria-label="关闭屏蔽设置" @click="$refs.blockDialog.close()">×</button>
                 </header>
-                <div class="block-sections" role="group" aria-label="屏蔽设置分类">
+                <div class="block-sections sliding-select" v-active-underline="blockSection" role="group" aria-label="屏蔽设置分类">
                     <button type="button" :aria-pressed="blockSection === 'tags'" @click="selectBlockSection('tags')">广场卡片</button>
                     <button type="button" :aria-pressed="blockSection === 'mail'" @click="selectBlockSection('mail')">评论关键词</button>
                 </div>
@@ -1260,7 +1260,7 @@
         <div v-if="showSearchModal" role="dialog" aria-modal="true" aria-label="搜索广场" @keydown.esc.stop="!$event.isComposing && closeSearch()" class="plaza-search-modal fixed inset-0 z-50 flex items-start justify-center pt-24 px-4 bg-gray-900/60 backdrop-blur-sm animate-fade-in" @click.self="closeSearch">
             <div class="modal-panel w-full max-w-xl bg-white rounded-[2rem] shadow-2xl overflow-hidden animate-slide-down">
                 <div class="p-5 sm:p-6">
-                    <div class="search-modes" role="group" aria-label="搜索范围">
+                    <div class="search-modes sliding-select" v-active-underline="searchMode" role="group" aria-label="搜索范围">
                         <button type="button" :aria-pressed="searchMode === 'works'" @click="setSearchMode('works')">{{ contentSection === 'uitemplates' ? 'UI 模板' : '作品' }}</button>
                         <button type="button" :aria-pressed="searchMode === 'authors'" @click="setSearchMode('authors')">作者</button>
                     </div>
@@ -2625,7 +2625,7 @@
                         <svg class="rejection-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 8 5 5 5-5"/></svg>
                     </summary>
                     <div class="rejection-toolbar">
-                        <div class="rejection-days" role="group" aria-label="审核日">
+                        <div class="rejection-days sliding-select" v-active-underline="day" role="group" aria-label="审核日">
                             <button type="button" :aria-pressed="day === 'today'" @click="day = 'today'">今天</button>
                             <button type="button" :aria-pressed="day === 'previous'" @click="day = 'previous'">上一天</button>
                         </div>
@@ -2957,6 +2957,14 @@
                         if (contentSection.value !== 'uitemplates') sectionSelectedTags[filterKey.value] = value || '';
                     }
                 });
+                const currentPage = ref(1);
+                const catalogSelection = computed(() => JSON.stringify([
+                    filterKey.value, cardSort.value, searchQuery.value, selectedTag.value,
+                    isDiscoveryList.value ? applyDiscoveryFilters(new URLSearchParams()).toString() : ''
+                ]));
+                const motionKeyForPage = page => catalogSelection.value + '/' + page;
+                const catalogMotionView = computed(() => motionKeyForPage(currentPage.value));
+                const revealCatalogTab = DiscoveryFront.useTabMotion(catalogMotionView);
                 const cardApiSort = computed(() => {
                     if (isDiscoveryList.value && cardSort.value === 'random' && (searchQuery.value || selectedTag.value)) return 'latest';
                     if (isDiscoveryList.value && cardSort.value === 'updated') return 'releases';
@@ -3002,7 +3010,7 @@
                 const authorLookup = createAuthorLookup('public');
                 const searchPlaceholder = computed(() => {
                     if (searchMode.value === 'authors') return '输入作者昵称';
-                    return contentSection.value === 'uitemplates' ? '输入模板名称、简介或文件名' : '输入作品标题或标签';
+                    return contentSection.value === 'uitemplates' ? '输入模板名称、简介或文件名' : '搜索作品标题、标签或简介';
                 });
                 const setSearchMode = mode => {
                     searchMode.value = mode;
@@ -4369,6 +4377,7 @@
                     const requestedMine = currentTab.value === 'mine';
                     const requestedAuthor = currentTab.value === 'author' ? viewingAuthor.value?.id || '' : '';
                     const requestedPage = Math.max(1, Number(page) || 1);
+                    const requestedMotionKey = motionKeyForPage(requestedPage);
                     const requestedScope = getCatalogScope();
                     if (requestedPage === 1 || force) fetchCardSectionCounts();
                     const requestId = ++cardsRequestId;
@@ -4413,6 +4422,7 @@
                         pendingCardPage.value = null;
                         loading.value = false;
                         cardPageLoading.value = false;
+                        if (!editionPage) revealCatalogTab(requestedMotionKey);
                         return;
                     }
                     editionRanked.value = [];
@@ -4463,12 +4473,14 @@
                         console.error('Fetch error:', err);
                         pendingCardPage.value = null;
                         showToast(timedOut ? '加载超时，请重试' : '这一页加载失败，请重试', 'error');
+                        return;
                     } finally {
                         clearTimeout(timeout);
                         if (controller === cardRequestController) cardRequestController = null;
                         if (requestId === cardsRequestId) cardPageLoading.value = false;
                         if (requestId === cardsRequestId) loading.value = false;
                     }
+                    if (!editionPage) revealCatalogTab(requestedMotionKey);
                 };
 
                 const fetchUiTemplates = async (options = {}) => {
@@ -4485,6 +4497,7 @@
                     const requestedMine = currentTab.value === 'mine';
                     const requestedAuthor = currentTab.value === 'author' ? viewingAuthor.value?.id || '' : '';
                     const requestedPage = Math.max(1, Number(page) || 1);
+                    const requestedMotionKey = motionKeyForPage(requestedPage);
                     const requestedScope = getCatalogScope();
                     uiTemplatesRequestController?.abort();
                     if (force) uiTemplatePageCache.clear();
@@ -4505,6 +4518,7 @@
                         pendingCardPage.value = null;
                         loading.value = false;
                         cardPageLoading.value = false;
+                        revealCatalogTab(requestedMotionKey);
                         return;
                     }
                     const controller = new AbortController();
@@ -4543,12 +4557,14 @@
                         console.error('Fetch UI templates error:', err);
                         pendingCardPage.value = null;
                         showToast(timedOut ? '加载超时，请重试' : '这一页模板加载失败，请重试', 'error');
+                        return;
                     } finally {
                         clearTimeout(timeout);
                         if (controller === uiTemplatesRequestController) uiTemplatesRequestController = null;
                         if (requestId === uiTemplatesRequestId) cardPageLoading.value = false;
                         if (requestId === uiTemplatesRequestId) loading.value = false;
                     }
+                    revealCatalogTab(requestedMotionKey);
                 };
 
                 const applyTemplateMetrics = (templateId, metrics) => {
@@ -4997,6 +5013,7 @@
                 // Whatever shows an author (card, template, author page) holds the follow state; a toggle updates them all.
                 const favoritesDialog = ref(null);
                 const favoriteShelf = reactive({ items: [], page: 1, total: 0, pageSize: 12, loading: false, error: '' });
+                const revealFavoritePage = DiscoveryFront.useTabMotion(() => favoriteShelf.page);
                 const favoriteActive = ref(false);
                 const favoriteBusy = ref(false);
                 let favoriteReady = false;
@@ -5012,16 +5029,22 @@
                     if (!response.ok) throw Error(data.error || '收藏操作失败，请重试');
                     return data;
                 };
-                const loadFavorites = async (page = 1) => {
+                const loadFavorites = async (page = 1, pageTurn = false) => {
                     const request = ++shelfRequest;
+                    const previousPage = favoriteShelf.page;
                     Object.assign(favoriteShelf, { page, loading: true, error: '' });
                     try {
                         const result = await favoriteApi('?page=' + page);
-                        if (request === shelfRequest) Object.assign(favoriteShelf, result);
+                        if (request !== shelfRequest) return;
+                        Object.assign(favoriteShelf, result);
                     } catch (err) {
                         if (request === shelfRequest) favoriteShelf.error = err.message;
+                        return;
                     } finally {
                         if (request === shelfRequest) favoriteShelf.loading = false;
+                    }
+                    if (pageTurn && favoriteShelf.page !== previousPage && favoritesDialog.value?.open) {
+                        revealFavoritePage(favoriteShelf.page, 'favorites');
                     }
                 };
                 const removeUnavailableFavorite = async id => {
@@ -7204,7 +7227,6 @@
                 const showTagLibrary = ref(false);
 
                 // ============== Pagination ==============
-                const currentPage = ref(1);
                 const pendingCardPage = ref(null);
                 const jumpPageInput = ref('');
                 watch(viewportPageSize, (size, previousSize) => {
@@ -7401,6 +7423,9 @@
                             total: total === null ? Number(options.offset || 0) + rows.length : Number(total) };
                     }
                 });
+                watch(() => front.arrivalState, state => {
+                    if (state === 'ready' && showPicksLayout.value) revealCatalogTab(catalogMotionView.value, 'arrivals');
+                });
                 watch(() => [front.arrivalState, front.updateState, front.randomState], restoreAuthorPosition, { flush: 'post' });
                 const randomTitle = ref(null);
                 const randomFooter = ref(null);
@@ -7568,7 +7593,7 @@
                     fetchVisits();
                     announcementPollTimer = setInterval(loadPublicSettings, 30000);
                     window.addEventListener('resize', handleWindowResize);
-                    authorMotionPreference.addEventListener('change', syncAuthorMotion);
+                    authorMotionPreference.addEventListener?.('change', syncAuthorMotion);
                     window.addEventListener('focus', handleWindowFocus);
                     document.addEventListener('visibilitychange', handleVisibilityChange);
                     document.addEventListener('pointerdown', dismissSortOutside, true);
@@ -7592,7 +7617,7 @@
                         try { window.turnstile.remove(turnstileWidgetId); } catch {}
                     }
                     window.removeEventListener('resize', handleWindowResize);
-                    authorMotionPreference.removeEventListener('change', syncAuthorMotion);
+                    authorMotionPreference.removeEventListener?.('change', syncAuthorMotion);
                     window.removeEventListener('focus', handleWindowFocus);
                     document.removeEventListener('visibilitychange', handleVisibilityChange);
                     window.removeEventListener('message', handleWindowMessage);
@@ -7727,15 +7752,28 @@
                 if (!titleLinesFrame) titleLinesFrame = requestAnimationFrame(applyTitleLines);
             })
             : null;
-        function positionTabUnderline(group) {
-            const active = group.querySelector('[aria-pressed="true"]');
+        function positionTabUnderline(group, switched = false) {
+            const active = group.querySelector(':scope > [aria-pressed="true"], :scope > [aria-selected="true"]');
             if (!active) {
                 group.removeAttribute('data-underline');
+                group.removeAttribute('data-tab-switched');
                 return;
             }
-            group.style.setProperty('--tab-x', active.offsetLeft + 'px');
-            group.style.setProperty('--tab-width', active.offsetWidth);
-            group.style.setProperty('--tab-bottom', (active.offsetTop + active.offsetHeight) + 'px');
+            const x = active.offsetLeft + 'px';
+            const y = active.offsetTop + 'px';
+            const width = String(active.offsetWidth);
+            const height = active.offsetHeight + 'px';
+            const style = group.style;
+            const rowChanged = style.getPropertyValue('--tab-top') !== y;
+            const resized = style.getPropertyValue('--tab-x') !== x || style.getPropertyValue('--tab-width') !== width
+                || style.getPropertyValue('--tab-height') !== height;
+            // A real switch glides within its row. Wrapping or resizing snaps to the new geometry.
+            if (rowChanged || (!switched && resized)) group.removeAttribute('data-tab-switched');
+            else if (switched && group.hasAttribute('data-underline')) group.setAttribute('data-tab-switched', '');
+            style.setProperty('--tab-x', x);
+            style.setProperty('--tab-top', y);
+            style.setProperty('--tab-width', width);
+            style.setProperty('--tab-height', height);
             group.dataset.underline = '';
         }
         app.directive('active-underline', {
@@ -7747,7 +7785,7 @@
                 group._tabResize.observe(group);
             },
             updated(group, binding) {
-                if (binding.value !== binding.oldValue) positionTabUnderline(group);
+                if (binding.value !== binding.oldValue) positionTabUnderline(group, true);
             },
             unmounted(group) { group._tabResize?.disconnect(); }
         });

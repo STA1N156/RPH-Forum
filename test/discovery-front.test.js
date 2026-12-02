@@ -70,6 +70,64 @@ test('search refresh uses unseen tags first and fills only the remaining slots w
     assert.deepEqual(pool, ['a', 'b', 'c', 'd', 'e']);
 });
 
+test('only the latest tab lifts the entire shelf together, respecting reduced motion', async t => {
+    const animations = [];
+    const reduced = Object.assign(new EventTarget(), { matches: false });
+    const browser = {
+        Element: { prototype: { animate() {} } },
+        window: { matchMedia: () => reduced },
+        document: { querySelector: selector => ({
+            animate(frames, timing) {
+                const animation = { selector, frames, timing, cancelled: false, cancel() { this.cancelled = true; } };
+                animations.push(animation);
+                return animation;
+            }
+        }) }
+    };
+    Object.assign(context, browser);
+    const scope = Vue.effectScope();
+    t.after(() => { scope.stop(); for (const key of Object.keys(browser)) delete context[key]; });
+    const view = Vue.ref('home');
+    const reveal = scope.run(() => vm.runInContext('DiscoveryFront', context).useTabMotion(view));
+
+    view.value = 'newest';
+    await Vue.nextTick();
+    view.value = 'weekly';
+    reveal('newest', 'arrivals'); // The older request finishes as Vue queues the next tab.
+    await Vue.nextTick();
+    reveal('weekly', 'catalog');
+    reveal('weekly', 'catalog');
+    await settled();
+    assert.equal(animations.length, 1);
+    assert.match(animations[0].selector, /data-byline-shelf="catalog"/);
+    const [from, to] = animations[0].frames;
+    assert.equal(from.transform, 'translateY(4px)');
+    assert.match(to.transform, /^(none|translateY\(0(?:px)?\))$/);
+    assert.equal(from.opacity ?? 1, 1);
+    assert.equal(to.opacity ?? 1, 1);
+    assert.equal(animations[0].timing.delay ?? 0, 0);
+
+    reduced.matches = true;
+    reduced.dispatchEvent(new Event('change'));
+    assert.ok(animations[0].cancelled);
+    view.value = 'home';
+    await Vue.nextTick();
+    reveal('home', 'arrivals');
+    await settled();
+    assert.equal(animations.length, 1);
+});
+
+test('catalog setup works without MediaQueryList event listeners', async t => {
+    const scope = Vue.effectScope();
+    context.window = { matchMedia: () => ({ matches: true }) };
+    t.after(() => { scope.stop(); delete context.window; });
+    const view = Vue.ref('home');
+    const reveal = scope.run(() => vm.runInContext('DiscoveryFront', context).useTabMotion(view));
+    view.value = 'weekly';
+    reveal('weekly');
+    await settled();
+});
+
 test('a late new-release response from a previous genre cannot replace the current shelf', async t => {
     const { front, query, take } = fixture(t);
     const oldArrivals = take('newest');

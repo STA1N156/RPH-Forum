@@ -91,7 +91,7 @@ const NEWAPI_QUOTA_PER_COOKIE = Math.max(1, parseInt(process.env.NEWAPI_QUOTA_PE
 const VIEW_HEAT_WEIGHT = 1.0;
 const COMMENT_HEAT_WEIGHT = 2;
 const DOWNLOAD_HEAT_WEIGHT = 2.5;
-const RANKING_FAVORITE_WEIGHT = 4;
+const RANKING_FAVORITE_WEIGHT = 6;
 const REGISTRATION_DOWNLOAD_CREDITS = 2;
 const COMMENT_REWARD_CREDITS = 2;
 const DAILY_CREDIT_COMMENT_LIMIT = 3;
@@ -4061,18 +4061,19 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         if (workSearch) {
             const tagQuery = searchQuery.replace(/^#(?=\S)/, '');
             const titlePosition = 'instr(lower(cc.name), ?)';
-            whereParts.push(`(${titlePosition} > 0 OR EXISTS (
-                SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND instr(t.tag_key, ?) > 0))`);
+            const hasMatchingTag = 'EXISTS (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND instr(t.tag_key, ?) > 0)';
+            // The catalog already stores the full title, description and creator notes in lowercase.
+            whereParts.push(`(instr(cc.search_text, ?) > 0 OR ${hasMatchingTag})`);
             params.push(searchQuery, tagQuery);
-            // A card may match several tags as well as its title; it still occupies a single result.
             if (sortMode !== 'favorites') {
                 orderByClause = `CASE
                         WHEN lower(cc.name) = ? THEN 0
                         WHEN EXISTS (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = ?) THEN 1
                         WHEN ${titlePosition} = 1 THEN 2
                         WHEN ${titlePosition} > 0 THEN 3
-                        ELSE 4 END, ${orderByClause}, cc.id DESC`;
-                orderParams.unshift(searchQuery, tagQuery, searchQuery, searchQuery);
+                        WHEN ${hasMatchingTag} THEN 4
+                        ELSE 5 END, ${orderByClause}, cc.id DESC`;
+                orderParams.unshift(searchQuery, tagQuery, searchQuery, searchQuery, tagQuery);
             }
         }
         const whereClause = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';

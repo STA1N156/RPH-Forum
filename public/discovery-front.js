@@ -338,6 +338,42 @@ const DiscoveryFront = (() => {
             randomCards, randomState, randomBatch, canShuffle, shuffleRandom, retryRandom
         });
     }
+    // Move the loaded results together, once per change of view or page.
+    function useTabMotion(view) {
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+        let pending = null;
+        let animation;
+
+        function reset() {
+            pending = null;
+            animation?.cancel();
+            animation = null;
+        }
+
+        Vue.watch(view, (next, previous) => {
+            reset();
+            if (next && previous && !reduced.matches && !document.hidden) pending = { key: next };
+        }, { flush: 'sync' });
+        reduced.addEventListener?.('change', reset);
+        Vue.onUnmounted(() => { reduced.removeEventListener?.('change', reset); reset(); });
+
+        return function reveal(key, shelf = 'catalog') {
+            const intent = pending;
+            if (intent?.key !== key) return;
+            Vue.nextTick(() => {
+                if (pending !== intent) return;
+                pending = null;
+                if (document.hidden || reduced.matches) return;
+                const root = document.querySelector(`[data-byline-shelf="${shelf}"]`);
+                if (!root?.animate) return;
+                animation = root.animate([
+                    { transform: 'translateY(4px)' }, { transform: 'none' }
+                ], { id: 'catalog-tab', duration: 170, easing: 'cubic-bezier(.2,.75,.25,1)' });
+                animation.onfinish = ({ target }) => { if (animation === target) animation = null; };
+            });
+        };
+    }
+
     function useArrivalShelf(rail, front) {
         const { ref, computed, watch, reactive } = Vue;
         const before = ref(false);
@@ -463,5 +499,5 @@ const DiscoveryFront = (() => {
             turn
         });
     }
-    return { use, useArrivalShelf, catalogTime, firstPublishedAt, catalogPageNumbers, timelineHeadings, createAuthorNames, nextSearchTags };
+    return { use, useArrivalShelf, useTabMotion, catalogTime, firstPublishedAt, catalogPageNumbers, timelineHeadings, createAuthorNames, nextSearchTags };
 })();

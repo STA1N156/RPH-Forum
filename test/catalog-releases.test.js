@@ -104,7 +104,7 @@ test('public new arrivals are paged by first approval, including late debuts and
     assert.equal(Date.parse(second[0].first_approved_at), Date.parse('2020-05-02'));
 });
 
-test('work search ranks only title and tag matches, across shelves and pages', async t => {
+test('work search ranks titles and tags before full description matches across shelves and pages', async t => {
     const { db, base, password } = await startForum(t);
     const insert = db.prepare(`INSERT INTO character_cards
         (id, name, review_status, description, creator_notes, created_at, reviewed_at, latest_rank_at, updated_at)
@@ -115,13 +115,15 @@ test('work search ranks only title and tag matches, across shelves and pages', a
         for (const tag of tags) addTag.run(id, tag, tag.toLowerCase());
     }
     add('title', 'RPG');
-    add('tag', '梦境', ['RPG', 'RPG游戏']);
+    add('tag', '梦境', ['RPG', 'RPG游戏'], 'approved', '一场 RPG 冒险');
     add('prefix', 'RPG冒险');
     add('contains', '我的rpg');
     add('partial-tag', '另一张', ['JRPG', 'ARPG']);
-    add('prose-only', '日记', [], 'approved', 'rpg 只在简介');
-    add('pending', 'RPG 待审', [], 'pending');
-    add('rated', 'RPG 限定', ['R18']);
+    add('prose-only', '日记', [], 'approved', 'rpg 只在简介。' + '月升。'.repeat(100) + '娜娜米');
+    add('notes-only', '另一部作品');
+    db.prepare("UPDATE character_cards SET creator_notes = '作者的话。娜娜米。' WHERE id = 'notes-only'").run();
+    add('pending', '待审日记', [], 'pending', 'rpg 只在简介');
+    add('rated', '限定日记', ['R18'], 'approved', 'rpg 只在简介');
     add('literal', '100%_完成');
 
     async function page(params, headers) {
@@ -133,24 +135,25 @@ test('work search ranks only title and tag matches, across shelves and pages', a
     }
     assert.ok((await page({})).ids.includes('prose-only'));
     const scoped = { search_scope: 'work' };
-    const expected = ['title', 'tag', 'prefix', 'contains', 'partial-tag'];
+    const expected = ['title', 'tag', 'prefix', 'contains', 'partial-tag', 'prose-only'];
     for (const sort of ['latest', 'random', 'newest', 'releases', 'hot']) {
-        assert.deepEqual(await page({ ...scoped, sort }), { ids: expected, count: 5 });
+        assert.deepEqual(await page({ ...scoped, sort }), { ids: expected, count: expected.length });
     }
-    assert.deepEqual(await page({ ...scoped, limit: 2, offset: 2 }), { ids: expected.slice(2, 4), count: 5 });
+    assert.deepEqual(await page({ ...scoped, limit: 2, offset: 4 }), { ids: expected.slice(4), count: expected.length });
     assert.deepEqual((await page({ ...scoped, blocked: '["RPG"]' })).ids, expected.filter(id => id !== 'tag'));
     assert.deepEqual((await page({ ...scoped, q: '#rpg' })).ids, ['tag', 'partial-tag']);
     assert.deepEqual((await page({ ...scoped, q: '%_' })).ids, ['literal']);
-    assert.ok((await page({})).ids.includes('prose-only'));
+    assert.deepEqual((await page({ ...scoped, q: '娜娜米' })).ids.sort(), ['notes-only', 'prose-only']);
 
     const author = db.prepare("INSERT INTO users(username,password_hash) SELECT 'writer', password_hash FROM admin_users LIMIT 1").run();
-    db.prepare("UPDATE character_cards SET uploader_user_id = ? WHERE id = 'pending'").run(author.lastInsertRowid);
+    db.prepare("UPDATE character_cards SET uploader_user_id = ? WHERE id IN ('pending', 'literal')").run(author.lastInsertRowid);
+    assert.deepEqual((await page({ ...scoped, q: 'writer' })).ids, []);
     const login = await fetch(base + '/api/user/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: 'writer', password }) });
     assert.equal(login.status, 200);
     const headers = { authorization: 'Bearer ' + (await login.json()).token };
     assert.deepEqual((await page({ ...scoped, q: '待审', mine: '1' }, headers)).ids, ['pending']);
-    assert.deepEqual(await page({ ...scoped, sort: 'random', exclude_r18: '1' }, headers), { ids: expected, count: 5 });
+    assert.deepEqual(await page({ ...scoped, sort: 'random', exclude_r18: '1' }, headers), { ids: expected, count: expected.length });
 });
 
 test('author search prioritizes exact and prefix names and only exposes eligible profiles', async t => {
@@ -163,6 +166,8 @@ test('author search prioritizes exact and prefix names and only exposes eligible
         addCard.run(name, '共同作品名', id, status, status === 'approved' ? '2026-11-02' : null);
     }
     db.prepare("INSERT INTO character_card_tags(card_id,tag,tag_key) VALUES ('xLunaAdult','R18','r18')").run();
+    db.prepare("UPDATE character_cards SET description = '简介独有词', creator_notes = '留言独有词 #标签独有词' WHERE id = 'Luna'").run();
+    db.prepare("INSERT INTO character_card_tags(card_id,tag,tag_key) VALUES ('Luna','标签独有词','标签独有词')").run();
     const addTemplate = db.prepare(`INSERT INTO ui_templates(id,title,file_name,content,uploader_user_id,review_status,reviewed_at)
         VALUES (?, '示例', 'sample.html', '', ?, ?, ?)`);
     for (const [name, status] of [['luna', 'approved'], ['LunaDraft', 'pending']]) {
@@ -177,7 +182,9 @@ test('author search prioritizes exact and prefix names and only exposes eligible
     const visible = ['Luna', 'LunaMoon', 'aLuna'];
     assert.deepEqual(await authors('lUnA'), visible);
     assert.deepEqual(await authors('lUnA', undefined, { scope: 'public' }), ['Luna', 'luna', 'LunaMoon', 'aLuna']);
-    assert.deepEqual(await authors('共同作品名'), []);
+    for (const keyword of ['共同作品名', '简介独有词', '留言独有词', '标签独有词']) {
+        assert.deepEqual(await authors(keyword, undefined, { scope: 'public' }), []);
+    }
     assert.deepEqual(await authors('%'), []);
     const login = await fetch(base + '/api/user/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: 'Luna', password }) });
@@ -307,7 +314,7 @@ test('the weekly board ignores the uploader and counts each commenter once', asy
     assert.deepEqual((await response.json()).map(row => row.id), ['read-by-others', 'one-chatty-fan', 'self-promoted']);
 });
 
-test('four-point favorites rank character cards in each rolling window without increasing displayed or reward heat', async t => {
+test('six-point favorites rank character cards in each rolling window without increasing displayed or reward heat', async t => {
     const { db, base, password } = await startForum(t);
     const addUser = db.prepare(`INSERT INTO users (username, password_hash, email, email_verified)
         SELECT ?, password_hash, ?, 1 FROM admin_users LIMIT 1`);
@@ -332,11 +339,12 @@ test('four-point favorites rank character cards in each rolling window without i
     addCard.run('self', 'self', owner, 0, 0);
     favorite.run('self', owner, '-1 hour');
 
-    // 3.5 < one eligible favorite (4) < 4.5, in every period of this fixture.
+    // 5.5 < one eligible favorite (6) < 6.5, in every period of this fixture.
     for (const [id, viewers] of [['lower', [reader]], ['upper', [reader, another]]]) {
         addCard.run(id, id, owner, viewers.length, 1);
         for (const user of viewers) db.prepare(`INSERT INTO content_view_events (content_type, content_id, user_id, created_at)
             VALUES ('card', ?, ?, CURRENT_TIMESTAMP)`).run(id, user);
+        db.prepare("INSERT INTO character_comments (id, card_id, user_id, content) VALUES (?, ?, ?, '反馈')").run(id, id, reader);
         db.prepare('INSERT INTO card_downloads (card_id, user_id) VALUES (?, ?)').run(id, reader);
     }
     const windows = { daily: 24, weekly: 168, monthly: 720, hot: Infinity };
@@ -374,7 +382,7 @@ test('four-point favorites rank character cards in each rolling window without i
     assert.equal((await detail.json()).heat_score, 0);
     const reward = await fetch(base + '/api/user/newapi/reward', { headers: authorHeaders });
     assert.equal(reward.status, 200);
-    assert.equal((await reward.json()).card_heat, 9); // Each card's lifetime heat is rounded (3.5→4, 4.5→5).
+    assert.equal((await reward.json()).card_heat, 13); // Each card's lifetime heat is rounded (5.5→6, 6.5→7).
 });
 
 test('the favorites board paginates by the public favorite count including uploader favorites', async t => {

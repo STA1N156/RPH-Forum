@@ -20,8 +20,8 @@ export default (() => {
             if (!kind || !isIntersecting || intersectionRatio < 0.06) continue;
             pending.delete(target);
             observer.unobserve(target);
-            if (motionPreference.matches) continue;
-            const group = kind === 'card' ? target.closest('.character-card-list') : target.parentElement;
+            const group = target.closest('[data-byline-shelf]');
+            if (motionPreference.matches || group?.getAnimations?.().some(a => a.id === 'catalog-tab')) continue;
             const index = counts.get(group) || 0;
             counts.set(group, index + 1);
             const animation = target.animate([
@@ -52,7 +52,7 @@ export default (() => {
         cancel(el);
     }
 
-    motionPreference.addEventListener('change', () => {
+    motionPreference.addEventListener?.('change', () => {
         if (motionPreference.matches) running.forEach((_, el) => cancel(el));
     });
 

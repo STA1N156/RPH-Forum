@@ -135,8 +135,27 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
     transform: translateX(var(--tab-x)) !important;
 }
 
+/* One shared selection surface follows the pressed button while its label stays in place. */
+.sliding-select { position: relative; isolation: isolate; }
+.sliding-select[data-underline]::after {
+    content: ''; position: absolute; top: 0; left: 0; pointer-events: none;
+    width: calc(var(--tab-width) * 1px); height: var(--tab-height);
+    transform: translate(var(--tab-x), var(--tab-top));
+    background: var(--selection-fill, var(--p-accent-soft));
+    border: 1px solid var(--selection-edge, transparent); border-radius: var(--selection-radius, 10px);
+    box-shadow: var(--selection-shadow, none);
+}
+.sliding-select > button { position: relative; z-index: 1; }
+.sliding-select[data-underline] > :is([aria-pressed="true"], [aria-selected="true"]) {
+    border-color: transparent !important; background: transparent !important; box-shadow: none !important;
+}
+.home-feed-nav .sliding-select[data-underline] > button[aria-pressed] { background: transparent !important; }
+
 /* 题材：圆角胶囊，选中实心靛蓝 */
-.discovery-genres { gap: 6px !important; }
+.discovery-genres {
+    gap: 6px !important; --selection-fill: var(--p-accent); --selection-radius: 999px;
+    --selection-shadow: 0 4px 10px -5px rgb(var(--primary-600) / .7);
+}
 .discovery-genres button {
     height: 32px; min-height: 32px !important; padding: 0 13px !important; border: 1px solid var(--p-line) !important; border-radius: 999px !important;
     background: var(--p-card) !important; box-shadow: none !important;
@@ -148,10 +167,11 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
     box-shadow: 0 4px 10px -5px rgb(var(--primary-600) / .7) !important;
 }
 
-.discovery-genres button[aria-expanded]::after {
+.discovery-genres > button:first-child::after {
     content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 0 3px 4px;
     border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
 }
+.discovery-genres > button:first-child:not([aria-expanded])::after { visibility: hidden; }
 .discovery-genres button[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
 #catalog-sort-menu { max-height: min(55vh, 28rem); overflow-y: auto; overscroll-behavior: contain; background: var(--p-card); }
 #catalog-sort-menu button { color: var(--p-ink-2); }
@@ -175,7 +195,10 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
     border-color: var(--p-accent-edge) !important; background: var(--p-accent-soft) !important; color: var(--p-accent-ink) !important; font-weight: 650 !important;
 }
 .plaza-home .sort-control > button span { color: inherit !important; }
-.home-popular-periods { gap: 6px !important; margin-top: 2px; padding-top: 0 !important; border-top: 0 !important; }
+.home-popular-periods {
+    gap: 6px !important; margin-top: 2px; padding-top: 0 !important; border-top: 0 !important;
+    --selection-fill: var(--p-heat-soft); --selection-edge: rgb(var(--orange-300));
+}
 .home-popular-periods button[aria-pressed="true"] { border-color: rgb(var(--orange-300)) !important; background: var(--p-heat-soft) !important; color: var(--p-heat-ink) !important; }
 
 .home-popular-periods .ranking-help {
@@ -408,8 +431,13 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
 @keyframes p-spin { to { rotate: 180deg; } }
 
 @media (prefers-reduced-motion: no-preference) {
-    .home-feed-sorts[data-underline]::after { transition: transform 360ms var(--p-ease) !important; }
+    .home-feed-sorts:not([data-tab-switched])::after { transition: none !important; }
+    :is(.home-feed-sorts, .sliding-select, .catalog-tabs > div)[data-tab-switched]::after {
+        transition: transform 230ms var(--p-ease), width 230ms var(--p-ease) !important;
+    }
     .home-feed-sorts button, .discovery-genres button, .plaza-home .catalog-tabs button { transition: color 180ms ease, background-color 180ms ease, border-color 180ms ease !important; }
+    /* Keep the destination label legible on the light surface while the indigo fill travels. */
+    .discovery-genres[data-tab-switched] > button[aria-pressed="true"] { transition: color 70ms ease 85ms !important; }
 
     /* 卡片依次淡入（占位不动；区块本身不做入场，避免和卡片叠在一起晃） */
     .arrival-list:not(.arrival-pending) > li, .updates-list:not(.updates-pending) > .update-item, .character-card-list .content-card {
@@ -431,9 +459,10 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
     .arrival-item:hover .arrival-thumb img, .update-item:hover .update-cover img, .character-card-list .content-card:hover .card-cover img { transform: scale(1.025); }
 
     /* 按下时的轻微回弹 */
-    :is(.home-feed-sorts button, .discovery-genres button, .home-feed-actions button, .arrival-pages button, .random-shuffle, .shelf-all, .past-events-trigger):active { transform: scale(.96); }
+    :is(.home-feed-actions button, .arrival-pages button, .random-shuffle, .shelf-all, .past-events-trigger):active { transform: scale(.96); }
 }
 @media (prefers-reduced-motion: reduce) {
+    :is(.sliding-select, .catalog-tabs > div)[data-underline]::after { transition: none !important; }
     :is(.plaza-home, .character-card-list) *, :is(.plaza-home, .character-card-list) *::before, :is(.plaza-home, .character-card-list) *::after { animation: none !important; transition: none !important; }
 }
 

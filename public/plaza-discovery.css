@@ -103,19 +103,9 @@ html[data-card-material="cut"][data-app-theme="dark"]:has(.discovery-home) .site
 /* Recent updates read like facing catalogue pages, with artwork and credits on a shared baseline. */
 html[data-card-material="cut"] .updates-desk {
     .shelf-heading {
-        display: grid;
-        grid-template-columns: auto minmax(12px, 1fr) auto;
-        gap: clamp(10px, 1.5vw, 22px);
         padding-bottom: 0;
         border: 0;
     }
-    .shelf-heading::after {
-        content: "";
-        grid-area: 1 / 2;
-        height: 4px;
-        border-block: 1px solid var(--p-line-2);
-    }
-    .shelf-all { grid-column: 3; }
     .shelf-title h2 { font-size: 21px !important; }
 
     .updates-list { column-gap: clamp(24px, 3vw, 42px); }
@@ -272,9 +262,14 @@ html[data-card-material="cut"] .updates-desk {
     }
 }
 
-/* Retain the current site's filled genre pills and its dropdown arrow. The
-   work-type tabs have a single underline that follows the selected tab. */
-html[data-card-material="cut"] .plaza-home {
+/* Shared catalog pages enter as one grid, including the author and review lists. */
+html[data-card-material="cut"] .site-main .character-card-list[data-byline-shelf="catalog"],
+html[data-card-material="cut"] .site-main .character-card-list[data-byline-shelf="catalog"] .content-card {
+    animation: none !important;
+}
+
+/* The work-type tabs have a single underline that follows the selected tab. */
+html[data-card-material="cut"] .site-main {
     .catalog-tabs > [role="group"] { position: relative; }
     .catalog-tabs > [data-underline]::after {
         content: "";
@@ -285,16 +280,17 @@ html[data-card-material="cut"] .plaza-home {
         height: 2px;
         border-radius: 1px;
         background: var(--p-accent);
-        transform: translate(var(--tab-x), calc(var(--tab-bottom) - 1px));
+        transform: translate(var(--tab-x), calc(var(--tab-top) + var(--tab-height) - 1px));
         pointer-events: none;
     }
+    &:not(.plaza-home) .catalog-tabs > [data-underline]::after { width: calc(var(--tab-width) * 1px); }
     .catalog-tabs > [data-underline] button[aria-pressed="true"]::after { content: none; }
+}
 
+html[data-card-material="cut"] .plaza-home {
     /* A shelf entry gets one animation, driven by the intersection observer. */
     .discovery-front [data-byline-shelf] > li,
-    .arrival-list[data-shelf-turn] .arrival-thumb img,
-    .character-card-list[data-byline-shelf="catalog"],
-    .character-card-list[data-byline-shelf="catalog"] .content-card { animation: none !important; }
+    .arrival-list[data-shelf-turn] .arrival-thumb img { animation: none !important; }
     &.discovery-home :is(.arrival-list > li, .character-card-list .content-card):hover,
     &.discovery-home .arrival-item:hover .arrival-thumb,
     &.discovery-home :is(.arrival-item, .update-item, .character-card-list .content-card):hover :is(.arrival-thumb, .update-cover, .card-cover) img {
@@ -323,10 +319,6 @@ html[data-card-material="cut"] .plaza-home {
     .random-shuffle:hover svg { animation: none; }
 
     @media (prefers-reduced-motion: no-preference) {
-        .catalog-tabs > [data-underline]::after { transition: transform 215ms var(--p-ease); }
-        .home-feed-sorts[data-underline]::after {
-            transition: transform 245ms var(--p-ease), width 190ms var(--p-ease) !important;
-        }
         .discovery-genres button[aria-expanded]::after { transition: transform 170ms var(--p-ease); }
         :is(#home-sort-position #catalog-sort-menu, .home-popular-periods) { animation: cut-menu-in 175ms var(--p-ease); }
         .random-shuffle[aria-busy="true"] svg { animation: cut-shuffle-pending 900ms ease-in-out 160ms infinite alternate; }
