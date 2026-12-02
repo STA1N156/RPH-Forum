@@ -1464,15 +1464,18 @@ function sendVerificationCodeEmail({ email, code, purpose }) {
     });
 }
 
-function sendReviewResultEmail({ to, username, itemType, title, status, reason }) {
+function sendReviewResultEmail({ to, username, itemType, title, status, reason, approvalNote = '' }) {
     const approved = status === 'approved';
     const resultText = approved ? '已通过' : '未通过';
     const reasonText = reason ? `\n原因：${reason}` : '';
+    const note = approved && approvalNote;
     sendResendEmailQuietly({
         to,
         subject: `你的${itemType}审核${resultText}`,
-        html: `<p>${escapeHtml(username || '你好')}，你的${escapeHtml(itemType)}「${escapeHtml(title)}」审核${escapeHtml(resultText)}。</p>${reason ? `<p>原因：${escapeHtml(reason)}</p>` : ''}`,
+        html: `<p>${escapeHtml(username || '你好')}，你的${escapeHtml(itemType)}「${escapeHtml(title)}」审核${escapeHtml(resultText)}。</p>${reason ? `<p>原因：${escapeHtml(reason)}</p>` : ''}`
+            + (note ? `<p>审核建议：</p><blockquote>${escapeHtml(note).replace(/\r?\n/g, '<br>')}</blockquote>` : ''),
         text: `${username || '你好'}，你的${itemType}「${title}」审核${resultText}。${reasonText}`
+            + (note ? `\n审核建议：\n${note}` : '')
     });
 }
 
@@ -1565,19 +1568,28 @@ async function drainFollowerEmails() {
     followerEmailDraining = false;
 }
 
-// In-site notifications: card_new / card_update from followed authors, follow, reply. The newest 200 per user are kept.
+// Social notifications are best-effort. A private approval note must commit with its review.
 const NOTIFICATIONS_KEPT_PER_USER = 200;
-function addNotification({ userId, type, actorUserId = null, cardId = null, templateId = null, tipId = null }) {
-    if (!userId || userId === actorUserId) return;
+function insertNotification({
+    userId, type, actorUserId = null, cardId = null, templateId = null, tipId = null,
+    approvalNoteId = null
+}) {
+    db.prepare(
+        `INSERT INTO user_notifications
+            (user_id, type, actor_user_id, card_id, template_id, tip_id, approval_note_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(userId, type, actorUserId, cardId, templateId, tipId, approvalNoteId, new Date().toISOString());
+    db.prepare(
+        `DELETE FROM user_notifications WHERE user_id = ? AND id <= (
+            SELECT id FROM user_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?
+        )`
+    ).run(userId, userId, NOTIFICATIONS_KEPT_PER_USER);
+}
+
+function addNotification(notification) {
+    if (!notification.userId || notification.userId === notification.actorUserId) return;
     try {
-        db.prepare(
-            'INSERT INTO user_notifications (user_id, type, actor_user_id, card_id, template_id, tip_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-        ).run(userId, type, actorUserId, cardId, templateId, tipId, new Date().toISOString());
-        db.prepare(
-            `DELETE FROM user_notifications WHERE user_id = ? AND id <= (
-                SELECT id FROM user_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?
-            )`
-        ).run(userId, userId, NOTIFICATIONS_KEPT_PER_USER);
+        insertNotification(notification);
     } catch (err) {
         console.error('Add notification error:', err);
     }
@@ -3675,20 +3687,23 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
         const readId = Number(db.prepare('SELECT notifications_read_id FROM users WHERE id = ?').get(req.user.id)?.notifications_read_id || 0);
         const rows = db.prepare(
             `SELECT n.id, n.type, n.card_id, n.template_id, n.created_at, tip.cookies AS tip_cookies, tip.message AS tip_message,
+                    note.approval_note, note.card_name AS approval_card_name,
                     u.id AS actor_id, u.username AS actor_name, u.avatar_updated_at AS actor_avatar_at,
-                    cc.name AS card_name, cc.review_status AS card_status, t.title AS template_title, t.review_status AS template_status
+                    cc.name AS card_name, cc.review_status AS card_status, cc.uploader_user_id AS card_owner_id,
+                    t.title AS template_title, t.review_status AS template_status
              FROM user_notifications n
              LEFT JOIN users u ON u.id = n.actor_user_id
              LEFT JOIN character_cards cc ON cc.id = n.card_id
              LEFT JOIN ui_templates t ON t.id = n.template_id
              LEFT JOIN author_tips tip ON tip.id = n.tip_id
+             LEFT JOIN card_approval_notes note ON note.id = n.approval_note_id AND note.user_id = n.user_id
              WHERE n.user_id = ?
              ORDER BY n.id DESC
              LIMIT 50`
         ).all(req.user.id);
-        // Items whose card, template or person is gone or hidden are left out, and so not counted as unread.
+        // The private approval message and original title survive even if its card can no longer be opened.
         const items = rows
-            .filter(row => row.actor_id
+            .filter(row => row.type === 'card_approval_note' ? row.approval_note : row.actor_id
                 && (!row.card_id || (row.card_name && isPublicCardStatus(row.card_status)))
                 && (!row.template_id || (row.template_title && row.template_status === 'approved')))
             .map(row => ({
@@ -3696,10 +3711,12 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
                 type: row.type,
                 created_at: row.created_at,
                 unread: row.id > readId,
-                actor: { id: row.actor_id, username: row.actor_name, avatar_updated_at: row.actor_avatar_at },
-                card_id: row.card_id,
+                // Older open tabs read actor.username on every notification, including system messages.
+                actor: { id: row.actor_id, username: row.actor_name ?? '广场审核', avatar_updated_at: row.actor_avatar_at },
+                card_id: row.type === 'card_approval_note' && row.card_owner_id !== req.user.id ? null : row.card_id,
                 template_id: row.template_id,
-                target_name: row.card_name || row.template_title || '',
+                target_name: row.approval_card_name || row.card_name || row.template_title || '',
+                ...(row.type === 'card_approval_note' && { approval_note: row.approval_note }),
                 tip_cookies: row.tip_cookies,
                 tip_message: row.tip_message || ''
             }));
@@ -5521,6 +5538,24 @@ app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsse
             console.error('Preview image placeholder fallback error:', fallbackError);
             res.status(500).end();
         }
+    }
+});
+
+app.get('/api/cards/:id/approval-notes', authenticateUser, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+        const rows = db.prepare(
+            `SELECT n.approval_note, n.created_at
+             FROM character_cards c
+             LEFT JOIN card_approval_notes n ON n.card_id = c.id AND n.user_id = c.uploader_user_id
+             WHERE c.id = ? AND c.uploader_user_id = ?
+             ORDER BY n.created_at DESC`
+        ).all(req.params.id, req.user.id);
+        if (!rows.length) return res.status(404).json({ error: '卡片不存在' });
+        res.json({ notes: rows.filter(row => row.approval_note !== null) });
+    } catch (err) {
+        console.error('Fetch card approval notes error:', err);
+        res.status(500).json({ error: '获取审核建议失败' });
     }
 });
 
@@ -7392,6 +7427,17 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
             return res.status(400).json({ error: '拒绝原因至少写 10 个字，作者会看到它' });
         }
 
+        const rawNote = req.body.approval_note;
+        if (rawNote !== undefined && typeof rawNote !== 'string') {
+            return res.status(400).json({ error: '审核建议必须是文字' });
+        }
+        const approvalNote = (rawNote || '').trim();
+        if (approvalNote && status !== 'approved') return res.status(400).json({ error: '通过时才能附上审核建议' });
+        const maxNoteLength = 2000;
+        if (approvalNote.length > maxNoteLength * 2 || [...approvalNote].length > maxNoteLength) {
+            return res.status(400).json({ error: `审核建议最多 ${maxNoteLength} 字` });
+        }
+
         const card = db.prepare(
             `SELECT cc.id, cc.name, cc.uploader_user_id, cc.review_status, cc.reviewed_at, cc.follow_notified_at,
                     COALESCE(cc.data_hash, cc.updated_at, cc.reviewed_at) AS revision,
@@ -7407,8 +7453,16 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
 
         if (pauseHours && !card.uploader_user_id) return res.status(400).json({ error: '该卡没有关联作者，无法暂停投稿' });
         if (pauseHours && card.review_status === 'rejected') return res.status(409).json({ error: '这张卡已被退回' });
+        if (approvalNote && !card.username) return res.status(400).json({ error: '该卡没有关联作者，无法发送审核建议' });
         // A retried approval must not change the original approval time or send rewards again.
         if (status === 'approved' && card.review_status === status) {
+            if (approvalNote) {
+                const original = db.prepare('SELECT approval_note FROM card_approval_notes WHERE card_id = ? AND created_at = ? AND user_id = ?')
+                    .get(id, card.reviewed_at, card.uploader_user_id);
+                if (original?.approval_note !== approvalNote) {
+                    return res.status(409).json({ error: '这张卡已经通过，这条留言未发送' });
+                }
+            }
             return res.json({ success: true, card: { id, review_status: status } });
         }
         const reviewAndReward = db.transaction(() => {
@@ -7431,6 +7485,12 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
             if (status === 'approved') {
                 recordPublicationSlot(card.uploader_user_id, id, reviewedAt, true);
                 recommendations.approve(db, id, now);
+                if (approvalNote) {
+                    const note = db.prepare(
+                        'INSERT INTO card_approval_notes (card_id, user_id, card_name, approval_note, created_at) VALUES (?, ?, ?, ?, ?)'
+                    ).run(id, card.uploader_user_id, card.name, approvalNote, now);
+                    insertNotification({ userId: card.uploader_user_id, type: 'card_approval_note', cardId: id, approvalNoteId: note.lastInsertRowid });
+                }
                 emails = recordCardUpdate(card, now);
             } else {
                 db.prepare('DELETE FROM card_publication_slots WHERE card_id = ? AND approved = 0').run(id);
@@ -7483,6 +7543,7 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
                 itemType: '角色卡',
                 title: card.name,
                 status,
+                approvalNote,
                 reason: status === 'rejected' ? reason : ''
             });
         }

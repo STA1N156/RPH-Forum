@@ -11,3 +11,5 @@
 .rejection-dialog footer { justify-content: flex-end; }
 .rejection-dialog button { padding: 7px 12px; border-radius: 6px; background: var(--c-raised,#eee); }
 .rejection-dialog button[type=submit] { background: #a13434; color: white; }
+.approval-note-dialog button[type=submit] { background: #247653; }
+.approval-note-dialog small { color: var(--c-text-3,#565862); font-size: 12px; line-height: 1.5; }

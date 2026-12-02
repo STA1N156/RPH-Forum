@@ -529,7 +529,21 @@ function initDatabase() {
     // Heat earned by approved work that has since been deleted; it still counts towards the author's 🍪.
     try { db.exec('ALTER TABLE users ADD COLUMN newapi_retained_heat REAL DEFAULT 0'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE user_notifications ADD COLUMN tip_id INTEGER'); } catch (e) { /* column exists */ }
-    try { db.exec('ALTER TABLE author_tips ADD COLUMN message TEXT'); } catch (e) { /* column exists */ }
+    // Keep the author's review history independently of notification retention and card deletion.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS card_approval_notes (
+            id INTEGER PRIMARY KEY,
+            card_id TEXT NOT NULL,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            card_name TEXT NOT NULL,
+            approval_note TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(card_id, created_at)
+        );
+    `);
+    if (!db.pragma('table_info(user_notifications)').some(column => column.name === 'approval_note_id')) {
+        db.exec('ALTER TABLE user_notifications ADD COLUMN approval_note_id INTEGER REFERENCES card_approval_notes(id) ON DELETE CASCADE');
+    }
     // Tips in 🍪: taken from the tipper's STA1N balance; once successful they count towards the author's withdrawable 🍪.
     db.exec(`
         CREATE TABLE IF NOT EXISTS author_tips (
@@ -549,6 +563,7 @@ function initDatabase() {
         CREATE INDEX IF NOT EXISTS idx_author_tips_author ON author_tips(author_user_id, status, id);
         CREATE INDEX IF NOT EXISTS idx_author_tips_tipper ON author_tips(tipper_user_id, id);
     `);
+    try { db.exec('ALTER TABLE author_tips ADD COLUMN message TEXT'); } catch (e) { /* column exists */ }
     try {
         db.exec('ALTER TABLE character_cards ADD COLUMN follow_notified_at TEXT');
         // Cards already out, or edited before, count as announced: followers only hear about work from now on.

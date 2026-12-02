@@ -7,8 +7,8 @@
     <title>管理后台 - 万相广场</title>
     <meta name="description" content="万相广场内容与社区管理后台。">
     <link rel="stylesheet" href="/app.css?v=20261011-tags">
-    <link rel="stylesheet" href="/rejection-dialog.css">
-    <script src="/rejection-dialog.js?v=20261201"></script>
+    <link rel="stylesheet" href="/rejection-dialog.css?v=20261203-approval">
+    <script src="/rejection-dialog.js?v=20261203-approval-2"></script>
     <script src="/vue.global.js"></script>
     <style>
         [v-cloak] { display: none !important; }
@@ -314,15 +314,16 @@
                         </div>
                         <div class="md:hidden space-y-4">
                             <div v-for="card in cardData.cards" :key="'mobile-card-' + card.id" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 space-y-3">
-                                <div class="flex items-start justify-between gap-3">
+                                <div class="flex flex-col gap-3">
                                     <div>
                                         <p class="text-base font-semibold text-gray-900 break-all">{{ card.name }}</p>
                                         <p class="text-xs text-gray-400 mt-1">{{ formatDate(card.created_at) }}</p>
                                         <p class="text-xs text-gray-500 mt-1">上传者：{{ card.uploader_username || (card.uploader_user_id ? '用户#' + card.uploader_user_id : '-') }}</p>
                                         <p class="text-xs mt-1" :class="card.review_status === 'pending' ? 'text-amber-600' : (card.review_status === 'rejected' ? 'text-red-600' : 'text-green-600')">{{ getReviewStatusLabel(card.review_status) }}</p>
                                     </div>
-                                    <div class="flex gap-2">
+                                    <div class="flex flex-wrap gap-2">
                                         <button v-if="card.review_status === 'pending'" @click="reviewAdminCard(card, 'approved')" class="px-3 py-1.5 rounded-xl bg-green-50 text-green-600 text-sm font-medium">通过</button>
+                                        <button v-if="card.review_status === 'pending' && card.uploader_user_id" @click="reviewAdminCard(card, 'approved', true)" class="px-3 py-1.5 rounded-xl bg-green-50 text-green-600 text-sm font-medium">留言通过</button>
                                         <button v-if="card.review_status === 'pending'" @click="reviewAdminCard(card, 'rejected')" class="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-600 text-sm font-medium">拒绝</button>
                                         <button @click="downloadAdminCard(card)" class="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-600 text-sm font-medium">下载</button>
                                         <button @click="deleteAdminCard(card)" class="px-3 py-1.5 rounded-xl bg-red-50 text-red-600 text-sm font-medium">删除</button>
@@ -376,6 +377,7 @@
                                         <td class="px-6 py-4 text-sm text-gray-500">{{ formatDate(card.created_at) }}</td>
                                         <td class="px-6 py-4 text-right whitespace-nowrap">
                                             <button v-if="card.review_status === 'pending'" @click="reviewAdminCard(card, 'approved')" class="text-green-600 hover:text-green-800 text-sm font-medium mr-3">通过</button>
+                                            <button v-if="card.review_status === 'pending' && card.uploader_user_id" @click="reviewAdminCard(card, 'approved', true)" class="text-green-600 hover:text-green-800 text-sm font-medium mr-3">留言通过</button>
                                             <button v-if="card.review_status === 'pending'" @click="reviewAdminCard(card, 'rejected')" class="text-amber-600 hover:text-amber-800 text-sm font-medium mr-3">拒绝</button>
                                             <button @click="downloadAdminCard(card)" class="text-blue-600 hover:text-blue-800 text-sm font-medium mr-3">下载</button>
                                             <button @click="deleteAdminCard(card)" class="text-red-600 hover:text-red-800 text-sm font-medium">删除</button>
@@ -1520,8 +1522,8 @@
                     }
                 }
 
-                async function reviewAdminCard(card, status) {
-                    const decision = status === 'rejected' ? await askForRejection('card', card.name) : {};
+                async function reviewAdminCard(card, status, withNote = false) {
+                    const decision = await cardReviewDecision(status, card.name, withNote);
                     if (!decision) return;
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/cards/' + card.id + '/review', {

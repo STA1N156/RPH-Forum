@@ -21,17 +21,54 @@ function askForRejection(scope, subject) {
         hours.disabled = !pause.checked;
         hours.parentElement.hidden = !pause.checked;
     };
-    let decision = null;
-    form.querySelector('button[type=button]').onclick = () => dialog.close();
-    form.onsubmit = event => {
-        event.preventDefault();
+    return openReviewDialog(dialog, () => {
         const text = reason.value.trim();
         if ([...text].length < (isCard ? 10 : 1)) {
             reason.setCustomValidity(isCard ? '拒绝原因至少写 10 个字' : '请填写退回原因');
             reason.reportValidity();
             return;
         }
-        decision = { reason: text, pause_hours: pause.checked ? hours.valueAsNumber : 0 };
+        return { reason: text, pause_hours: pause.checked ? hours.valueAsNumber : 0 };
+    });
+}
+
+function cardReviewDecision(status, subject, withNote) {
+    if (status === 'rejected') return askForRejection('card', subject);
+    if (!withNote) return {};
+    const maxNoteLength = 2000;
+
+    const dialog = document.createElement('dialog');
+    dialog.className = 'rejection-dialog approval-note-dialog';
+    dialog.setAttribute('aria-labelledby', 'approval-note-title');
+    dialog.innerHTML = `<form method="dialog">
+        <h2 id="approval-note-title"></h2>
+        <label>给作者的审核建议<textarea name="note" rows="3" aria-describedby="approval-note-hint" required autofocus></textarea></label>
+        <small id="approval-note-hint">最多 ${maxNoteLength} 字。建议仅发给投稿作者，随过审邮件送达，也可在消息通知和卡内查看。</small>
+        <footer><button type="button">取消</button><button type="submit">留言并通过</button></footer>
+    </form>`;
+    dialog.querySelector('h2').textContent = '通过「' + subject + '」';
+    const note = dialog.querySelector('textarea');
+    note.oninput = () => note.setCustomValidity('');
+    return openReviewDialog(dialog, () => {
+        const text = note.value.trim();
+        if (!text || text.length > maxNoteLength * 2 || [...text].length > maxNoteLength) {
+            note.setCustomValidity(text ? `审核建议最多 ${maxNoteLength} 字` : '请填写给作者的建议');
+            note.reportValidity();
+            return;
+        }
+        return { approval_note: text };
+    });
+}
+
+function openReviewDialog(dialog, readDecision) {
+    const form = dialog.querySelector('form');
+    let decision = null;
+    form.querySelector('button[type=button]').onclick = () => dialog.close();
+    form.onsubmit = event => {
+        event.preventDefault();
+        const value = readDecision();
+        if (!value) return;
+        decision = value;
         dialog.close();
     };
     document.body.append(dialog);

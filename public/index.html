@@ -11,8 +11,8 @@
     <title>万相广场</title>
     <meta name="description" content="发现、分享与收藏角色卡和 UI 模板。">
     <link rel="stylesheet" href="/app.css?v=20261011-tags">
-    <link rel="stylesheet" href="/rejection-dialog.css">
-    <script src="/rejection-dialog.js?v=20261201"></script>
+    <link rel="stylesheet" href="/rejection-dialog.css?v=20261203-approval">
+    <script src="/rejection-dialog.js?v=20261203-approval-2"></script>
     <script src="/vue.global.js"></script>
     <script src="/events/typhon.js?v=20261130-rules"></script>
     <link rel="stylesheet" href="/events/typhon.css?v=20261202-triptych-2">
@@ -233,9 +233,9 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261202-plaza-navigation">
+    <link rel="stylesheet" href="/modern.css?v=20261203-approval-notes">
     <link rel="stylesheet" href="/plaza-refresh.css?v=20261202-plaza-navigation">
-    <link rel="stylesheet" href="/plaza-discovery.css">
+    <link rel="stylesheet" href="/plaza-discovery.css?v=20261203-update-type">
 </head>
 <body class="forum-shell bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
@@ -298,25 +298,32 @@
                             <div v-if="showNotifications" class="notice-panel" role="dialog" aria-label="消息通知" @click.stop>
                                 <div class="notice-panel__head">
                                     <strong>消息通知</strong>
-                                    <span>关注、回复与关注作者的新作</span>
+                                    <span>审核、关注与互动消息</span>
                                 </div>
                                 <div v-if="!notifications.length" class="notice-empty">
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 00-4-5.66V5a2 2 0 10-4 0v.34A6 6 0 006 11v3.2a2 2 0 01-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
                                     {{ notificationsLoading ? '正在加载…' : '暂时没有新消息' }}
                                 </div>
                                 <ul v-else class="notice-list">
-                                    <li v-for="item in notifications" :key="item.id" class="notice-item" :class="{ 'is-unread': item.unread }" @click="openNotification(item)">
-                                        <button type="button" class="notice-item__avatar" :title="item.actor.username">
+                                    <li v-for="item in notifications" :key="item.id" class="notice-item" :class="{ 'is-unread': item.unread, 'is-static': !notificationDestination(item) }" @click="openNotification(item)">
+                                        <span v-if="item.type === 'card_approval_note'" class="notice-item__review-icon" aria-hidden="true">
+                                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><path stroke-linejoin="round" d="M4 4h16v12H9l-5 4z"/><path stroke-linecap="round" stroke-linejoin="round" d="m8 10 2.5 2.5 5-5"/></svg>
+                                        </span>
+                                        <button v-else type="button" class="notice-item__avatar" :title="item.actor.username">
                                             <user-avatar :user-id="item.actor.id" :name="item.actor.username" :avatar-at="item.actor.avatar_updated_at"></user-avatar>
                                         </button>
                                         <div class="notice-item__body">
-                                            <p class="notice-item__text">
+                                            <template v-if="item.type === 'card_approval_note'">
+                                                <p class="notice-item__text"><b>「{{ item.target_name }}」已通过审核</b></p>
+                                                <p class="notice-item__review-note">{{ item.approval_note }}</p>
+                                            </template>
+                                            <p v-else class="notice-item__text">
                                                 <button type="button" class="notice-item__actor">{{ item.actor.username }}</button>
                                                 {{ notificationAction(item) }}<b v-if="item.target_name">「{{ item.target_name }}」</b>{{ item.type === 'reply' ? '的评论' : '' }}<b v-if="item.type === 'tip'">{{ formatCookieAmount(item.tip_cookies) }}🍪</b><template v-if="item.type === 'tip' && item.tip_message">，留言「{{ item.tip_message }}」</template>
                                             </p>
                                             <span class="notice-item__time">{{ formatNoticeTime(item.created_at) }}</span>
                                         </div>
-                                        <button type="button" class="notice-item__go" :title="opensComments(item) ? '查看评论' : '进入 ' + item.actor.username + ' 的主页'" :aria-label="opensComments(item) ? '查看评论' : '进入 ' + item.actor.username + ' 的主页'">
+                                        <button v-if="notificationDestination(item)" type="button" class="notice-item__go" :title="notificationDestination(item)" :aria-label="notificationDestination(item)">
                                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
                                         </button>
                                     </li>
@@ -1053,6 +1060,9 @@
                             </div>
 
                             <p v-if="card.list_copy?.excerpt && !isFrontLocked(card)" class="text-xs sm:text-sm text-gray-500 leading-relaxed break-words line-clamp-2">{{ card.list_copy.excerpt }}</p>
+                            <button v-if="canModerate && card.review_status === 'pending' && card.uploader_user_id"
+                                    @click.stop="reviewCard(card, 'approved', true)"
+                                    class="self-start rounded-lg px-3 py-1.5 text-sm font-medium text-green-600 bg-green-50">留言通过</button>
                             <div v-if="card.review_status === 'rejected' && card.rejection_reason" class="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
                                 退回原因：{{ card.rejection_reason }}
                                 <button v-if="currentUser && !currentUser.is_moderator && currentUser.id === card.uploader_user_id" @click.stop="startEditCard(card)" class="resubmit-link">修改后重新送审</button>
@@ -2449,6 +2459,17 @@
                             <follow-button v-if="!isSelf(selectedCard.uploader_user_id)" :following="Boolean(selectedCard.uploader_followed)" :busy="followBusy" @toggle="toggleFollow(selectedCard.uploader_user_id, selectedCard.uploader_followed)"></follow-button>
                         </div>
                     </div>
+                    <section v-if="ownerReviewCard && (approvalNotes.length || approvalNotesFailed)" class="reader-review-notes" aria-label="审核建议">
+                        <header><strong>审核建议</strong><span>仅自己可见</span></header>
+                        <p v-if="approvalNotesFailed">暂时无法加载审核建议。<button type="button" @click="approvalNotesRetry++">重试</button></p>
+                        <ol v-else>
+                            <li v-for="(note, index) in (showEarlierNotes ? approvalNotes : approvalNotes.slice(0, 1))" :key="index">
+                                <p>{{ note.approval_note }}</p>
+                                <time :datetime="note.created_at">{{ formatDate(note.created_at) }}</time>
+                            </li>
+                        </ol>
+                        <button v-if="approvalNotes.length > 1" type="button" :aria-expanded="showEarlierNotes" @click="showEarlierNotes = !showEarlierNotes">{{ showEarlierNotes ? '收起历史建议' : '查看更早的建议（' + (approvalNotes.length - 1) + '）' }}</button>
+                    </section>
                     <div class="reader-extras">
                         <p v-if="detailCover.failed" class="mt-4 text-sm text-gray-500">封面暂时无法加载。</p>
                         <p v-if="selectedCard.clean_notes" class="detail-notes">{{ selectedCard.clean_notes }}</p>
@@ -5036,6 +5057,30 @@
                 };
                 const followBusy = ref(false);
                 const isSelf = (userId) => Boolean(currentUser.value) && currentUser.value.id === Number(userId);
+                const ownerReviewCard = computed(() => isSelf(selectedCard.value?.uploader_user_id) ? selectedCard.value.id : '');
+                const approvalNotes = ref([]);
+                const approvalNotesFailed = ref(false);
+                const approvalNotesRetry = ref(0);
+                const showEarlierNotes = ref(false);
+                watch([ownerReviewCard, userToken, approvalNotesRetry], async ([id, token], _, onCleanup) => {
+                    approvalNotes.value = [];
+                    approvalNotesFailed.value = false;
+                    showEarlierNotes.value = false;
+                    if (!id || !token) return;
+                    const controller = new AbortController();
+                    onCleanup(() => controller.abort());
+                    try {
+                        const response = await fetch(API_BASE + '/api/cards/' + encodeURIComponent(id) + '/approval-notes', {
+                            headers: userAuthHeaders(), cache: 'no-store', signal: controller.signal
+                        });
+                        if (!response.ok) throw new Error('Approval notes unavailable');
+                        const data = await response.json();
+                        if (!controller.signal.aborted) approvalNotes.value = data.notes;
+                    } catch {
+                        if (!controller.signal.aborted) approvalNotesFailed.value = true;
+                    }
+                });
+
                 const toggleFollow = async (authorId, following) => {
                     if (!isLoggedIn.value) {
                         showUserAuthModal.value = true;
@@ -5690,9 +5735,9 @@
                     }
                 };
 
-                const reviewCard = async (card, status) => {
+                const reviewCard = async (card, status, withNote = false) => {
                     if (!canModerate.value || !card) return;
-                    const decision = status === 'rejected' ? await askForRejection('card', card.name) : {};
+                    const decision = await cardReviewDecision(status, card.name, withNote);
                     if (!decision) return;
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/cards/' + card.id + '/review', {
@@ -6910,25 +6955,27 @@
                 // ============== Tag expand state ==============
                 const tagsExpanded = ref(false);
 
-                // Notifications: followed authors' new or updated cards, new followers and replies to your comments.
+                // The bell is scoped to the current signed-in account.
                 const notifications = ref([]);
                 const unreadNotifications = ref(0);
                 const showNotifications = ref(false);
                 const notificationsLoading = ref(false);
                 let notificationTimer = null;
                 const loadNotifications = async () => {
-                    if (!isLoggedIn.value) return;
+                    const token = userToken.value;
+                    if (!isLoggedIn.value || !token) return;
                     notificationsLoading.value = true;
                     try {
                         const resp = await fetch(API_BASE + '/api/notifications', { headers: userAuthHeaders(), cache: 'no-store' });
                         if (!resp.ok) return;
                         const data = await resp.json();
+                        if (userToken.value !== token) return;
                         notifications.value = data.items || [];
                         unreadNotifications.value = Number(data.unread) || 0;
                     } catch (error) {
                         console.error('Load notifications error:', error);
                     } finally {
-                        notificationsLoading.value = false;
+                        if (userToken.value === token) notificationsLoading.value = false;
                     }
                 };
                 // Opening the panel reads everything; the unread ones stay highlighted until it closes.
@@ -6936,8 +6983,9 @@
                     showNotifications.value = !showNotifications.value;
                     showUserMenu.value = false;
                     if (!showNotifications.value) return;
+                    const token = userToken.value;
                     await loadNotifications();
-                    if (!unreadNotifications.value) return;
+                    if (userToken.value !== token || !showNotifications.value || !unreadNotifications.value) return;
                     unreadNotifications.value = 0;
                     fetch(API_BASE + '/api/notifications/read', { method: 'POST', headers: userAuthHeaders() }).catch(() => {});
                 };
@@ -6952,9 +7000,12 @@
                     const date = new Date(value);
                     return `${date.getMonth() + 1}月${date.getDate()}日`;
                 };
-                // A reply notice opens its card or template and brings the comments into view; any other notice opens
-                // the person's page. The whole notice is the click target; its buttons pass their clicks up to it.
                 const opensComments = item => item.type === 'reply' && Boolean(item.card_id || item.template_id);
+                const notificationDestination = item => {
+                    if (item.type === 'card_approval_note') return item.card_id ? '查看卡内审核建议' : '';
+                    if (opensComments(item)) return '查看评论';
+                    return item.actor?.id ? '进入 ' + item.actor.username + ' 的主页' : '';
+                };
                 // The comment section appears once the detail has loaded, so wait for it (about five seconds at most).
                 const scrollToComments = async () => {
                     for (let attempt = 0; attempt < 50; attempt++) {
@@ -6968,7 +7019,9 @@
                     }
                 };
                 const openNotification = async (item) => {
+                    if (!notificationDestination(item)) return;
                     showNotifications.value = false;
+                    if (item.type === 'card_approval_note') return openCardFromLink(item.card_id);
                     if (!opensComments(item)) {
                         if (item.actor?.id) openAuthor(item.actor.id);
                         return;
@@ -6987,12 +7040,13 @@
                         contentSection.value = 'all';
                     }
                 });
-                watch(isLoggedIn, (loggedIn) => {
-                    if (loggedIn) return loadNotifications();
-                    if (cardSort.value === 'following') cardSort.value = isDiscoveryList.value ? 'random' : 'latest';
+                watch([userToken, () => currentUser.value?.id], () => {
                     notifications.value = [];
                     unreadNotifications.value = 0;
+                    notificationsLoading.value = false;
                     showNotifications.value = false;
+                    if (isLoggedIn.value) return loadNotifications();
+                    if (cardSort.value === 'following') cardSort.value = isDiscoveryList.value ? 'random' : 'latest';
                 });
 
                 // Author header backdrop: a few of the author's covers take turns, at random, faintly behind it. R18 covers count
@@ -7537,7 +7591,8 @@
                 });
 
                 provide('cardDetail', {
-                    favoriteActive, favoriteBusy, toggleFavorite,
+                    favoriteActive, favoriteBusy, toggleFavorite, ownerReviewCard, approvalNotes, approvalNotesFailed,
+                    approvalNotesRetry, showEarlierNotes, formatDate,
                     selectedCard, detailCover, personalityExpanded, selectedCardDetailLoading, selectedCardDetailError,
                     renderMarkdown, renderUiTemplatePreview, openAuthor, isSelf, followBusy, toggleFollow, authorHueStyle
                 });
@@ -7569,7 +7624,7 @@
                     requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl, buildCardAssetUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
-                    openNotification, opensComments, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
+                    openNotification, notificationDestination, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
                     TIP_PRESETS, tipsEnabled, canTipAuthor, showTipModal, danmakuItems, removeDanmaku, tipCookies, tipMessage, tipCookiesValid, tipSubmitting, openTipModal, submitTip, receivedTips, authorHueStyle, formatJoinDate, isSelf, followBusy, toggleFollow, pickAvatar, loading, searchQuery, selectedTag, clearCardFilters, pagedCards, defaultAvatar,
                     cupOpen, enterCup, showUploadModal, uploadDialog, uploadTitle, uploadStep, closeUpload, continueUpload, finishCertification,
                     isCertifiedAuthor, needsCertification, certificationEndpoint, userAuthHeaders, authorRulesState: authorRules.state, showSearchModal, searchTrigger, searchInput, openSearch, closeSearch,

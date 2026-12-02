@@ -13,7 +13,7 @@ const { buildCardPng } = require('../card-png');
 
 const newCard = name => ({ name, data: { name, extensions: { rp_hub_watermark: 'rp-hub' } } });
 
-async function startForum(t) {
+async function startForum(t, { captureEmail = false } = {}) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'forum-submissions-'));
     const host = '127.0.0.1';
     const listener = net.createServer().listen(0, host);
@@ -21,10 +21,24 @@ async function startForum(t) {
     const { port } = listener.address();
     await new Promise(resolve => listener.close(resolve));
 
-    const child = spawn(process.execPath, [require.resolve('../server')], {
-        env: { DATA_DIR: dir, HOST: host, PORT: String(port) },
-        stdio: ['ignore', 'ignore', 'pipe']
-    });
+    const env = { DATA_DIR: dir, HOST: host, PORT: String(port), ADMIN_PASSWORD: 'fixture-only', NODE_PATH: process.env.NODE_PATH || '' };
+    const args = [];
+    if (captureEmail) {
+        env.RESEND_API_KEY = 'fixture-only';
+        env.RESEND_FROM = 'test@example.invalid';
+        env.MAILBOX = path.join(dir, 'mail.jsonl');
+        await fs.writeFile(env.MAILBOX, '');
+        const capture = path.join(dir, 'capture-mail.cjs');
+        await fs.writeFile(capture, `
+            global.fetch = async (url, options) => {
+                if (url !== 'https://api.resend.com/emails') throw new Error('Unexpected outbound request');
+                require('node:fs').appendFileSync(process.env.MAILBOX, options.body + '\\n');
+                return Response.json({});
+            };
+        `);
+        args.push('--require', capture);
+    }
+    const child = spawn(process.execPath, [...args, require.resolve('../server')], { env, stdio: ['ignore', 'ignore', 'pipe'] });
     let errors = '';
     child.stderr.on('data', chunk => { errors += chunk; });
     const exited = once(child, 'exit');
@@ -81,8 +95,147 @@ async function startForum(t) {
         assert.deepEqual({ pending: slots.pending, approved: slots.approved, used: slots.used },
             { pending, approved, used: pending + approved });
     }
-    return { db, request, account, author, moderator, quota, approve, reject, seedPendingCard, checkSlots };
+    const emails = async () => (await fs.readFile(env.MAILBOX, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
+    return { base, db, request, account, author, moderator, quota, approve, reject, seedPendingCard, checkSlots, emails };
 }
+
+test('approval notes go only to the author and survive retries, replacement and deletion', async t => {
+    const { base, request, account, author, moderator, seedPendingCard, approve, emails } = await startForum(t, { captureEmail: true });
+    const id = 'private-feedback';
+    const card = '/api/cards/' + id;
+    const review = '/api/admin/cards/' + id + '/review';
+    const first = '<b>原稿已通过</b>\n下一版建议补充角色动机。';
+    const second = '🌹'.repeat(2000);
+    const follower = await account('reader', '100000009@qq.com');
+    const approveWithNote = (note, expected) => request('PUT', review, moderator.token,
+        { status: 'approved', approval_note: note }, expected);
+    const inbox = async token => (await request('GET', '/api/notifications', token)).items;
+    const authorNotes = async () => (await inbox(author.token)).filter(item => item.type === 'card_approval_note');
+    seedPendingCard(id);
+    await request('POST', '/api/authors/' + author.id + '/follow', follower.token);
+    await approveWithNote('  ' + first + '\n');
+    await approveWithNote(first);
+    await approveWithNote('覆盖之前的留言', 409);
+
+    const [notice, ...duplicates] = await authorNotes();
+    assert.deepEqual(duplicates, []);
+    assert.equal(notice.approval_note, first);
+    assert.equal(notice.card_id, id);
+    assert.equal(notice.target_name, id);
+    assert.deepEqual(notice.actor, { id: null, username: '广场审核', avatar_updated_at: null });
+    assert.equal(notice.unread, true);
+    const cardNotes = card + '/approval-notes';
+    const privateHistory = () => request('GET', cardNotes, author.token).then(r => r.notes);
+    const initial = await privateHistory();
+    assert.deepEqual(initial.map(n => n.approval_note), [first]);
+    assert.ok(Number.isFinite(Date.parse(initial[0].created_at)));
+    await request('GET', cardNotes, undefined, undefined, 401);
+    for (const other of [moderator, follower]) await request('GET', cardNotes, other.token, undefined, 404);
+    await request('POST', '/api/notifications/read', author.token);
+    assert.equal((await authorNotes())[0].unread, false);
+
+    const followerInbox = await inbox(follower.token);
+    assert.ok(followerInbox.some(item => item.type === 'card_new' && item.card_id === id));
+    for (const otherInbox of [followerInbox, await inbox(moderator.token)]) {
+        assert.ok(otherInbox.every(item => item.type !== 'card_approval_note' && !item.approval_note));
+    }
+    for (const endpoint of [card, card + '/comments', '/api/cards?zone=reviewed&sort=newest']) {
+        const response = await request('GET', endpoint);
+        assert.ok(!JSON.stringify(response).includes('原稿已通过'), endpoint);
+    }
+    const mail = await emails();
+    const authorMail = mail.filter(m => m.to.includes('100000001@qq.com') && m.subject.includes('审核已通过'));
+    assert.equal(authorMail.length, 1);
+    assert.ok(authorMail[0].text.includes(first));
+    assert.ok(authorMail[0].html.includes('&lt;b&gt;原稿已通过&lt;/b&gt;'));
+    assert.ok(!authorMail[0].html.includes('<b>原稿已通过</b>'));
+    assert.ok(mail.filter(m => !m.to.includes('100000001@qq.com')).every(m => !JSON.stringify(m).includes('原稿已通过')));
+
+    await request('PUT', card, author.token, { ...newCard('修订稿'), reupload_replace: true });
+    const [previous] = await authorNotes();
+    assert.equal(previous.approval_note, first);
+    assert.equal(previous.card_id, id);
+    assert.equal(previous.target_name, id);
+    await request('GET', '/api/cards/' + previous.card_id, author.token);
+    assert.equal((await privateHistory())[0].approval_note, first);
+
+    const login = await fetch(base + '/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'fixture-only' })
+    });
+    assert.equal(login.status, 200);
+    const approved = await fetch(base + review, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', origin: base, cookie: login.headers.get('set-cookie').split(';')[0] },
+        body: JSON.stringify({ status: 'approved', approval_note: second })
+    });
+    assert.equal(approved.status, 200);
+    assert.deepEqual((await privateHistory()).map(n => n.approval_note), [second, first]);
+    await request('DELETE', card, author.token);
+    await request('GET', cardNotes, author.token, undefined, 404);
+    const history = await authorNotes();
+    assert.deepEqual(history.map(item => [item.approval_note, item.target_name, item.card_id, item.actor.id]),
+        [[second, '修订稿', null, null], [first, id, null, null]]);
+
+    seedPendingCard('no-note');
+    await approve('no-note');
+    const plainMail = (await emails()).filter(m => m.to.includes('100000001@qq.com') && m.subject.includes('审核已通过')).at(-1);
+    assert.equal(plainMail.text, 'author，你的角色卡「no-note」审核已通过。');
+    assert.equal(plainMail.html, '<p>author，你的角色卡「no-note」审核已通过。</p>');
+});
+
+test('approval notes are optional and validate recipient and length before publishing', async t => {
+    const { db, request, author, moderator, approve, seedPendingCard } = await startForum(t);
+    const review = (id, note, expected) => request('PUT', '/api/admin/cards/' + id + '/review', moderator.token,
+        { status: 'approved', approval_note: note }, expected);
+    seedPendingCard('normal');
+    await review('normal', '🌹'.repeat(2001), 400);
+    await review('normal', null, 400);
+    assert.equal(db.prepare("SELECT review_status FROM character_cards WHERE id = 'normal'").pluck().get(), 'pending');
+    await review('normal', '  \n ');
+    await review('normal', '新留言', 409);
+    db.prepare("INSERT INTO character_cards (id, name, review_status) VALUES ('orphan', '无账号作者', 'pending')").run();
+    await review('orphan', '给作者的留言', 400);
+    assert.equal(db.prepare("SELECT review_status FROM character_cards WHERE id = 'orphan'").pluck().get(), 'pending');
+    await approve('orphan');
+    const { items } = await request('GET', '/api/notifications', author.token);
+    assert.ok(items.every(item => item.type !== 'card_approval_note'));
+});
+
+test('approval notes and publication commit together', async t => {
+    const { db, request, author, moderator, seedPendingCard, checkSlots } = await startForum(t);
+    seedPendingCard('atomic');
+    const credits = () => db.prepare('SELECT download_credits FROM users WHERE id = ?').pluck().get(author.id);
+    const before = credits();
+    db.exec(`CREATE TRIGGER fail_note BEFORE INSERT ON user_notifications WHEN NEW.type = 'card_approval_note'
+        BEGIN SELECT RAISE(ABORT, 'simulate notification write failure'); END`);
+    const approve = expected => request('PUT', '/api/admin/cards/atomic/review', moderator.token,
+        { status: 'approved', approval_note: '建议补全设定' }, expected);
+    await approve(500);
+    assert.equal(db.prepare("SELECT review_status FROM character_cards WHERE id = 'atomic'").pluck().get(), 'pending');
+    assert.equal(credits(), before);
+    await checkSlots(1, 0);
+    db.exec('DROP TRIGGER fail_note');
+    await approve(200);
+    await checkSlots(0, 1);
+    const { items } = await request('GET', '/api/notifications', author.token);
+    assert.equal(items.filter(n => n.type === 'card_approval_note').length, 1);
+});
+
+test('approval notes stay in the card history after the inbox prunes old notifications', async t => {
+    const { db, request, author, moderator, seedPendingCard } = await startForum(t);
+    seedPendingCard('retention');
+    const note = '保留在这张卡上的审核建议';
+    await request('PUT', '/api/admin/cards/retention/review', moderator.token, { status: 'approved', approval_note: note });
+    const { items: [notice] } = await request('GET', '/api/notifications', author.token);
+    assert.equal(notice.approval_note, note);
+    const insert = db.prepare("INSERT INTO user_notifications(user_id, type, actor_user_id, card_id) VALUES (?, 'card_new', ?, 'retention')");
+    db.transaction(() => {
+        for (let i = 0; i < 200; i++) insert.run(author.id, moderator.id);
+    })();
+    await request('POST', '/api/authors/' + author.id + '/follow', moderator.token);
+    assert.equal(db.prepare('SELECT id FROM user_notifications WHERE id = ?').get(notice.id), undefined);
+    const { notes } = await request('GET', '/api/cards/retention/approval-notes', author.token);
+    assert.deepEqual(notes.map(n => n.approval_note), [note]);
+});
 
 test('PNG submissions preserve review, ownership, watermark and weekly slot rules', async t => {
     const { db, request, account, author, approve, checkSlots } = await startForum(t);
