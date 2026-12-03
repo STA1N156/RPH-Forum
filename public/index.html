@@ -15,6 +15,7 @@
     <script src="/rejection-dialog.js?v=20261203-approval-2"></script>
     <script src="/vue.global.js"></script>
     <script src="/events/typhon.js?v=20261130-rules"></script>
+    <script src="/events/page-motion.js?v=abda34a70e" defer></script>
     <link rel="stylesheet" href="/events/typhon.css?v=20261202-triptych-2">
     <script src="/ui-template-preview.js"></script>
     <script src="/card-opening-preview.js?v=2"></script>
@@ -434,7 +435,7 @@
             </section>
         </dialog>
 
-        <typhon-cup v-if="cupOpen" @leave="cupOpen = false"></typhon-cup>
+        <typhon-cup v-if="cupOpen" aria-labelledby="cup-title" tabindex="-1" @leave="cupOpen = false"></typhon-cup>
         <!-- Main Content -->
         <main v-else :inert="Boolean(selectedCard)" :class="{ 'discovery-home': isDiscoveryList, 'author-catalog': currentTab === 'author', 'plaza-home': currentTab === 'all' }" class="site-main flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full">
             <h1 v-if="currentTab === 'mine'" class="sr-only">{{ canModerate ? '审核队列' : contentSection === 'uitemplates' ? '我的 UI 模板' : '我的卡片' }}</h1>
@@ -614,9 +615,9 @@
                     </button>
                 </div>
             </div>
-                <button v-if="currentTab === 'all'" type="button" class="past-events-trigger" aria-haspopup="dialog" aria-controls="past-events" @click="$refs.pastEvents.showModal()">
+                <a v-if="currentTab === 'all'" class="past-events-trigger" href="/events/archive.html">
                     往届赛事 <span aria-hidden="true">›</span>
-                </button>
+                </a>
             </div>
 
             <p v-if="contentSection === 'unreviewed'" class="section-note leading-relaxed">
@@ -1151,22 +1152,6 @@
                         <p>按卡面星标数从高到低排，包含作者自藏。只有其他读者的收藏能为热榜加分。</p>
                     </section>
                 </div>
-            </div>
-        </dialog>
-        <dialog id="past-events" ref="pastEvents" class="discovery-dialog past-events" aria-labelledby="past-events-title" @click.self="$event.currentTarget.close()" @keydown.esc.stop>
-            <div class="discovery-dialog-body">
-                <header><h2 id="past-events-title">往届赛事</h2><button type="button" class="discovery-close" aria-label="关闭往届赛事" autofocus @click="$refs.pastEvents.close()">×</button></header>
-                <ul class="past-events-list">
-                    <li><a href="https://wxdt.duckdns.org/#events/fantasy-weekly-2026" target="_blank" rel="noopener noreferrer">
-                        <span><strong>奇幻杯周赛</strong><small>社区周赛 · 热度排名</small></span><span>查看赛果 ↗</span>
-                    </a></li>
-                    <li><a href="https://wxdt.duckdns.org/#events/tomato-weekly-2026" target="_blank" rel="noopener noreferrer">
-                        <span><strong>番茄爽文杯</strong><small>社区周赛 · 热度排名</small></span><span>查看赛果 ↗</span>
-                    </a></li>
-                    <li><a href="https://wxdt.duckdns.org/#events/gufeng-cup-2026" target="_blank" rel="noopener noreferrer">
-                        <span><strong>古风杯</strong><small>RP Hub 杯赛 · 评委评分</small></span><span>查看赛果 ↗</span>
-                    </a></li>
-                </ul>
             </div>
         </dialog>
         <dialog ref="rulesDialog" class="discovery-dialog rules-reader" aria-label="随机推荐规则"
@@ -7502,7 +7487,19 @@
                 });
                 watch(cupOpen, (open) => {
                     if (!open && isDiscoveryList.value && !cards.value.length) fetchCards({ page: 1 });
-                });
+                    if (document.hidden || showSearchModal.value || selectedCard.value || selectedTemplate.value) return;
+                    const page = document.querySelector(open ? '.cup-page' : '.site-main.plaza-home');
+                    if (!page) return;
+                    if (document.activeElement === document.body) {
+                        const focusTarget = open ? page : page.querySelector('.cup-banner');
+                        focusTarget?.focus({ preventScroll: true });
+                    }
+                    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+                    page.animate?.([
+                        { transform: open ? 'translateX(9px)' : 'translateX(-9px)' },
+                        { transform: 'none' }
+                    ], { id: 'cup-route', duration: 180, easing: 'cubic-bezier(.2,.75,.25,1)' });
+                }, { flush: 'post' });
                 watch([showSearchModal, currentTab, selectedCard, selectedTemplate], () => {
                     if (cupOpen.value) cupOpen.value = false;
                 });

@@ -94,12 +94,7 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
     color: var(--p-ink-2); font-size: 13px; font-weight: 550; white-space: nowrap;
 }
 .past-events-trigger > span { font-size: 18px; }
-.past-events-trigger:hover, .past-events-list a:hover strong { color: var(--p-accent-ink); }
-.past-events-list li + li { border-top: 1px solid var(--p-line); }
-.past-events-list a { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; }
-.past-events-list strong, .past-events-list small { display: block; }
-.past-events-list small { margin-top: 2px; color: var(--p-ink-2); font-size: 12px; }
-.past-events-list a > span:last-child { flex: none; color: var(--p-accent-ink); font-size: 13px; }
+.past-events-trigger:hover { color: var(--p-accent-ink); }
 .plaza-home .catalog-navigation :is(button, a):focus-visible { outline: 2px solid var(--p-accent); outline-offset: 2px; }
 
 /* ========== 3. 工具条 ========== */

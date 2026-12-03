@@ -1,0 +1,20 @@
+.pure-love {
+    --surface: #fffaf8;
+    --ink: #332934;
+    --subtle: #695e66;
+    --line: #e6dadd;
+    --accent: #8b3153;
+    --muted-accent: #fbe8ea;
+    --edition-paper: #fff0ed;
+    --edition-ink: #852f50;
+    --edition-detail: #b74b67;
+}
+:root[data-app-theme="dark"] .pure-love {
+    --surface: #211c24;
+    --ink: #f9eef1;
+    --subtle: #ccbdc8;
+    --line: #4a3b47;
+    --accent: #ffaac4;
+    --muted-accent: #422c3b;
+    --panel: #2a232f;
+}

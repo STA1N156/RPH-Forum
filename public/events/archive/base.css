@@ -1,0 +1,69 @@
+:root {
+    color-scheme: light;
+    --surface: #fbfbfd;
+    --panel: #fff;
+    --ink: #202234;
+    --subtle: #596071;
+    --line: #dfe2e9;
+    --accent: #354ab4;
+    --muted-accent: #edf0fb;
+    --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, Georgia, serif;
+}
+:root[data-app-theme="dark"] {
+    color-scheme: dark;
+    --surface: #171922;
+    --panel: #21232e;
+    --ink: #f4f2f7;
+    --subtle: #bdc1d1;
+    --line: #393d4d;
+    --accent: #afbaff;
+    --muted-accent: #2c3151;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--surface); font: 15px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
+h1, h2, h3, p { margin: 0; }
+a { color: inherit; }
+button, input { font: inherit; }
+a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+[hidden] { display: none !important; }
+.wrap { width: min(1080px, calc(100% - 60px)); margin-inline: auto; }
+.masthead { background: var(--panel); border-bottom: 1px solid var(--line); }
+.masthead-inner, .brand, .back, .crumb { display: flex; align-items: center; }
+.masthead-inner { min-height: 64px; gap: 16px; }
+.brand { gap: 9px; font-size: 17px; font-weight: 680; }
+.brand svg { display: block; width: 30px; height: 30px; padding: 6px; border-radius: 9px; color: white; background: #4954bb; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.back, .crumb { min-height: 44px; color: var(--subtle); text-decoration: none; font-size: 13px; font-weight: 550; }
+.crumb::before { content: "/"; color: var(--subtle); opacity: .6; margin-right: 16px; }
+.back { margin-left: auto; gap: 8px; }
+.back span { font-size: 18px; }
+.back:hover, .crumb:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+@media (max-width: 640px) {
+    .wrap { width: calc(100% - 32px); }
+    .masthead-inner { min-height: 54px; gap: 10px; }
+    .brand { gap: 7px; font-size: 15px; }
+    .brand svg { width: 26px; height: 26px; border-radius: 7px; }
+    .crumb::before { margin-right: 10px; }
+}
+
+/* Independent event pages can carry the selected artwork into the next page. */
+@media (prefers-reduced-motion: no-preference) {
+    @view-transition { navigation: auto; }
+    html[data-event-page="edition"] { --event-enter-x: 9px; }
+    html[data-event-page="directory"] { --event-enter-x: -9px; }
+    ::view-transition-group(root) { animation-duration: 180ms; }
+    ::view-transition-old(root) { animation: event-leave 150ms ease-out both; }
+    ::view-transition-new(root) { animation: event-enter 180ms cubic-bezier(.2,.75,.25,1) both; }
+    ::view-transition-group(event-cover) {
+        animation-duration: 245ms;
+        animation-timing-function: cubic-bezier(.22,.78,.28,1);
+    }
+    ::view-transition-old(event-cover), ::view-transition-new(event-cover) {
+        height: 100%;
+        object-fit: cover;
+    }
+    @keyframes event-leave { to { opacity: 0; } }
+    @keyframes event-enter {
+        from { opacity: .3; transform: translateX(var(--event-enter-x)); }
+        to { opacity: 1; transform: none; }
+    }
+}
