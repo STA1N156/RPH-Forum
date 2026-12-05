@@ -337,24 +337,25 @@ test('a public arrival never inherits restricted metadata from an earlier rankin
     assert.ok(!front.arrivals[0].hidden);
 });
 
-test('the updates shelf takes one ordered release page and skips the current arrivals', async t => {
+test('recently updated works stay on the updates shelf even when visible among new arrivals', async t => {
     const { front, take } = fixture(t);
     const newcomers = Array.from({ length: 6 }, (_, i) => card(i));
     const others = Array.from({ length: 8 }, (_, i) => card(i + 6));
     take('newest').reply(newcomers, 14);
     const releases = take('releases');
-    assert.equal(releases.limit, 14);
+    assert.equal(releases.limit, 8);
     assert.equal(releases.excerpt, 'expanded');
     assert.equal(releases.offset, 0);
-    releases.reply([...newcomers, ...others], 150);
+    const updates = [newcomers[0], ...others.slice(0, 7)];
+    releases.reply(updates, 150);
     await settled();
     assert.equal(front.updateState, 'ready');
-    assert.deepEqual(ids(front.updates), ids(others));
+    assert.deepEqual(ids(front.updates), ids(updates));
     front.turnArrivals(1);
     await settled();
     take('newest').reply(others.slice(0, 6), 14);
     await settled();
-    assert.deepEqual(ids(front.updates), ids([...newcomers, ...others.slice(6)]));
+    assert.deepEqual(ids(front.updates), ids(updates));
 });
 
 test('resizing the arrival shelf switches between six and twelve works and discards obsolete responses', async t => {
@@ -369,8 +370,8 @@ test('resizing the arrival shelf switches between six and twelve works and disca
 
     assert.equal(front.arrivalPageSize, 6);
     serveArrivals(6, 0);
-    const oldUpdates = take('releases');
-    assert.equal(oldUpdates.limit, 14);
+    const updates = take('releases');
+    assert.equal(updates.limit, 8);
     await settled();
     front.turnArrivals(1);
     await settled();
@@ -379,18 +380,16 @@ test('resizing the arrival shelf switches between six and twelve works and disca
 
     compactArrivals.value = true;
     await settled();
-    assert.ok(oldTurn.signal.aborted && oldUpdates.signal.aborted);
+    assert.ok(oldTurn.signal.aborted);
+    assert.equal(updates.signal.aborted, false);
     assert.equal(front.arrivalPageSize, 12);
     serveArrivals(12, 0);
-    const mobileUpdates = take('releases');
-    assert.deepEqual([mobileUpdates.limit, mobileUpdates.offset], [20, 0]);
-    mobileUpdates.reply(works.slice(0, 20), works.length);
+    updates.reply(works.slice(0, 8), works.length);
     await settled();
     oldTurn.reply([card('old-arrival')], 1);
-    oldUpdates.reply([card('old-update')], 1);
     await settled();
     assert.deepEqual(ids(front.arrivals), ids(works.slice(0, 12)));
-    assert.deepEqual(ids(front.updates), ids(works.slice(12, 20)));
+    assert.deepEqual(ids(front.updates), ids(works.slice(0, 8)));
     front.turnArrivals(1);
     await settled();
     serveArrivals(12, 12);

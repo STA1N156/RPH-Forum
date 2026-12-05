@@ -206,16 +206,20 @@ async function adminCardEditor(base, password) {
     });
 }
 
-test('replacing a card during the timeline cooldown still records its approved recommendation revision', async t => {
+test('immediate admin replacements advance the timeline independently of recommendation frequency', async t => {
     const { db, base, password } = await startForum(t);
-    const now = new Date().toISOString();
+    const now = new Date(Date.now() - 60000).toISOString();
     const previous = { name: 'Harbor', first_mes: 'Old opening' };
     db.prepare(`INSERT INTO character_cards (id, name, data, created_at, latest_rank_at, updated_at, reviewed_at, review_status)
         VALUES ('harbor', ?, ?, ?, ?, ?, ?, 'approved')`).run(previous.name, JSON.stringify(previous), now, now, now, now);
     db.prepare("INSERT INTO recommendation_publications(card_id, first_at) VALUES ('harbor', unixepoch(?))").run(now);
     const replace = await adminCardEditor(base, password);
     assert.equal((await replace('harbor', { ...previous, first_mes: 'New opening' })).status, 200);
-    assert.equal(db.prepare("SELECT latest_rank_at FROM character_cards WHERE id = 'harbor'").pluck().get(), now);
+    const rank = db.prepare("SELECT latest_rank_at FROM character_cards WHERE id = 'harbor'").pluck();
+    const first = rank.get();
+    assert.ok(first > now);
+    assert.equal((await replace('harbor', { ...previous, first_mes: 'Another opening' })).status, 200);
+    assert.ok(rank.get() > first);
     assert.equal(db.prepare("SELECT count(*) FROM recommendation_edits WHERE card_id = 'harbor'").pluck().get(), 1);
 });
 

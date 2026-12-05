@@ -21,7 +21,6 @@ const { db, DB_PATH, initDatabase, cleanupLoginAttempts, cleanupOldLogs } = requ
 const { PNG_SIGNATURE, buildCardPng } = require('./card-png');
 const { CARD_DETAIL_PREVIEW_VERSION, buildCardDetailPreviewJson, parseCardDetailPreview,
     clonePlainObject, parseStoredCardData, stripTemplateCodeFence } = require('./card-detail-preview');
-const { shouldAdvanceRelease } = require('./release-rank');
 const { read: readListCopy, readNotes: readListNotes } = require('./public/card-list-copy');
 const { readCardPng } = require('./public/card-file');
 const { SqliteReadPool } = require('./sqlite-read-pool');
@@ -6147,11 +6146,11 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, (req, res) => 
             const priorData = syncCardEditableFieldsIntoData(card.data, editableDataFields);
             previousFileHash = hashCardData(parseStoredCardData(priorData) || priorData);
         }
-        // A changed file moves the card up 「最近更新」 at most once per cooldown (release-rank.js).
-        const shouldRefreshLatestRank = shouldAdvanceRelease({
-            requested: releaseRequested, previousHash: previousFileHash, nextHash: nextDataHash,
-            createdAt: card.created_at, latestRankAt: card.latest_rank_at, now: Date.parse(editTime)
-        });
+        // Revisions before the first approval belong to the debut. Later replacements
+        // are ranked by submission time as soon as the reviewed list can show them.
+        const fileChanged = releaseRequested && nextDataHash != null && nextDataHash !== previousFileHash;
+        const shouldRefreshLatestRank = fileChanged && (card.review_status === 'approved'
+            || !!db.prepare('SELECT 1 FROM recommendation_publications WHERE card_id = ?').get(card.id));
         if (shouldRefreshLatestRank) {
             fields.push('latest_rank_at = ?');
             values.push(editTime);

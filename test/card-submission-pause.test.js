@@ -328,6 +328,49 @@ test('a moderation pause applies to new cards and all resubmissions by the same 
     assert.equal((await quota()).used, restored.limit);
 });
 
+test('each approved replacement can return the same work to the top of recent updates within a day', async t => {
+    const { request, author, approve, reject, checkSlots } = await startForum(t);
+    const [card] = await request('POST', '/api/cards', author.token, newCard('长椅'));
+    const endpoint = '/api/cards/' + card.id;
+    const replace = first_mes => request('PUT', endpoint, author.token, {
+        data: { ...newCard(card.name).data, first_mes }, reupload_replace: true
+    });
+    const releases = () => request('GET', '/api/cards?zone=reviewed&sort=releases&view=list&excerpt=expanded&limit=8');
+    await reject(card.id);
+    await replace('首次上架前补稿');
+    await approve(card.id);
+    assert.deepEqual(await releases(), []);
+
+    await replace('早上更新');
+    assert.deepEqual(await releases(), []);
+    await approve(card.id);
+    const [morning] = await releases();
+    assert.equal(morning?.id, card.id);
+
+    const [other] = await request('POST', '/api/cards', author.token, newCard('海岸'));
+    await approve(other.id);
+    await request('PUT', '/api/cards/' + other.id, author.token, {
+        data: { ...newCard(other.name).data, first_mes: '另一张卡的更新' }, reupload_replace: true
+    });
+    await approve(other.id);
+    assert.deepEqual((await releases()).map(row => row.id), [other.id, card.id]);
+
+    await replace('晚上更新');
+    assert.deepEqual((await releases()).map(row => row.id), [other.id]);
+    await reject(card.id);
+    assert.deepEqual((await releases()).map(row => row.id), [other.id]);
+    const [resubmission] = await replace('晚上修订后重新送审');
+    await approve(card.id);
+    const evening = await releases();
+    assert.deepEqual(evening.map(row => row.id), [card.id, other.id]);
+    assert.ok(Date.parse(evening[0].latest_rank_at) > Date.parse(morning.latest_rank_at));
+    assert.equal(evening[0].latest_rank_at, resubmission.updated_at);
+    await request('PUT', endpoint, author.token, { description: '修改简介' });
+    await approve(card.id);
+    assert.equal((await releases())[0].latest_rank_at, evening[0].latest_rank_at);
+    await checkSlots(0, 2);
+});
+
 test('a first submission reserves a slot, a rejection releases it, and approval finalizes it', async t => {
     const { request, author, approve, reject, checkSlots } = await startForum(t);
     const [card] = await request('POST', '/api/cards', author.token, newCard('初稿'));

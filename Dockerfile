@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --include=optional
 
-COPY server.js card-png.js card-detail-preview.js release-rank.js database.js sqlite-read-pool.js discovery-classifier.js recommendations.js release-notice.json ./
+COPY server.js card-png.js card-detail-preview.js database.js sqlite-read-pool.js discovery-classifier.js recommendations.js release-notice.json ./
 COPY scripts/backfill-card-discovery.js ./scripts/
 COPY public/ ./public/
 

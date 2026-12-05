@@ -189,14 +189,13 @@ const DiscoveryFront = (() => {
             else if (arrivalState.value === 'error') arrivalRetry.value++;
         }
 
-        watch([query, scope, revision, arrivalPageSize, updateRetry], async ([filters, , , size], _, onCleanup) => {
+        watch([query, scope, revision, updateRetry], async ([filters], _, onCleanup) => {
             updateRows.value = [];
             updateState.value = filters ? 'loading' : 'idle';
             if (!filters) return;
             const req = request(onCleanup);
-            // Allow for every visible arrival to overlap with the release page.
             try {
-                const { items } = await readPage(filters, { sort: 'releases', excerpt: 'expanded', limit: updateShelfSize + size, offset: 0 }, req.signal);
+                const { items } = await readPage(filters, { sort: 'releases', excerpt: 'expanded', limit: updateShelfSize, offset: 0 }, req.signal);
                 if (!req.current()) return;
                 updateRows.value = items.filter(card => card.id != null && card.review_status === 'approved' && canRead(card));
                 updateState.value = 'ready';
@@ -215,7 +214,7 @@ const DiscoveryFront = (() => {
         });
         const arrivalIds = computed(() => new Set(arrivals.value.map(card => card.id)));
         const updates = computed(() => updateRows.value.filter(card =>
-            card.review_status === 'approved' && canRead(card) && !arrivalIds.value.has(card.id)
+            card.review_status === 'approved' && canRead(card)
         ).slice(0, updateShelfSize));
         const interests = computed(() => {
             if (!query.value) return [];
