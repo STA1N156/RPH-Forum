@@ -1778,6 +1778,10 @@ body.forum-shell {
 .rejection-history article { display: grid; grid-template-columns: 3.3rem minmax(0, 1fr); gap: 12px; border-top: 1px solid var(--c-border); padding: 16px 20px; }
 .rejection-history time { padding-top: 2px; color: var(--c-text-2); font-size: 14px; font-variant-numeric: tabular-nums; }
 .rejection-history time small { display: block; font-size: 11px; }
+.preview-timeouts .rejection-toolbar { font-size: 13px; }
+.preview-timeouts .rejection-toolbar button { min-height: 36px; padding-inline: 8px; border-radius: 8px; background: var(--c-raised); color: var(--c-accent-text); }
+.preview-timeouts .rejection-toolbar button:disabled { opacity: .5; cursor: default; }
+.preview-timeouts .rejection-attribution { margin-top: 5px; overflow-wrap: anywhere; }
 .rejection-heading, .rejection-attribution { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .rejection-heading { justify-content: space-between; }
 .rejection-heading a, .rejection-heading strong { font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }

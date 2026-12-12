@@ -5760,6 +5760,32 @@ function reviewDayStart(now) {
     return Math.floor((now + offset) / day) * day - offset;
 }
 
+// Reviewers only need the affected card and the stage of the timeout.
+// Never return the underlying operation log, account, IP or card payload.
+app.get('/api/moderation/preview-timeouts', requireModeration, async (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    const offset = req.query.offset ?? '0';
+    if (typeof offset !== 'string' || !/^\d{1,9}$/.test(offset)) {
+        return res.status(400).json({ error: '分页参数无效' });
+    }
+    const where = `l.action = 'card_preview_skipped' AND l.target_type = 'card'
+        AND l.created_at >= ?
+        AND CASE WHEN json_valid(l.details) THEN json_extract(l.details, '$.reason') END = 'timeout'`;
+    const since = new Date(Date.now() - 90 * 86400000).toISOString();
+    try {
+        const rows = await sqliteReadPool.all(`
+            SELECT l.id, l.target_id AS card_id, c.name, l.created_at,
+                   CASE json_extract(l.details, '$.operation')
+                       WHEN 'create' THEN 'create' WHEN 'edit' THEN 'edit'
+                       WHEN 'backfill' THEN 'backfill' WHEN 'detail' THEN 'detail'
+                       ELSE 'unknown' END AS operation
+            FROM operation_logs l LEFT JOIN character_card_catalog c ON c.id = l.target_id
+            WHERE ${where} ORDER BY l.id DESC LIMIT 20 OFFSET ?`, [since, Number(offset)]);
+        const { total } = await sqliteReadPool.get(`SELECT COUNT(*) AS total FROM operation_logs l WHERE ${where}`, [since]);
+        res.json({ total, rows });
+    } catch (err) { next(err); }
+});
+
 app.get('/api/moderation/card-rejections', requireModeration, async (req, res, next) => {
     const day = req.query.day ?? 'today';
     if (!['summary', 'today', 'previous'].includes(day)) return res.status(400).json({ error: '审核日期无效' });

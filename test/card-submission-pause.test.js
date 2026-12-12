@@ -187,6 +187,43 @@ test('a stalled opening cannot block health checks or prevent saving the origina
     assert.equal(next._display.first_mes, 'new rendered');
 });
 
+test('moderators and admins can page through persisted preview timeouts without private log data', async t => {
+    const { base, db, request, author, moderator, card, edit, restart } = await beginSlowEdit(t, 200);
+    const [saved] = await edit;
+    const endpoint = '/api/moderation/preview-timeouts?offset=';
+    await request('GET', endpoint + 0, null, undefined, 401);
+    await request('GET', endpoint + 0, author.token, undefined, 403);
+    for (const offset of ['-1', '1.5', 'bad']) {
+        await request('GET', endpoint + offset, moderator.token, undefined, 400);
+    }
+    const original = db.prepare("SELECT id, created_at FROM operation_logs WHERE action = 'card_preview_skipped'").get();
+    const insert = db.prepare(`INSERT INTO operation_logs
+        (user_type, user_id, username, action, target_type, target_id, ip_address, details, created_at)
+        VALUES ('user', ?, 'private-user', ?, 'card', ?, '192.0.2.1', ?, ?)`);
+    const log = (operation, reason = 'timeout', action = 'card_preview_skipped') =>
+        insert.run(author.id, action, card.id, JSON.stringify({ operation, reason, note: 'private details' }), original.created_at).lastInsertRowid;
+    const rows = [];
+    for (let i = 0; i < 20; i++) {
+        const operation = ['create', 'detail', 'backfill', 'private operation'][i % 4];
+        rows.unshift({ id: log(operation), card_id: card.id, name: saved.name, created_at: original.created_at,
+            operation: operation === 'private operation' ? 'unknown' : operation });
+    }
+    log('edit', 'output limit');
+    log('edit', 'timeout', 'unrelated');
+    const page = await fetch(base + endpoint + 0, { headers: { Authorization: 'Bearer ' + moderator.token } });
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await page.json(), { total: 21, rows });
+
+    await restart();
+    const last = await fetch(base + endpoint + 20, { headers: { cookie: await adminCookie(base) } });
+    assert.equal(last.status, 200);
+    assert.equal(last.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await last.json(), {
+        total: 21, rows: [{ ...original, card_id: card.id, name: saved.name, operation: 'edit' }]
+    });
+});
+
 test('an edit awaiting preview cannot overwrite an intervening review', async t => {
     const { request, author, approve, card, endpoint, edit } = await beginSlowEdit(t, 409);
     await approve(card.id);

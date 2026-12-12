@@ -359,6 +359,7 @@
                         <!-- Dropdown -->
                         <div v-if="showUserMenu" class="user-menu absolute right-0 top-full mt-2 bg-white z-50 animate-scale-in">
                             <p class="account-role">{{ canModerate ? (isAdmin ? '管理员' : '审核员') : isCertifiedAuthor ? '认证作者' : '玩家' }}</p>
+                            <button v-if="canModerate" @click="openReviewInbox('preview-timeouts')" class="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">开场白超时</button>
                             <button v-if="canModerate" @click="openQuotaInbox" class="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">补档申请审核</button>
                             <button v-if="canModerate || isCertifiedAuthor" @click="contentSection = 'all'; currentTab = 'mine'; showUserMenu = false" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
                                 <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
@@ -472,6 +473,9 @@
             <rejection-history v-if="currentTab === 'mine' && canModerate && contentSection === 'all'"
                 id="rejection-inbox" ref="rejectionHistory" :key="isAdmin ? 'admin' : currentUser.id" :auth-headers="moderationAuthHeaders"
                 @open-card="openCardFromLink"></rejection-history>
+            <preview-timeouts v-if="currentTab === 'mine' && canModerate && contentSection === 'all'"
+                id="preview-timeouts" ref="previewTimeouts" :key="isAdmin ? 'admin-previews' : 'previews-' + currentUser.id"
+                :auth-headers="moderationAuthHeaders" @open-card="openCardFromLink"></preview-timeouts>
             <!-- Credits Banner (Only in Mine Tab) -->
             <div v-if="currentTab === 'mine'" class="credits-banner mb-6 p-4 sm:p-5 animate-fade-in relative overflow-hidden">
                 <div class="absolute right-0 top-0 w-32 h-32 bg-blue-50 rounded-full -mr-10 -mt-10 blur-2xl opacity-60 group-hover:opacity-100 transition-opacity duration-500"></div>
@@ -2567,6 +2571,79 @@
             `
         };
 
+        const PreviewTimeouts = {
+            props: { authHeaders: { type: Function, required: true } },
+            emits: ['open-card'],
+            setup(props) {
+                const report = ref(null), busy = ref(false), error = ref(''), offset = ref(0);
+                const labels = { edit: '编辑保存', create: '新投稿', detail: '详情补算', backfill: '启动补算', unknown: '其他' };
+                const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' });
+                const time = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+                let request;
+                async function load(start = 0) {
+                    request?.abort();
+                    const controller = request = new AbortController();
+                    busy.value = true;
+                    error.value = '';
+                    try {
+                        const res = await fetch('/api/moderation/preview-timeouts?offset=' + start, {
+                            headers: props.authHeaders(), signal: controller.signal, cache: 'no-store'
+                        });
+                        if (!res.ok) throw Error([401, 403].includes(res.status) ? '请使用审核员账号登录。' : '读取超时记录失败。');
+                        const data = await res.json();
+                        if (controller.signal.aborted) return;
+                        if (start && !data.rows.length) return load(0);
+                        offset.value = start;
+                        report.value = data;
+                    } catch (err) {
+                        if (!controller.signal.aborted) {
+                            report.value = null;
+                            error.value = err.name === 'Error' ? err.message : '读取超时记录失败。';
+                        }
+                    } finally {
+                        if (request === controller) busy.value = false;
+                    }
+                }
+                onUnmounted(() => request?.abort());
+                return { report, busy, error, offset, labels, load,
+                    dateOf: value => date.format(new Date(value)), timeOf: value => time.format(new Date(value)) };
+            },
+            template: `
+                <details class="rejection-history preview-timeouts" @toggle="$event.currentTarget.open && load()">
+                    <summary>
+                        <svg class="rejection-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m6 2 2-2m-8 8 3-4"/></svg>
+                        <strong>开场白超时</strong><span v-if="report" class="rejection-count">{{ report.total }} 次</span>
+                        <svg class="rejection-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 8 5 5 5-5"/></svg>
+                    </summary>
+                    <div class="rejection-toolbar">
+                        <small class="rejection-date">近 90 天 · 北京时间 · 仅统计预览超过 1.5 秒的记录</small>
+                        <button type="button" :disabled="busy" @click="load()">刷新</button>
+                        <template v-if="report && report.total > 20">
+                            <button type="button" :disabled="busy || !offset" @click="load(offset - 20)">上一页</button>
+                            <span>{{ offset / 20 + 1 }} / {{ Math.ceil(report.total / 20) }}</span>
+                            <button type="button" :disabled="busy || offset + 20 >= report.total" @click="load(offset + 20)">下一页</button>
+                        </template>
+                    </div>
+                    <p v-if="busy" class="rejection-message" role="status">正在读取超时记录…</p>
+                    <p v-else-if="error" class="rejection-message" role="alert">{{ error }} <button type="button" @click="load()">重试</button></p>
+                    <p v-else-if="report && !report.total" class="rejection-message" role="status">暂无开场白预览超时记录。</p>
+                    <template v-else-if="report">
+                        <article v-for="row in report.rows" :key="row.id">
+                            <time :datetime="row.created_at">{{ timeOf(row.created_at) }}<small>{{ dateOf(row.created_at) }}</small></time>
+                            <div class="rejection-entry">
+                                <div class="rejection-heading">
+                                    <a v-if="row.name != null" :href="'/card/' + encodeURIComponent(row.card_id)"
+                                        @click.exact.prevent="$emit('open-card', row.card_id)">{{ row.name || '未命名角色卡' }}</a>
+                                    <strong v-else>卡片已移除或未保存</strong>
+                                    <span class="rejection-status">{{ labels[row.operation] }}</span>
+                                </div>
+                                <div class="rejection-attribution">卡片 ID {{ row.card_id }}</div>
+                            </div>
+                        </article>
+                    </template>
+                </details>`
+        };
+
         const RejectionHistory = {
             props: { authHeaders: { type: Function, required: true } },
             emits: ['open-card'],
@@ -2734,7 +2811,7 @@
             components: {
                 AuthorUploadRules: authorRules.component,
                 AuthorUploadGate: uploadComponent('/author-upload-gate.js').component,
-                WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, TyphonCup, RejectionHistory, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
+                WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, TyphonCup, RejectionHistory, PreviewTimeouts, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
             setup() {
                 const defaultAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==';
                 
@@ -5381,13 +5458,15 @@
                     finally { requestBusy.value = false; refreshQuota(); }
                 };
                 const rejectionHistory = ref(null);
+                const previewTimeouts = ref(null);
                 const archiveInbox = ref(null);
                 const openReviewInbox = async (type) => {
                     showUserMenu.value = false;
                     contentSection.value = 'all';
                     currentTab.value = 'mine';
                     await nextTick();
-                    const inbox = type === 'rejections' ? rejectionHistory.value?.$el : archiveInbox.value;
+                    const inbox = type === 'preview-timeouts' ? previewTimeouts.value?.$el
+                        : type === 'rejections' ? rejectionHistory.value?.$el : archiveInbox.value;
                     if (inbox) {
                         inbox.open = true;
                         inbox.querySelector('summary').focus({ preventScroll: true });
@@ -5396,7 +5475,7 @@
                 };
                 const openQuotaInbox = () => openReviewInbox('archives');
                 const requestedInbox = new URLSearchParams(location.search).get('review');
-                if (['archives', 'rejections'].includes(requestedInbox)) {
+                if (['archives', 'rejections', 'preview-timeouts'].includes(requestedInbox)) {
                     const stop = watch(canModerate, allowed => { if (allowed) { stop(); openReviewInbox(requestedInbox); } });
                 }
                 const quotaInbox = ref([]), inboxError = ref(''), inboxLoading = ref(false);
@@ -7685,7 +7764,7 @@
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, toggleSortMenu, closeSortMenu, selectDiscoveryGenre, onSortMenuKey, homeSorts, selectHomeSort, popularSorts, isPopularSort, isRankedList, lastPopularSort, openCatalogSort, showPicksLayout, feedToolbar, editionRanked, front, randomTitle, randomFooter, randomBatchDisabled, randomBatchLabel, changeRandomBatch, arrivalRail, arrivalNav, arrivalImage, frontCover, isFrontLocked, openFrontCard, firstPublishedAt: DiscoveryFront.firstPublishedAt, arrivalDate, updateTime, shelfDateTime, releaseDates,
                     openFavorites, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
-                    plazaActivity, openCardFromLink, latestLabel, submissionQuota, quotaFull, cardPauseNotice, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, archiveInbox, rejectionHistory, moderationAuthHeaders,
+                    plazaActivity, openCardFromLink, latestLabel, submissionQuota, quotaFull, cardPauseNotice, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, openReviewInbox, archiveInbox, rejectionHistory, previewTimeouts, moderationAuthHeaders,
                     requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl, buildCardAssetUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
