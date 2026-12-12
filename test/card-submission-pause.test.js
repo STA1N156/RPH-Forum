@@ -10,10 +10,11 @@ const { setTimeout: delay } = require('node:timers/promises');
 const bcrypt = require('bcryptjs');
 const Database = require('better-sqlite3');
 const { buildCardPng } = require('../card-png');
+const { CARD_DETAIL_PREVIEW_VERSION } = require('../card-detail-preview');
 
 const newCard = name => ({ name, data: { name, extensions: { rp_hub_watermark: 'rp-hub' } } });
 
-async function startForum(t, { captureEmail = false } = {}) {
+async function startForum(t, { captureEmail = false, slowPreview = false } = {}) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'forum-submissions-'));
     const host = '127.0.0.1';
     const listener = net.createServer().listen(0, host);
@@ -23,6 +24,23 @@ async function startForum(t, { captureEmail = false } = {}) {
 
     const env = { DATA_DIR: dir, HOST: host, PORT: String(port), ADMIN_PASSWORD: 'fixture-only', NODE_PATH: process.env.NODE_PATH || '' };
     const args = [];
+    const previewStarted = path.join(dir, 'preview-started');
+    if (slowPreview) {
+        // Block only the fixture's renderer. Use a marker so the health probe cannot race startup.
+        const preload = path.join(dir, 'slow-preview.cjs');
+        await fs.writeFile(preload, `
+            const opening = require(${JSON.stringify(require.resolve('../public/card-opening-preview'))});
+            const render = opening.render;
+            opening.render = function (raw, options) {
+                if ((raw.data || raw).first_mes === 'slow preview fixture') {
+                    require('node:fs').appendFileSync(${JSON.stringify(previewStarted)}, 'started');
+                    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000);
+                }
+                return render(raw, options);
+            };
+        `);
+        env.NODE_OPTIONS = '--require=' + JSON.stringify(preload);
+    }
     if (captureEmail) {
         env.RESEND_API_KEY = 'fixture-only';
         env.RESEND_FROM = 'test@example.invalid';
@@ -38,25 +56,33 @@ async function startForum(t, { captureEmail = false } = {}) {
         `);
         args.push('--require', capture);
     }
-    const child = spawn(process.execPath, [...args, require.resolve('../server')], { env, stdio: ['ignore', 'ignore', 'pipe'] });
-    let errors = '';
-    child.stderr.on('data', chunk => { errors += chunk; });
-    const exited = once(child, 'exit');
-    let db;
+    const base = 'http://' + host + ':' + port;
+    let child, exited, db;
+    async function launch() {
+        child = spawn(process.execPath, [...args, require.resolve('../server')], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+        let errors = '';
+        child.stderr.on('data', chunk => { errors += chunk; });
+        exited = once(child, 'exit');
+        const startupDeadline = Date.now() + 10_000;
+        while (true) {
+            if (child.exitCode !== null) throw new Error('Forum startup failed: ' + errors);
+            if (await fetch(base + '/health').then(r => r.ok, () => false)) break;
+            if (Date.now() >= startupDeadline) throw new Error('Forum startup timed out: ' + errors);
+            await delay(100);
+        }
+    }
+    async function restart() {
+        child.kill();
+        await exited;
+        await launch();
+    }
     t.after(async () => {
         child.kill();
         await exited;
         db?.close();
         await fs.rm(dir, { recursive: true, force: true });
     });
-    const base = 'http://' + host + ':' + port;
-    const startupDeadline = Date.now() + 10_000;
-    while (true) {
-        if (child.exitCode !== null) throw new Error('Forum startup failed: ' + errors);
-        if (await fetch(base + '/health').then(r => r.ok, () => false)) break;
-        if (Date.now() >= startupDeadline) throw new Error('Forum startup timed out: ' + errors);
-        await delay(100);
-    }
+    await launch();
     db = new Database(path.join(dir, 'forum.db'), { fileMustExist: true });
     async function request(method, endpoint, token, data, expected = 200) {
         const multipart = data instanceof FormData;
@@ -96,8 +122,107 @@ async function startForum(t, { captureEmail = false } = {}) {
             { pending, approved, used: pending + approved });
     }
     const emails = async () => (await fs.readFile(env.MAILBOX, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
-    return { base, db, request, account, author, moderator, quota, approve, reject, seedPendingCard, checkSlots, emails };
+    return { base, db, request, account, author, moderator, quota, approve, reject, seedPendingCard, checkSlots, emails, previewStarted, restart };
 }
+
+async function waitForSlowPreview(marker) {
+    const deadline = Date.now() + 12_000;
+    while (!await fs.access(marker).then(() => true, () => false)) {
+        assert.ok(Date.now() < deadline, 'The fixture renderer did not start');
+        await delay(10);
+    }
+}
+
+async function beginSlowEdit(t, expected) {
+    const forum = await startForum(t, { slowPreview: true });
+    const { author, request, previewStarted } = forum;
+    const [card] = await request('POST', '/api/cards', author.token, newCard('海岸'));
+    const endpoint = '/api/cards/' + card.id;
+    const draft = newCard('海岸修订版');
+    draft.data.first_mes = 'slow preview fixture';
+    draft.data.extensions.regex_scripts = [{ findRegex: 'fixture', replaceString: 'rendered' }];
+    const edit = request('PUT', endpoint, author.token, draft, expected);
+    await waitForSlowPreview(previewStarted);
+    return { ...forum, card, endpoint, draft, edit };
+}
+
+test('a stalled opening cannot block health checks or prevent saving the original card', async t => {
+    const { request, author, card, db, endpoint, draft, edit } = await beginSlowEdit(t, 200);
+    const health = await Promise.race([request('GET', '/health'), edit.then(() => null)]);
+    assert.equal(health?.status, 'ok', 'health should respond while the edit is outstanding');
+    const [saved] = await edit;
+    assert.equal(saved._display.first_mes, '');
+    const stored = JSON.parse(db.prepare('SELECT data FROM character_cards WHERE id = ?').get(card.id).data);
+    assert.equal(stored.first_mes, draft.data.first_mes);
+    assert.deepEqual(stored.extensions.regex_scripts, draft.data.extensions.regex_scripts);
+    const detail = await request('GET', endpoint, author.token);
+    assert.equal(detail._display.first_mes, '');
+    draft.data.first_mes = 'new fixture';
+    const [next] = await request('PUT', endpoint, author.token, draft);
+    assert.equal(next._display.first_mes, 'new rendered');
+});
+
+test('an edit awaiting preview cannot overwrite an intervening review', async t => {
+    const { request, author, approve, card, endpoint, edit } = await beginSlowEdit(t, 409);
+    await approve(card.id);
+    await edit;
+    const detail = await request('GET', endpoint, author.token);
+    assert.equal(detail.name, card.name);
+    assert.equal(detail.review_status, 'approved');
+});
+
+test('a pending detail read cannot publish a hidden card or overwrite a newer opening', async t => {
+    const { db, request, previewStarted } = await startForum(t, { slowPreview: true });
+    db.prepare(`INSERT INTO character_cards (id, name, data, review_status, reviewed_at)
+        VALUES ('changing', 'changing', ?, 'approved', CURRENT_TIMESTAMP)`).run(JSON.stringify({ first_mes: 'slow preview fixture' }));
+    const detail = request('GET', '/api/cards/changing', null, undefined, 404);
+    await waitForSlowPreview(previewStarted);
+    const fresh = JSON.stringify({ version: CARD_DETAIL_PREVIEW_VERSION, first_mes: 'updated' });
+    db.prepare(`UPDATE character_cards SET review_status = 'pending', reviewed_at = NULL, data = ?, detail_preview = ?
+        WHERE id = 'changing'`).run(JSON.stringify({ first_mes: 'updated' }), fresh);
+    await detail;
+    assert.equal(db.prepare("SELECT detail_preview FROM character_cards WHERE id = 'changing'").get().detail_preview, fresh);
+});
+
+test('startup backfill isolates slow openings and keeps their fallback through avatar cleanup and restart', async t => {
+    const { db, base, request, restart, previewStarted } = await startForum(t, { slowPreview: true });
+    const insert = db.prepare("INSERT INTO character_cards (id, name, data, review_status, reviewed_at) VALUES (?, ?, ?, 'approved', CURRENT_TIMESTAMP)");
+    const slow = newCard('旧卡').data;
+    slow.first_mes = 'slow preview fixture';
+    slow.extensions.regex_scripts = [{ findRegex: 'fixture', replaceString: 'rendered' }];
+    const avatar = 'data:image/png;base64,AA==';
+    insert.run('slow', slow.name, JSON.stringify({ ...slow, avatar }));
+    const read = db.prepare('SELECT data, detail_preview FROM character_cards WHERE id = ?');
+    const seedControl = id => insert.run(id, id, JSON.stringify({ first_mes: id, avatar }));
+    // On each boot a later row witnesses both background jobs reaching it.
+    async function verifyPass(id) {
+        const deadline = Date.now() + 14_000;
+        while (true) {
+            const control = read.get(id);
+            if (JSON.parse(control.detail_preview)?.first_mes === id && !('avatar' in JSON.parse(control.data))) break;
+            assert.ok(Date.now() < deadline, 'Backfill and avatar cleanup did not finish for ' + id);
+            await delay(50);
+        }
+        const saved = read.get('slow');
+        const preview = JSON.parse(saved.detail_preview);
+        assert.equal(preview.version, CARD_DETAIL_PREVIEW_VERSION);
+        assert.equal(preview.first_mes, '');
+        assert.deepEqual(JSON.parse(saved.data), slow);
+        assert.equal(await fs.readFile(previewStarted, 'utf8'), 'started', 'the slow renderer should run only once');
+    }
+    seedControl('witness-1');
+    await waitForSlowPreview(previewStarted);
+    const response = await fetch(base + '/health', { signal: AbortSignal.timeout(1200) });
+    assert.equal((await response.json()).status, 'ok');
+    assert.equal(read.get('slow').detail_preview, null);
+    const detail = await request('GET', '/api/cards/slow');
+    assert.equal(detail._display.detail_ready, true);
+    assert.equal(detail._display.first_mes, '');
+    await verifyPass('witness-1');
+    seedControl('witness-2');
+    await restart();
+    await verifyPass('witness-2');
+});
 
 test('approval notes go only to the author and survive retries, replacement and deletion', async t => {
     const { base, request, account, author, moderator, seedPendingCard, approve, emails } = await startForum(t, { captureEmail: true });

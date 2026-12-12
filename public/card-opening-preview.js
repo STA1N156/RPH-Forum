@@ -94,6 +94,12 @@
         }).join('');
     }
 
+    function getOpeningScripts(raw) {
+        const content = raw.data || raw;
+        return content.extensions?.regex_scripts || raw.extensions?.regex_scripts
+            || content.regex_scripts || raw.regex_scripts || content.data?.extensions?.regex_scripts || [];
+    }
+
     function render(raw, { playerName = '玩家' } = {}) {
         if (!raw || typeof raw !== 'object') return '';
         const content = raw.data || raw;
@@ -101,8 +107,7 @@
         if (!text) return '';
         text = text.replace(/\[M(\d{1,6})\]/g, '\uE000M$1\uE001')
             .replace(/\{\{\s*user\s*\}\}/gi, () => String(playerName ?? '').trim());
-        const source = content.extensions?.regex_scripts || raw.extensions?.regex_scripts
-            || content.regex_scripts || raw.regex_scripts || content.data?.extensions?.regex_scripts || [];
+        const source = getOpeningScripts(raw);
         // Some older plaza uploads store keyed rule objects. Preserve their insertion order.
         for (const script of Object.values(typeof source === 'object' ? source : [])) {
             if (!matchesAssistantOpening(script)) continue;
@@ -116,7 +121,7 @@
         return text.replace(/\uE000M(\d{1,6})\uE001/g, '[M$1]');
     }
 
-    const api = { render };
+    const api = { render, getOpeningScripts };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else globalThis.CardOpeningPreview = api;
 })();

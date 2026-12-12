@@ -19,7 +19,8 @@ try {
 }
 const { db, DB_PATH, initDatabase, cleanupLoginAttempts, cleanupOldLogs } = require('./database');
 const { PNG_SIGNATURE, buildCardPng } = require('./card-png');
-const { CARD_DETAIL_PREVIEW_VERSION, buildCardDetailPreviewJson, parseCardDetailPreview,
+const { buildIsolatedCardDetailPreviewJson, PreviewBusyError } = require('./isolated-card-preview');
+const { CARD_DETAIL_PREVIEW_VERSION, parseCardDetailPreview,
     clonePlainObject, parseStoredCardData, stripTemplateCodeFence } = require('./card-detail-preview');
 const { read: readListCopy, readNotes: readListNotes } = require('./public/card-list-copy');
 const { readCardPng } = require('./public/card-file');
@@ -3282,22 +3283,49 @@ function scheduleCardUiSummaryBackfill() {
     setTimeout(runNext, 3000);
 }
 
+// Detail requests and startup backfill can hit the same uncached card together.
+// Only persist a result for the revision that supplied the opening.
+const pendingCardPreviews = new Map();
+function refreshStoredCardPreview(id, req) {
+    const active = pendingCardPreviews.get(id);
+    if (active) return active;
+    const job = rebuildStoredCardPreview(id, req).finally(() => pendingCardPreviews.delete(id));
+    pendingCardPreviews.set(id, job);
+    return job;
+}
+
+async function rebuildStoredCardPreview(id, req) {
+    const row = db.prepare('SELECT id, name, description, updated_at, data, detail_preview FROM character_cards WHERE id = ?').get(id);
+    if (!row) return 0;
+    const previous = parseCardDetailPreview(row.detail_preview);
+    if (previous?.version === CARD_DETAIL_PREVIEW_VERSION) return 0;
+    if (req) markPerf(req, 'card-detail-preview-miss-read-data', { dataBytes: Buffer.byteLength(row.data || '', 'utf8') });
+    const json = await buildIsolatedCardDetailPreviewJson(row.data, row, previous);
+    if (json === null) return 0;
+    if (req) markPerf(req, 'card-detail-preview-built', { previewBytes: Buffer.byteLength(json, 'utf8') });
+    // Avatar cleanup can change data without changing the displayed content.
+    return db.prepare('UPDATE character_cards SET detail_preview = ? WHERE id = ? AND updated_at IS ? AND detail_preview IS ?')
+        .run(json, id, row.updated_at, row.detail_preview).changes;
+}
+
 function scheduleCardDetailPreviewBackfill() {
     if (!CARD_DETAIL_PREVIEW_BACKFILL) return;
     let processed = 0;
     let lastRow = 0;
     const started = performance.now();
 
-    const runNext = () => {
+    const runNext = async () => {
+        const before = lastRow;
         try {
-            const row = db.prepare(
-                `SELECT rowid AS cursor, id, name, description, data, detail_preview
+            // Checking cached JSON across a large catalog can itself take time.
+            const row = await sqliteReadPool.get(
+                `SELECT rowid AS cursor, id
                  FROM character_cards
                  WHERE rowid > ?
                    AND CASE WHEN json_valid(detail_preview) THEN COALESCE(json_extract(detail_preview, '$.version'), 0) ELSE 0 END <> ?
                  ORDER BY rowid
-                 LIMIT 1`
-            ).get(lastRow, CARD_DETAIL_PREVIEW_VERSION);
+                 LIMIT 1`, [lastRow, CARD_DETAIL_PREVIEW_VERSION]
+            );
 
             if (!row) {
                 if (processed > 0) {
@@ -3307,16 +3335,16 @@ function scheduleCardDetailPreviewBackfill() {
             }
 
             lastRow = row.cursor;
-            const detailPreview = buildCardDetailPreviewJson(row.data, row, parseCardDetailPreview(row.detail_preview));
-            if (detailPreview !== null) {
-                db.prepare('UPDATE character_cards SET detail_preview = ? WHERE id = ? AND detail_preview IS ?')
-                    .run(detailPreview, row.id, row.detail_preview);
-                processed += 1;
-            }
-            if (processed && processed % 100 === 0) {
+            const changed = await refreshStoredCardPreview(row.id);
+            processed += changed;
+            if (changed && processed % 100 === 0) {
                 console.info(`[CardDetailPreview] backfilled ${processed} card(s) total=${formatDuration(performance.now() - started)}`);
             }
         } catch (err) {
+            if (err instanceof PreviewBusyError) {
+                lastRow = before;
+                return setTimeout(runNext, 2000);
+            }
             console.warn('[CardDetailPreview] backfill failed:', err.message);
         }
 
@@ -3329,44 +3357,39 @@ function scheduleCardDetailPreviewBackfill() {
 function updateCardDataAfterAvatarCleanup(row, sanitizedValue) {
     const dataStr = JSON.stringify(sanitizedValue);
     const summary = buildCardUiTemplateSummary(dataStr);
-    const detailPreview = buildCardDetailPreviewJson(dataStr, {
-        name: row.name,
-        description: row.description || ''
-    });
+    // Removing an embedded avatar never changes the opening or its cached preview.
     const dataHash = hashCardData(sanitizedValue);
     try {
-        db.prepare(
+        return db.prepare(
             `UPDATE character_cards
              SET data = ?,
                  data_hash = ?,
-                 detail_preview = ?,
                  has_ui_templates = ?,
                  ui_template_count = ?,
                  ui_template_variable_count = ?,
                  worldbook_entry_count = ?
-             WHERE id = ?`
+             WHERE id = ? AND data IS ?`
         ).run(
-            dataStr, dataHash, detailPreview,
+            dataStr, dataHash,
             summary.has_ui_templates, summary.ui_template_count, summary.ui_template_variable_count, summary.worldbook_entry_count,
-            row.id
-        );
+            row.id, row.data
+        ).changes;
     } catch (err) {
         if (!String(err.message || '').includes('UNIQUE constraint failed')) throw err;
-        db.prepare(
+        return db.prepare(
             `UPDATE character_cards
              SET data = ?,
                  data_hash = NULL,
-                 detail_preview = ?,
                  has_ui_templates = ?,
                  ui_template_count = ?,
                  ui_template_variable_count = ?,
                  worldbook_entry_count = ?
-             WHERE id = ?`
+             WHERE id = ? AND data IS ?`
         ).run(
-            dataStr, detailPreview,
+            dataStr,
             summary.has_ui_templates, summary.ui_template_count, summary.ui_template_variable_count, summary.worldbook_entry_count,
-            row.id
-        );
+            row.id, row.data
+        ).changes;
     }
 }
 
@@ -3377,17 +3400,17 @@ function scheduleCardDataAvatarCleanup() {
     let lastId = '';
     const started = performance.now();
 
-    const runNext = () => {
+    const runNext = async () => {
         try {
-            const row = db.prepare(
-                `SELECT id, name, description, data
+            const row = await sqliteReadPool.get(
+                `SELECT id, data
                  FROM character_cards
                  WHERE id > ?
                    AND data LIKE '%"avatar%'
                    AND (data LIKE '%data:%' OR data LIKE '%/api/cards/%')
                  ORDER BY id ASC
-                 LIMIT 1`
-            ).get(lastId);
+                 LIMIT 1`, [lastId]
+            );
 
             if (!row) {
                 if (processed > 0) {
@@ -3400,9 +3423,9 @@ function scheduleCardDataAvatarCleanup() {
             processed += 1;
             const sanitized = sanitizeCardDataForStorage(row.data);
             if (sanitized.changed && sanitized.value && typeof sanitized.value === 'object') {
-                updateCardDataAfterAvatarCleanup(row, sanitized.value);
-                cleaned += 1;
-                if (cleaned % 50 === 0) {
+                const changed = updateCardDataAfterAvatarCleanup(row, sanitized.value);
+                cleaned += changed;
+                if (changed && cleaned % 50 === 0) {
                     console.info(`[CardDataCleanup] cleaned ${cleaned} card(s), processed=${processed}`);
                 }
             }
@@ -5566,10 +5589,10 @@ app.get('/api/cards/:id/approval-notes', authenticateUser, (req, res) => {
     }
 });
 
-app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, (req, res) => {
+app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, async (req, res) => {
     try {
         markPerf(req, 'card-detail-start', { id: req.params.id });
-        const card = db.prepare(
+        const readCard = () => db.prepare(
             `SELECT cc.id, cc.name, cc.description, cc.detail_preview, ${favoriteCountSql} AS favorite_count,
                     cc.worldbook_entry_count, cc.has_ui_templates, cc.ui_template_count, cc.ui_template_variable_count,
                     cc.creator_notes, cc.downloads_count, cc.comment_count_override,
@@ -5584,34 +5607,29 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, (req, res) => {
              LEFT JOIN users u ON u.id = cc.uploader_user_id
              WHERE cc.id = ?`
         ).get(req.user?.id || 0, req.params.id);
+        let card = readCard();
         markPerf(req, 'card-detail-db-read', {
             found: Boolean(card),
             previewBytes: card ? Buffer.byteLength(card.detail_preview || '', 'utf8') : 0,
             reviewStatus: card?.review_status || null
         });
-        if (!card) return res.status(404).json({ error: '卡片不存在' });
-        const canView = isPublicCardStatus(card.review_status)
+        const canView = card => card && (isPublicCardStatus(card.review_status)
             || (req.admin && req.admin.id)
             || isModeratorUser(req.user)
-            || (req.user && card.uploader_user_id === req.user.id);
-        if (!canView) return res.status(404).json({ error: '卡片不存在' });
+            || (req.user && card.uploader_user_id === req.user.id));
+        if (!canView(card)) return res.status(404).json({ error: '卡片不存在' });
+        const storedPreview = parseCardDetailPreview(card.detail_preview);
+        if (storedPreview?.version !== CARD_DETAIL_PREVIEW_VERSION) {
+            await refreshStoredCardPreview(card.id, req);
+            // The card may have changed, been hidden or been deleted while rendering.
+            card = readCard();
+            if (!canView(card) || (isGuestViewer(req) && cardIsR18(req.params.id))) {
+                return res.status(404).json({ error: '卡片不存在' });
+            }
+        }
         card.already_downloaded = Boolean(req.user && db.prepare(
             'SELECT 1 FROM card_downloads WHERE card_id = ? AND user_id = ? LIMIT 1'
         ).get(req.params.id, req.user.id));
-        const storedPreview = parseCardDetailPreview(card.detail_preview);
-        if (storedPreview?.version !== CARD_DETAIL_PREVIEW_VERSION) {
-            const rawDataRow = db.prepare('SELECT data FROM character_cards WHERE id = ?').get(req.params.id);
-            markPerf(req, 'card-detail-preview-miss-read-data', {
-                dataBytes: rawDataRow ? Buffer.byteLength(rawDataRow.data || '', 'utf8') : 0
-            });
-            const previewJson = buildCardDetailPreviewJson(rawDataRow?.data, card, storedPreview);
-            if (previewJson !== null) {
-                db.prepare('UPDATE character_cards SET detail_preview = ? WHERE id = ? AND detail_preview IS ?')
-                    .run(previewJson, req.params.id, card.detail_preview);
-                card.detail_preview = previewJson;
-                markPerf(req, 'card-detail-preview-built', { previewBytes: Buffer.byteLength(previewJson, 'utf8') });
-            }
-        }
         Object.assign(card, getCardMetrics(req.params.id, { viewer: { admin: req.admin, user: req.user } }));
         markPerf(req, 'card-detail-metrics');
         attachCardDetailPreview(card);
@@ -5621,6 +5639,7 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, (req, res) => {
         res.json(sanitizeCharacterCardForClient(card, { viewer: { admin: req.admin, user: req.user } }));
         markPerf(req, 'card-detail-response-json');
     } catch (err) {
+        if (err instanceof PreviewBusyError) return res.status(503).set('Retry-After', '2').json({ error: err.message });
         console.error('Fetch card detail error:', err);
         res.status(500).json({ error: '获取卡片详情失败' });
     }
@@ -5842,7 +5861,7 @@ function requireCardSubmissionAccess(req, res, next) {
     next();
 }
 
-function createCharacterCard(req, res) {
+async function createCharacterCard(req, res) {
     try {
         const uploaderUserId = req.user?.id ?? null;
         const { name, description, avatar_url, data, creator_notes } = req.body;
@@ -5887,8 +5906,8 @@ function createCharacterCard(req, res) {
         const id = generateId();
         const dataStr = sanitizedCardData ? JSON.stringify(sanitizedCardData) : null;
         const uiSummary = buildCardUiTemplateSummary(dataStr);
-        const detailPreview = buildCardDetailPreviewJson(dataStr, {
-            name,
+        const detailPreview = await buildIsolatedCardDetailPreviewJson(dataStr, {
+            id, name,
             description: description || ''
         });
         const safeAvatarUrl = sanitizeAvatarUrl(avatar_url, id);
@@ -5958,6 +5977,7 @@ function createCharacterCard(req, res) {
             { pending_review: reviewStatus === 'pending', ...(req.user && { quota: cardSubmissionQuota(req.user.id) }) }
         ]);
     } catch (err) {
+        if (err instanceof PreviewBusyError) return res.status(503).set('Retry-After', '2').json({ error: err.message });
         console.error('Create card error:', err);
         res.status(500).json({ error: '创建卡片失败' });
     }
@@ -6039,7 +6059,7 @@ app.delete('/api/cards/:id', (req, res) => {
     }
 });
 
-app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, (req, res) => {
+app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, res) => {
     try {
         const card = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(req.params.id);
         if (!card) return res.status(404).json({ error: '卡片不存在' });
@@ -6133,7 +6153,8 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, (req, res) => 
             values.push(nextDataHash);
         }
         fields.push('detail_preview = ?');
-        values.push(buildCardDetailPreviewJson(detailPreviewDataSource, {
+        values.push(await buildIsolatedCardDetailPreviewJson(detailPreviewDataSource, {
+            id: card.id,
             name: nextName,
             description: nextDescription || ''
         }));
@@ -6155,13 +6176,18 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, (req, res) => 
             fields.push('latest_rank_at = ?');
             values.push(editTime);
         }
-        values.push(req.params.id);
+        // A concurrent edit or review during preview generation must win.
+        values.push(card.id, card.updated_at, card.data_hash, card.review_status, card.reviewed_at, card.audience, card.uploader_user_id);
         const updateCard = db.transaction(() => {
             const now = Date.now();
             const restriction = cardSubmissionPause(authorId, now) || (hasReviewContentUpdate && publicationLimitError(authorId, card.id, now));
             if (restriction) return restriction;
-            const change = db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ?`).run(...values);
-            if (!change.changes) return false;
+            const change = db.prepare(`UPDATE character_cards SET ${fields.join(', ')}
+                WHERE id = ? AND updated_at IS ? AND data_hash IS ? AND review_status IS ?
+                    AND reviewed_at IS ? AND audience IS ? AND uploader_user_id IS ?`).run(...values);
+            if (!change.changes) {
+                return db.prepare('SELECT 1 FROM character_cards WHERE id = ?').get(card.id) ? { conflict: true } : false;
+            }
             if (hasReviewContentUpdate) recordPublicationSlot(authorId, card.id, now, false);
             if (releaseRequested) {
                 recommendations.replace(db, card.id,
@@ -6183,6 +6209,7 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, (req, res) => 
             }
         });
         const denied = updateCard.immediate();
+        if (denied?.conflict) return res.status(409).json({ error: '角色卡或审核状态已更新，请刷新后重试' });
         if (denied === false) return res.status(404).json({ error: '卡片不存在' });
         if (denied) return res.status(429).json(denied);
         clearCardImageCaches(req.params.id);
@@ -6208,6 +6235,7 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, (req, res) => 
         if (err.message && err.message.includes('UNIQUE constraint failed') && err.message.includes('data_hash')) {
             return res.status(409).json({ error: '已存在完全相同的角色卡，禁止重复上传' });
         }
+        if (err instanceof PreviewBusyError) return res.status(503).set('Retry-After', '2').json({ error: err.message });
         console.error('Update card error:', err);
         res.status(500).json({ error: '更新卡片失败' });
     }

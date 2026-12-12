@@ -63,7 +63,7 @@ function applyCardDisplayMacros(text, content = {}) {
     return String(text).replace(/\{\{char\}\}/gi, getCharacterDisplayName(content));
 }
 
-function buildCardDetailPreview(rawData, fallback = {}) {
+function buildCardDetailPreview(rawData, fallback = {}, renderedOpening) {
     const raw = parseStoredCardData(rawData) || {};
     const content = raw.data || raw || {};
     const sourceDescription = fallback.description || content.description || content.char_persona || '';
@@ -73,17 +73,17 @@ function buildCardDetailPreview(rawData, fallback = {}) {
         name: fallback.name || content.name || content.char_name || '',
         description: applyCardDisplayMacros(sourceDescription, content),
         personality: applyCardDisplayMacros(content.personality || '', content),
-        first_mes: CardOpeningPreview.render(raw),
+        first_mes: renderedOpening ?? CardOpeningPreview.render(raw),
         uiTemplates: UiTemplatePreview.extractEmbedded(raw)
     };
 }
 
-function buildCardDetailPreviewJson(rawData, fallback = {}, previousPreview = null) {
+function buildCardDetailPreviewJson(rawData, fallback = {}, previousPreview = null, renderedOpening) {
     const source = parseCardPreviewSource(rawData);
     // A placeholder is not a replacement for the only surviving copy of an old opening.
     if (!source && previousPreview) return null;
     try {
-        return JSON.stringify(buildCardDetailPreview(source ?? rawData, fallback));
+        return JSON.stringify(buildCardDetailPreview(source ?? rawData, fallback, renderedOpening));
     } catch (err) {
         console.warn('[CardDetailPreview] build failed:', err.message);
         if (previousPreview) return null;
@@ -116,7 +116,7 @@ function parseCardDetailPreview(value) {
 
 module.exports = {
     CARD_DETAIL_PREVIEW_VERSION, buildCardDetailPreview, buildCardDetailPreviewJson, parseCardDetailPreview,
-    clonePlainObject, parseStoredCardData, stripTemplateCodeFence
+    clonePlainObject, parseCardPreviewSource, parseStoredCardData, stripTemplateCodeFence
 };
 
 // Project one local database row to public display fields, without starting a server.
