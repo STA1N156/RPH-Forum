@@ -1573,7 +1573,8 @@ async function drainFollowerEmails() {
     if (followerEmailDraining) return;
     followerEmailDraining = true;
     while (followerEmailQueue.length) {
-        const payload = followerEmailQueue.shift();
+        const { cardId, ...payload } = followerEmailQueue.shift();
+        if (cardId && !db.prepare("SELECT 1 FROM visible_card_catalog WHERE id = ? AND review_status = 'approved'").get(cardId)) continue;
         await sendResendEmail(payload).catch((err) => {
             console.error(`[Email] Follower notice failed (${maskEmail(normalizeEmail(payload.to))}):`, err.message);
         });
@@ -1637,7 +1638,7 @@ function recordCardUpdate(card, approvedAt) {
         const subject = user.favorite ? `你收藏的角色卡「${card.name}」已更新`
             : `你关注的作者 ${card.username} ${isNew ? '上架了新角色卡' : '更新了角色卡'}「${card.name}」`;
         const message = `${user.username}，${subject}，快去万相广场看看吧。`;
-        emails.push({ to: user.email, subject, html: `<p>${escapeHtml(message)}</p>`, text: message });
+        emails.push({ cardId: card.id, to: user.email, subject, html: `<p>${escapeHtml(message)}</p>`, text: message });
     }
     return emails;
 }
@@ -1672,23 +1673,32 @@ const R18_CARD = "EXISTS (SELECT 1 FROM character_card_tags rating WHERE rating.
 const NON_R18_CARD = `NOT ${R18_CARD}`;
 const isGuestViewer = req => !req.user && !req.admin;
 
-function cardIsR18(id) {
-    return Boolean(db.prepare("SELECT 1 FROM character_card_tags WHERE card_id = ? AND tag_key = 'r18'").get(id));
+// Media loads use an HttpOnly asset session because <img> requests have no bearer header.
+function cardAccess(id) {
+    return db.prepare(`SELECT cc.uploader_user_id, cc.review_status, v.card_id IS NOT NULL AS restricted,
+        ${R18_CARD} AS is_r18 FROM character_card_catalog cc
+        LEFT JOIN card_visibility v ON v.card_id = cc.id WHERE cc.id = ?`).get(id);
+}
+
+function canReadCard(req, card) {
+    if (!card || (card.is_r18 && isGuestViewer(req))) return false;
+    return (!card.restricted && isPublicCardStatus(card.review_status))
+        || Boolean(req.admin || isModeratorUser(req.user) || (req.user && req.user.id === card.uploader_user_id));
 }
 
 function requireVisibleCard(req, res, next) {
     res.set('Cache-Control', 'private, no-store');
-    if (isGuestViewer(req) && cardIsR18(req.params.id || req.params.cardId)) {
-        return res.status(404).json({ error: '卡片不存在' });
-    }
+    const card = cardAccess(req.params.id || req.params.cardId);
+    if (!canReadCard(req, card)) return res.status(404).json({ error: '卡片不存在' });
+    res.locals.cardAccess = card;
     next();
 }
 
 function requireVisibleCardAsset(req, res, next) {
-    if (!cardIsR18(req.params.id)) return next();
-    res.locals.cardMediaCacheControl = 'private, no-store';
-    res.set('Cache-Control', res.locals.cardMediaCacheControl);
-    if (isGuestViewer(req)) {
+    const card = cardAccess(req.params.id);
+    if (!card) return res.status(404).end();
+    const privateMedia = card.restricted || card.is_r18 || !isPublicCardStatus(card.review_status);
+    if (privateMedia && isGuestViewer(req)) {
         try {
             const claims = jwt.verify(req.cookies?.[CARD_ASSET_COOKIE], JWT_SECRET);
             if (claims.role === 'card-asset') {
@@ -1696,8 +1706,20 @@ function requireVisibleCardAsset(req, res, next) {
             }
         } catch { /* Missing, expired or revoked asset session. */ }
     }
-    if (isGuestViewer(req)) return res.status(404).end();
+    if (!canReadCard(req, card)) return res.status(404).set('Cache-Control', 'private, no-store').end();
+    // Let the browser reuse bytes via ETag only after rechecking access on the server.
+    res.locals.mediaRevision = cardListCacheRevision;
+    res.set('Cache-Control', privateMedia || res.locals.cardMediaCacheControl ? 'private, no-store' : 'private, no-cache');
     next();
+}
+
+function sendCardMedia(req, res, body, fileName) {
+    // Disk reads, remote covers and PNG generation can finish after a takedown.
+    if (res.locals.mediaRevision !== cardListCacheRevision && !canReadCard(req, cardAccess(req.params.id))) {
+        return res.status(404).set('Cache-Control', 'private, no-store').end();
+    }
+    if (fileName) res.set('Content-Disposition', createAttachmentDisposition(fileName));
+    return res.send(body);
 }
 
 const CARD_AUDIENCES = ['general', 'male', 'female'];
@@ -1810,6 +1832,19 @@ const CARD_LIST_CACHE_TTL_MS = Math.max(1000, parseInt(process.env.CARD_LIST_CAC
 const CARD_LIST_CACHE_MAX_ENTRIES = Math.max(3, parseInt(process.env.CARD_LIST_CACHE_MAX_ENTRIES || '256', 10) || 256);
 const cardListCache = new Map();
 let cardListCacheRevision = 1;
+let visibilityRevision = 0;
+// Re-read once if a visibility change crossed an asynchronous query. Repeated
+// changes must not turn a single request into an unlimited number of reads.
+function retryVisibilityRead(req, res, handler, next) {
+    if (res.locals.visibilityRetried) return res.status(409).json({ error: '作品列表已变化，请刷新重试' });
+    res.locals.visibilityRetried = true;
+    return handler(req, res, next);
+}
+
+function visibilityChanged(reason) {
+    visibilityRevision++;
+    clearCardListCache(reason);
+}
 let recommendationRevision = 1;
 
 function extractCardTags(creatorNotes) {
@@ -2726,7 +2761,7 @@ app.post('/api/authors/:id/tip', authenticateUser, async (req, res) => {
         if (!author) return res.status(404).json({ error: '作者不存在' });
         if (author.id === req.user.id) return res.status(400).json({ error: '不能打赏自己' });
         const hasWorks = db.prepare(
-            `SELECT 1 FROM character_card_catalog WHERE uploader_user_id = ? AND review_status IN ('approved', 'unreviewed')
+            `SELECT 1 FROM visible_card_catalog WHERE uploader_user_id = ? AND review_status IN ('approved', 'unreviewed')
              UNION ALL SELECT 1 FROM ui_templates WHERE uploader_user_id = ? AND review_status = 'approved' LIMIT 1`
         ).get(author.id, author.id);
         if (!hasWorks) return res.status(400).json({ error: '对方还没有公开作品，暂时不能打赏' });
@@ -3568,7 +3603,7 @@ function getCardMetrics(cardId, { viewer = {} } = {}) {
 const favoriteCountSql = '(SELECT COUNT(*) FROM card_favorites WHERE card_id = cc.id)';
 
 function publicFavoriteCount(cardId) {
-    return db.prepare(`SELECT ${favoriteCountSql} AS count FROM character_cards cc WHERE id = ? AND review_status = 'approved'`)
+    return db.prepare(`SELECT ${favoriteCountSql} AS count FROM visible_card_catalog cc WHERE id = ? AND review_status = 'approved'`)
         .get(cardId)?.count ?? 0;
 }
 
@@ -3584,7 +3619,7 @@ app.get('/api/user/favorites', authenticateUser, (req, res) => {
         cc.id IS NOT NULL AND f.unread_approval IS NOT NULL AS has_update,
         EXISTS (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = 'r18') AS is_r18
         FROM card_favorites f
-        LEFT JOIN character_card_catalog cc ON cc.id = f.card_id AND cc.review_status = 'approved'
+        LEFT JOIN visible_card_catalog cc ON cc.id = f.card_id AND cc.review_status = 'approved'
         ${DISCOVERY_JOIN}
         LEFT JOIN users u ON u.id = cc.uploader_user_id
         WHERE f.user_id = ? ORDER BY f.created_at DESC, f.card_id LIMIT ? OFFSET ?`)
@@ -3595,7 +3630,7 @@ app.get('/api/user/favorites', authenticateUser, (req, res) => {
 
 app.put('/api/user/favorites/:id', authenticateUser, (req, res) => {
     const add = db.transaction(() => {
-        const card = db.prepare("SELECT COALESCE(data_hash, updated_at, reviewed_at) AS revision FROM character_cards WHERE id = ? AND review_status = 'approved'").get(req.params.id);
+        const card = db.prepare("SELECT COALESCE(data_hash, updated_at, reviewed_at) AS revision FROM visible_character_cards WHERE id = ? AND review_status = 'approved'").get(req.params.id);
         if (!card) return null;
         return db.prepare('INSERT OR IGNORE INTO card_favorites (user_id, card_id, last_revision) VALUES (?, ?, ?)')
             .run(req.user.id, req.params.id, card.revision).changes;
@@ -3618,7 +3653,7 @@ app.post('/api/user/favorites/:id/seen', authenticateUser, (req, res) => {
     const approval = typeof req.body.reviewed_at === 'string' ? req.body.reviewed_at : null;
     db.prepare(`UPDATE card_favorites SET unread_approval = NULL WHERE user_id = ? AND card_id = ?
         AND unread_approval IS NOT NULL AND EXISTS (
-            SELECT 1 FROM character_cards WHERE id = ? AND review_status = 'approved' AND reviewed_at IS ?
+            SELECT 1 FROM visible_character_cards WHERE id = ? AND review_status = 'approved' AND reviewed_at IS ?
         )`).run(req.user.id, id, id, approval);
     const favorite = !!db.prepare('SELECT 1 FROM card_favorites WHERE user_id = ? AND card_id = ?').get(req.user.id, id);
     res.set('Cache-Control', 'private, no-store').json({ favorite });
@@ -3635,7 +3670,7 @@ app.get('/api/authors/search', optionalUserAuth, async (req, res, next) => {
             : '';
         const authors = await sqliteReadPool.all(`SELECT u.id, u.username FROM users u
             WHERE instr(lower(u.username), lower(?)) > 0 AND (EXISTS (
-                SELECT 1 FROM character_card_catalog cc WHERE cc.uploader_user_id = u.id
+                SELECT 1 FROM visible_card_catalog cc WHERE cc.uploader_user_id = u.id
                 AND cc.review_status IN ('approved','unreviewed') ${excludeR18 ? 'AND ' + NON_R18_CARD : ''}
             ) ${templateAuthors})
             ORDER BY (u.username = ? COLLATE NOCASE) DESC, (instr(lower(u.username), lower(?)) = 1) DESC,
@@ -3654,7 +3689,7 @@ app.get('/api/authors/:id', optionalUserAuth, (req, res) => {
             `SELECT COUNT(CASE WHEN review_status = 'approved' THEN 1 END) AS card_count,
                     COUNT(CASE WHEN review_status = 'unreviewed' THEN 1 END) AS unreviewed_count,
                     COALESCE(SUM(CASE WHEN review_status = 'approved' THEN is_featured ELSE 0 END), 0) AS featured_count
-             FROM character_card_catalog cc
+             FROM visible_card_catalog cc
              WHERE uploader_user_id = ? AND review_status IN ('approved', 'unreviewed')
              ${isGuestViewer(req) ? 'AND ' + NON_R18_CARD : ''}`
         ).get(authorId);
@@ -3726,10 +3761,12 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
                     note.approval_note, note.card_name AS approval_card_name,
                     u.id AS actor_id, u.username AS actor_name, u.avatar_updated_at AS actor_avatar_at,
                     cc.name AS card_name, cc.review_status AS card_status, cc.uploader_user_id AS card_owner_id,
+                    v.card_id AS restricted_id, v.moderation_reason,
                     t.title AS template_title, t.review_status AS template_status
              FROM user_notifications n
              LEFT JOIN users u ON u.id = n.actor_user_id
              LEFT JOIN character_cards cc ON cc.id = n.card_id
+             LEFT JOIN card_visibility v ON v.card_id = n.card_id
              LEFT JOIN ui_templates t ON t.id = n.template_id
              LEFT JOIN author_tips tip ON tip.id = n.tip_id
              LEFT JOIN card_approval_notes note ON note.id = n.approval_note_id AND note.user_id = n.user_id
@@ -3739,9 +3776,13 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
         ).all(req.user.id);
         // The private approval message and original title survive even if its card can no longer be opened.
         const items = rows
-            .filter(row => row.type === 'card_approval_note' ? row.approval_note : row.actor_id
-                && (!row.card_id || (row.card_name && isPublicCardStatus(row.card_status)))
-                && (!row.template_id || (row.template_title && row.template_status === 'approved')))
+            .filter(row => {
+                if (row.type === 'card_approval_note') return row.approval_note;
+                if (row.type === 'card_hold') return row.card_owner_id === req.user.id && row.moderation_reason;
+                return row.actor_id && !row.restricted_id
+                    && (!row.card_id || (row.card_name && isPublicCardStatus(row.card_status)))
+                    && (!row.template_id || (row.template_title && row.template_status === 'approved'));
+            })
             .map(row => ({
                 id: row.id,
                 type: row.type,
@@ -3753,6 +3794,7 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
                 template_id: row.template_id,
                 target_name: row.approval_card_name || row.card_name || row.template_title || '',
                 ...(row.type === 'card_approval_note' && { approval_note: row.approval_note }),
+                ...(row.type === 'card_hold' && { moderation_reason: row.moderation_reason }),
                 tip_cookies: row.tip_cookies,
                 tip_message: row.tip_message || ''
             }));
@@ -3809,7 +3851,7 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
             discovery.conditions.push('cc.audience = ?');
             discovery.params.push(audience);
         }
-        const from = `FROM character_card_catalog cc ${DISCOVERY_JOIN}`;
+        const from = `FROM visible_card_catalog cc ${DISCOVERY_JOIN}`;
         const filtered = discovery.conditions.map(condition => ` AND ${condition}`).join('');
         const reviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE ${reviewedWhere}${filtered}`, [...params, ...discovery.params]);
         const unreviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE review_status = 'unreviewed'${filtered}`, discovery.params);
@@ -3836,12 +3878,14 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
     }
 });
 
-app.get('/api/cards/tags', optionalUserAuth, async (req, res) => {
+app.get('/api/cards/tags', optionalUserAuth, async function listCardTags(req, res) {
+    const visibilityAtStart = visibilityRevision;
     try {
         const zone = req.query.zone === 'unreviewed' ? 'unreviewed' : 'reviewed';
         const audience = parseCardAudience(req.query.audience);
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 200);
         const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+        const revision = cardListCacheRevision;
         const cacheKey = getCardListCacheKey(req, 'tags', zone, `page-${limit}-${offset}-${audience}`);
         const cached = getFreshCardListCache(cacheKey);
         if (cached) return sendCardListCache(req, res, cached);
@@ -3873,16 +3917,17 @@ app.get('/api/cards/tags', optionalUserAuth, async (req, res) => {
         const rows = await sqliteReadPool.fastAll(
             `SELECT MIN(cct.tag) AS tag, COUNT(*) AS count, COUNT(*) OVER() AS __total_count
              FROM character_card_tags cct
-             JOIN character_card_catalog cc ON cc.id = cct.card_id
+             JOIN visible_card_catalog cc ON cc.id = cct.card_id
              WHERE ${whereParts.join(' AND ')}
              GROUP BY cct.tag_key
              ORDER BY count DESC, tag ASC
              LIMIT ? OFFSET ?`,
             [...params, limit, offset]
         );
+        if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, listCardTags);
         const totalCount = Number(rows[0]?.__total_count || 0);
         const tags = rows.map(row => ({ tag: row.tag, count: row.count }));
-        return sendCardListCache(req, res, setCardListCache(cacheKey, tags, totalCount));
+        return sendCardListCache(req, res, setCardListCache(revision === cardListCacheRevision ? cacheKey : null, tags, totalCount));
     } catch (err) {
         console.error('Fetch card tags error:', err);
         res.status(500).json({ error: '获取标签失败' });
@@ -3946,7 +3991,8 @@ function recommendationHistory(query) {
     };
 }
 
-app.get('/api/cards', optionalUserAuth, async (req, res) => {
+app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
+    const visibilityAtStart = visibilityRevision;
     try {
         const sortMode = req.query.sort || 'latest';
         const discovery = readDiscoveryFilter(req.query);
@@ -3961,6 +4007,9 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const workSearch = Boolean(searchQuery) && req.query.search_scope === 'work';
         const tagFilter = String(req.query.tag || '').trim().toLowerCase().slice(0, 100);
         const mineOnly = req.query.mine === '1';
+        // The legacy moderator mine tab is the review queue. Personal cards are a separate request.
+        const ownCards = mineOnly && req.query.owned === '1';
+        const catalog = mineOnly ? 'character_card_catalog' : 'visible_card_catalog';
         const audience = parseCardAudience(req.query.audience);
         const authorId = parseAuthorId(req.query.author);
         // The audience gate asks for covers without R18 cards: same rule as the page, a #R18 tag in the notes.
@@ -3974,7 +4023,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             ? Math.min(requestedOffset, 1000000)
             : 0;
         markPerf(req, 'cards-start', { sortMode, zone, idsOnly, limit, offset, hasSearch: Boolean(searchQuery), hasTag: Boolean(tagFilter), mineOnly });
-        const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, workSearch, tagFilter, mineOnly, audience, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
+        const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, workSearch, tagFilter, mineOnly, ownCards, audience, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
         const pageKey = idsOnly ? 'ids' : `${listView ? 'list' : 'full'}-${limit}-${offset}`;
         const representation = `${pageKey}-${filterHash}${expandedExcerpt ? '-expanded' : ''}`;
         // Follows change without touching the cache revision, so the "following" list is never cached.
@@ -3995,6 +4044,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         const joinParams = [];
         const orderParams = [];
         let joinClause = DISCOVERY_JOIN;
+        if (mineOnly) joinClause += ' LEFT JOIN card_visibility v ON v.card_id = cc.id';
         const publicNewCards = sortMode === 'newest' && zone === 'reviewed' && !mineOnly && !authorId;
         const latestPublic = sortMode === 'latest' && zone === 'reviewed' && !mineOnly && !authorId;
         const publicRecommendations = sortMode === 'random' && zone === 'reviewed' && !mineOnly && !authorId;
@@ -4028,7 +4078,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
         }
 
         if (mineOnly) {
-            if (req.admin || isModeratorUser(req.user)) {
+            if (!ownCards && (req.admin || isModeratorUser(req.user))) {
                 whereParts.push("cc.review_status = 'pending'");
             } else if (req.user) {
                 whereParts.push('cc.uploader_user_id = ?');
@@ -4126,11 +4176,12 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             const history = recommendationHistory(req.query);
             const key = JSON.stringify([filterHash, seed, recommendationRevision, history]);
             rankedDeck = await sqliteReadPool.run('recommend', null, {
-                sql: `SELECT cc.id FROM character_card_catalog cc ${joinClause} ${whereClause}`,
+                sql: `SELECT cc.id FROM ${catalog} cc ${joinClause} ${whereClause}`,
                 params: [...joinParams, ...params], seed, history, revision: recommendationRevision,
                 heat: cardPeriodHeatExpr('cc', '-7 days'), key,
                 offset: idsOnly ? 0 : offset, limit: idsOnly ? null : limit
             });
+            if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, listCards);
             rankedPage = rankedDeck.rows;
             if (idsOnly) return res.set('Cache-Control', 'no-store').json(rankedPage.map(row => row.id));
         }
@@ -4139,7 +4190,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             ? Promise.resolve({ count: 0 })
             : readGet(
                 `SELECT COUNT(*) AS count
-                 FROM character_card_catalog cc
+                 FROM ${catalog} cc
                  ${joinClause}
                  ${whereClause}`,
                 [...joinParams, ...params]
@@ -4150,6 +4201,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
                     cc.downloads_count, cc.uploader_user_id, (SELECT username FROM users WHERE id = cc.uploader_user_id) AS uploader_username,
                     cc.created_at, cc.latest_rank_at, cc.updated_at, cc.views_count, cc.is_featured, cc.review_status, cc.audience,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
+                    ${mineOnly ? CARD_VISIBILITY_FIELDS + ',' : ''}
                     ${listView ? `${R18_CARD} AS is_r18,` : ''}
                     ${publicNewCards ? "strftime('%Y-%m-%dT%H:%M:%SZ', NULLIF(pub.first_at, 0), 'unixepoch') AS first_approved_at," : ''}
                     ${favoriteCountSql} AS favorite_count, cc.worldbook_entry_count, COALESCE(cc.has_ui_templates, 0) AS has_ui_templates,
@@ -4159,11 +4211,11 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
                     ${commentHeatCountSql} AS comment_heat_count`;
         const cardsQuery = rankedDeck ? readAll(
             `SELECT ${selectColumns} FROM json_each(?) page
-             JOIN character_card_catalog cc ON cc.id = page.value ${joinClause} ${whereClause}
+             JOIN ${catalog} cc ON cc.id = page.value ${joinClause} ${whereClause}
              ORDER BY CAST(page.key AS INTEGER)`, [JSON.stringify(rankedPage.map(r => r.id)), ...joinParams, ...params]
         ) : readAll(
             `SELECT ${selectColumns}
-             FROM character_card_catalog cc
+             FROM ${catalog} cc
              ${joinClause}
              ${whereClause}
              ORDER BY ${orderByClause}
@@ -4171,6 +4223,7 @@ app.get('/api/cards', optionalUserAuth, async (req, res) => {
             [...joinParams, ...params, ...orderParams, ...(limit ? [limit, offset] : [])]
         );
         const [totalRow, rawCards] = await Promise.all([totalQuery, cardsQuery]);
+        if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, listCards);
         const totalCount = Number(totalRow.count || 0);
         // A favorite may have changed while the worker was reading the previous ranking.
         const resultCacheKey = readRevision === cardListCacheRevision ? cacheKey : null;
@@ -5333,8 +5386,7 @@ app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, a
         if (cached) {
             markPerf(req, 'thumbnail-memory-hit', { bytes: cached.body.length });
             res.set('Content-Type', cached.contentType);
-            res.set('Cache-Control', res.locals.cardMediaCacheControl || cached.cacheControl);
-            return res.send(cached.body);
+            return sendCardMedia(req, res, cached.body);
         }
 
         // Old thumbnails retain their content-addressed filenames across this migration.
@@ -5358,8 +5410,7 @@ app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, a
             markPerf(req, 'thumbnail-disk-hit', { bytes: diskCached.body.length });
             cacheThumbnail(memoryKey, diskCached.body, diskCached.contentType, diskCached.cacheControl, cacheKey);
             res.set('Content-Type', diskCached.contentType);
-            res.set('Cache-Control', res.locals.cardMediaCacheControl || diskCached.cacheControl);
-            return res.send(diskCached.body);
+            return sendCardMedia(req, res, diskCached.body);
         }
 
         if (!row && !loadSource()) return res.status(404).end();
@@ -5369,8 +5420,7 @@ app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, a
             const generated = await thumbnailBuildPromises.get(cacheKey);
             cacheThumbnail(memoryKey, generated.body, generated.contentType, generated.cacheControl, cacheKey);
             res.set('Content-Type', generated.contentType);
-            res.set('Cache-Control', res.locals.cardMediaCacheControl || generated.cacheControl);
-            return res.send(generated.body);
+            return sendCardMedia(req, res, generated.body);
         }
 
         const buildThumbnail = async () => {
@@ -5428,8 +5478,7 @@ app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, a
         cacheThumbnail(memoryKey, generated.body, generated.contentType, generated.cacheControl, cacheKey);
 
         res.set('Content-Type', generated.contentType);
-        res.set('Cache-Control', res.locals.cardMediaCacheControl || generated.cacheControl);
-        res.send(generated.body);
+        sendCardMedia(req, res, generated.body);
         markPerf(req, 'thumbnail-response', { bytes: generated.body.length });
         if (generated.persist) {
             markPerf(req, 'thumbnail-disk-write-queued', { bytes: generated.body.length });
@@ -5449,13 +5498,11 @@ app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, a
                 const svg = buildPlaceholderSvg(row.name, req.params.id, 800, 1067, 320);
                 if (!sharp) {
                     res.set('Content-Type', 'image/svg+xml');
-                    res.set('Cache-Control', res.locals.cardMediaCacheControl || 'public, max-age=86400');
-                    return res.send(svg);
+                    return sendCardMedia(req, res, svg);
                 }
                 const placeholder = await sharp(Buffer.from(svg)).webp({ quality: 84 }).toBuffer();
                 res.set('Content-Type', 'image/webp');
-                res.set('Cache-Control', res.locals.cardMediaCacheControl || 'public, max-age=86400');
-                return res.send(placeholder);
+                return sendCardMedia(req, res, placeholder);
             }
         } catch {}
         res.status(500).end();
@@ -5471,8 +5518,7 @@ app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsse
             const cached = previewImageCache.get(cardId);
             markPerf(req, 'preview-image-memory-hit', { bytes: cached.body.length });
             res.set('Content-Type', cached.contentType);
-            res.set('Cache-Control', res.locals.cardMediaCacheControl || cached.cacheControl);
-            return res.send(cached.body);
+            return sendCardMedia(req, res, cached.body);
         }
 
         const row = db.prepare('SELECT avatar_url, name FROM character_cards WHERE id = ?').get(cardId);
@@ -5486,8 +5532,7 @@ app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsse
             markPerf(req, 'preview-image-disk-hit', { bytes: diskCached.body.length });
             cachePreviewImage(cardId, diskCached.body, diskCached.contentType, diskCached.cacheControl, cacheKey);
             res.set('Content-Type', diskCached.contentType);
-            res.set('Cache-Control', res.locals.cardMediaCacheControl || diskCached.cacheControl);
-            return res.send(diskCached.body);
+            return sendCardMedia(req, res, diskCached.body);
         }
 
         if (previewImageBuildPromises.has(cacheKey)) {
@@ -5495,8 +5540,7 @@ app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsse
             const generated = await previewImageBuildPromises.get(cacheKey);
             cachePreviewImage(cardId, generated.body, generated.contentType, generated.cacheControl, cacheKey);
             res.set('Content-Type', generated.contentType);
-            res.set('Cache-Control', res.locals.cardMediaCacheControl || generated.cacheControl);
-            return res.send(generated.body);
+            return sendCardMedia(req, res, generated.body);
         }
 
         const buildPreviewImage = async () => {
@@ -5552,8 +5596,7 @@ app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsse
         cachePreviewImage(cardId, generated.body, generated.contentType, generated.cacheControl, cacheKey);
 
         res.set('Content-Type', generated.contentType);
-        res.set('Cache-Control', res.locals.cardMediaCacheControl || generated.cacheControl);
-        res.send(generated.body);
+        sendCardMedia(req, res, generated.body);
         markPerf(req, 'preview-image-response', { bytes: generated.body.length });
         if (generated.persist) {
             markPerf(req, 'preview-image-disk-write-queued', { bytes: generated.body.length });
@@ -5573,13 +5616,11 @@ app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsse
             const svg = buildPlaceholderSvg(row.name, req.params.id, 800, 1067, 320);
             if (!sharp) {
                 res.set('Content-Type', 'image/svg+xml');
-                res.set('Cache-Control', res.locals.cardMediaCacheControl || 'public, max-age=86400');
-                return res.send(svg);
+                return sendCardMedia(req, res, svg);
             }
             const placeholder = await sharp(Buffer.from(svg)).webp({ quality: 84 }).toBuffer();
             res.set('Content-Type', 'image/webp');
-            res.set('Cache-Control', res.locals.cardMediaCacheControl || 'public, max-age=86400');
-            return res.send(placeholder);
+            return sendCardMedia(req, res, placeholder);
         } catch (fallbackError) {
             console.error('Preview image placeholder fallback error:', fallbackError);
             res.status(500).end();
@@ -5615,11 +5656,12 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, async (req, res)
                     cc.uploader_user_id, cc.review_status, cc.reviewed_by_admin_id,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
                     cc.heat_email_milestone, cc.created_at, cc.latest_rank_at, cc.updated_at,
-                    cc.views_count, cc.is_featured, cc.audience,
+                    cc.views_count, cc.is_featured, cc.audience, ${CARD_VISIBILITY_FIELDS},
                     u.username AS uploader_username, u.avatar_updated_at AS uploader_avatar_at,
                     EXISTS(SELECT 1 FROM author_follows f WHERE f.author_user_id = cc.uploader_user_id AND f.follower_user_id = ?) AS uploader_followed,
                     (SELECT COUNT(*) FROM author_follows f WHERE f.author_user_id = cc.uploader_user_id) AS uploader_follower_count
              FROM character_cards cc
+             LEFT JOIN card_visibility v ON v.card_id = cc.id
              LEFT JOIN users u ON u.id = cc.uploader_user_id
              WHERE cc.id = ?`
         ).get(req.user?.id || 0, req.params.id);
@@ -5629,17 +5671,13 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, async (req, res)
             previewBytes: card ? Buffer.byteLength(card.detail_preview || '', 'utf8') : 0,
             reviewStatus: card?.review_status || null
         });
-        const canView = card => card && (isPublicCardStatus(card.review_status)
-            || (req.admin && req.admin.id)
-            || isModeratorUser(req.user)
-            || (req.user && card.uploader_user_id === req.user.id));
-        if (!canView(card)) return res.status(404).json({ error: '卡片不存在' });
+        if (!card) return res.status(404).json({ error: '卡片不存在' });
         const storedPreview = parseCardDetailPreview(card.detail_preview);
         if (storedPreview?.version !== CARD_DETAIL_PREVIEW_VERSION) {
             await refreshStoredCardPreview(card.id, req);
             // The card may have changed, been hidden or been deleted while rendering.
             card = readCard();
-            if (!canView(card) || (isGuestViewer(req) && cardIsR18(req.params.id))) {
+            if (!card || !canReadCard(req, cardAccess(req.params.id))) {
                 return res.status(404).json({ error: '卡片不存在' });
             }
         }
@@ -5811,6 +5849,108 @@ app.get('/api/moderation/card-rejections', requireModeration, async (req, res, n
     } catch (err) { next(err); }
 });
 
+// These two restrictions can coexist. Only deleting the last one makes the card
+// eligible for public queries again. Neither action is a new publication.
+const CARD_VISIBILITY_FIELDS = `COALESCE(v.author_hidden, 0) AS author_hidden,
+    v.moderation_state, v.moderation_reason, v.moderated_at, v.revised_at, v.visibility_version`;
+
+function cardVisibility(id) {
+    return db.prepare(`SELECT cc.id, cc.review_status, ${CARD_VISIBILITY_FIELDS}
+        FROM character_cards cc LEFT JOIN card_visibility v ON v.card_id = cc.id WHERE cc.id = ?`).get(id);
+}
+
+function saveCardVisibility(id, hidden, hold) {
+    if (!hidden && !hold) {
+        db.prepare('DELETE FROM card_visibility WHERE card_id = ?').run(id);
+        return;
+    }
+    db.prepare(`INSERT INTO card_visibility
+        (card_id, author_hidden, moderation_state, moderation_reason, moderated_at, revised_at, visibility_version)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(card_id) DO UPDATE SET author_hidden = excluded.author_hidden,
+            moderation_state = excluded.moderation_state, moderation_reason = excluded.moderation_reason,
+            moderated_at = excluded.moderated_at, revised_at = excluded.revised_at,
+            visibility_version = excluded.visibility_version`)
+        .run(id, Number(hidden), hold?.moderation_state ?? null, hold?.moderation_reason ?? null,
+            hold?.moderated_at ?? null, hold?.revised_at ?? null, hold?.visibility_version ?? null);
+}
+
+app.put('/api/cards/:id/visibility', authenticateUser, (req, res) => {
+    const { hidden } = req.body || {};
+    if (typeof hidden !== 'boolean') return res.status(400).json({ error: '请选择是否隐藏卡片' });
+    const { id } = req.params;
+    const result = db.transaction(() => {
+        const card = db.prepare('SELECT name, uploader_user_id FROM character_cards WHERE id = ?').get(id);
+        if (!card) return { status: 404, error: '卡片不存在' };
+        if (card.uploader_user_id !== req.user.id) return { status: 403, error: '只有作者可以设置隐藏' };
+        const current = cardVisibility(id);
+        if (Boolean(current.author_hidden) === hidden) return { card: current };
+        saveCardVisibility(id, hidden, current.moderation_state ? current : null);
+        logOperation({ ...getModerationActor(req), action: hidden ? 'card_hide' : 'card_unhide',
+            targetType: 'card', targetId: id, ip: getRequestIp(req), details: { name: card.name } });
+        return { card: cardVisibility(id), changed: true };
+    }).immediate();
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    if (result.changed) visibilityChanged('card-visibility');
+    res.set('Cache-Control', 'no-store').json({ success: true, card: result.card });
+});
+
+app.get('/api/moderation/card-holds', requireModeration, (req, res) => {
+    const { state = '' } = req.query;
+    if (!['', 'needs_changes', 'revised'].includes(state)) return res.status(400).json({ error: '下架状态无效' });
+    const page = Math.max(1, Math.min(1000000, parseInt(req.query.page, 10) || 1));
+    const limit = Math.max(1, Math.min(100, parseInt(req.query.limit, 10) || 20));
+    const where = state ? 'v.moderation_state = ?' : 'v.moderation_state IS NOT NULL';
+    const params = state ? [state] : [];
+    const total = db.prepare(`SELECT COUNT(*) FROM card_visibility v WHERE ${where}`).pluck().get(...params);
+    const rows = db.prepare(`SELECT cc.id, cc.name, cc.review_status, cc.uploader_user_id, cc.updated_at,
+            u.username AS uploader_name, ${CARD_VISIBILITY_FIELDS}
+        FROM card_visibility v JOIN character_card_catalog cc ON cc.id = v.card_id
+        LEFT JOIN users u ON u.id = cc.uploader_user_id WHERE ${where}
+        ORDER BY COALESCE(v.revised_at, v.moderated_at) DESC, cc.id LIMIT ? OFFSET ?`)
+        .all(...params, limit, (page - 1) * limit);
+    res.set('Cache-Control', 'private, no-store').json({ rows, total, page, limit });
+});
+
+app.put('/api/moderation/cards/:id/hold', requireModeration, (req, res) => {
+    const { action, reason, visibility_version: version } = req.body || {};
+    if (!['hold', 'restore'].includes(action)) return res.status(400).json({ error: '下架操作无效' });
+    const hold = action === 'hold';
+    if (hold && (typeof reason !== 'string' || !reason.trim() || [...reason.trim()].length > 500)) {
+        return res.status(400).json({ error: '请填写下架原因，最多 500 字，作者会看到这段话' });
+    }
+    const { id } = req.params;
+    const result = db.transaction(() => {
+        const card = db.prepare('SELECT name, uploader_user_id FROM character_cards WHERE id = ?').get(id);
+        if (!card) return { status: 404, error: '卡片不存在' };
+        if (req.user && card.uploader_user_id === req.user.id) return { status: 403, error: '自己的卡片请交给其他审核员处理' };
+        const current = cardVisibility(id);
+        const active = current.moderation_state;
+        if (!isPublicCardStatus(current.review_status)) return { status: 409, error: '仅已发布的卡片可以暂时下架' };
+        // A fresh hold may be applied immediately. Re-review always targets the version the reviewer saw.
+        if ((active && version !== current.visibility_version) || (!active && (!hold || version != null))
+            || (hold && active === 'needs_changes')) {
+            return { status: 409, error: '卡片或下架状态已更新，请刷新后再复核' };
+        }
+        saveCardVisibility(id, current.author_hidden, hold ? {
+            moderation_state: 'needs_changes', moderation_reason: reason.trim(),
+            moderated_at: new Date().toISOString(), visibility_version: crypto.randomUUID()
+        } : null);
+        if (card.uploader_user_id) {
+            db.prepare("DELETE FROM user_notifications WHERE user_id = ? AND card_id = ? AND type = 'card_hold'")
+                .run(card.uploader_user_id, id);
+            if (hold) insertNotification({ userId: card.uploader_user_id, type: 'card_hold', cardId: id });
+        }
+        logOperation({ ...getModerationActor(req), action: hold ? 'card_hold' : 'card_restore',
+            targetType: 'card', targetId: id, ip: getRequestIp(req),
+            details: { name: card.name, previous_state: active, reason: hold ? reason.trim() : current.moderation_reason } });
+        return { card: cardVisibility(id) };
+    }).immediate();
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    visibilityChanged('card-' + action);
+    res.set('Cache-Control', 'no-store').json({ success: true, card: result.card });
+});
+
 app.get('/api/moderation/submission-requests', requireModeration, (req, res) => {
     const rows = db.prepare(`SELECT r.id, r.user_id, u.username, r.requested, r.reason
         FROM card_submission_requests r JOIN users u ON u.id = r.user_id
@@ -5939,9 +6079,9 @@ async function createCharacterCard(req, res) {
         // Duplicate detection via stable hash of card data (atomic via UNIQUE index)
         const dataHash = hashCardData(sanitizedCardData);
         if (dataHash) {
-            const existing = db.prepare('SELECT id, name FROM character_cards WHERE data_hash = ?').get(dataHash);
+            const existing = db.prepare('SELECT id FROM character_cards WHERE data_hash = ?').get(dataHash);
             if (existing) {
-                return res.status(409).json({ error: `已存在完全相同的角色卡「${existing.name}」，禁止重复上传` });
+                return res.status(409).json({ error: '已存在完全相同的角色卡，禁止重复上传' });
             }
         }
 
@@ -6106,6 +6246,7 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, re
     try {
         const card = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(req.params.id);
         if (!card) return res.status(404).json({ error: '卡片不存在' });
+        const { visibility_version: holdVersion } = cardVisibility(card.id);
         const actor = req.admin || req.user;
         const userId = actor.id;
         const username = actor.username;
@@ -6163,7 +6304,7 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, re
             if (isNaN(Date.parse(created_at))) return res.status(400).json({ error: '无效的时间格式' });
             fields.push('created_at = ?'); values.push(created_at);
         }
-        if (!req.admin && hasReviewContentUpdate) {
+        if (!req.admin && hasReviewContentUpdate && !holdVersion) {
             fields.push("review_status = 'pending'");
             fields.push('reviewed_by_admin_id = NULL');
             fields.push('reviewed_at = NULL');
@@ -6195,6 +6336,19 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, re
             nextDataHash = hashCardData(parseStoredCardData(detailPreviewDataSource) || detailPreviewDataSource);
             values.push(nextDataHash);
         }
+        let previousFileHash = card.data_hash;
+        if (hasDataUpdate && previousFileHash !== nextDataHash) {
+            // Compare both files with the same listing fields, including cards stored before hashes existed.
+            const priorData = syncCardEditableFieldsIntoData(card.data, editableDataFields);
+            previousFileHash = hashCardData(parseStoredCardData(priorData) || priorData);
+        }
+        const contentChanged = (nextName || '') !== (card.name || '')
+            || (nextDescription || '') !== (card.description || '')
+            || (nextCreatorNotes || '') !== (card.creator_notes || '')
+            || (nextAvatarUrl || '') !== (card.avatar_url || '')
+            || (audience !== undefined && audience !== card.audience)
+            || (hasDataUpdate && nextDataHash !== previousFileHash);
+        if (holdVersion && !contentChanged) return res.status(400).json({ error: '卡片内容没有变化，请修改后再提交复核' });
         fields.push('detail_preview = ?');
         values.push(await buildIsolatedCardDetailPreviewJson(detailPreviewDataSource, {
             id: card.id, operation: 'edit', onSkipped: logSkippedOpening,
@@ -6205,16 +6359,10 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, re
         const editTime = new Date().toISOString();
         fields.push('updated_at = ?');
         values.push(editTime);
-        let previousFileHash = card.data_hash;
-        if (hasDataUpdate && previousFileHash !== nextDataHash) {
-            // Compare both files with the same listing fields, including cards stored before hashes existed.
-            const priorData = syncCardEditableFieldsIntoData(card.data, editableDataFields);
-            previousFileHash = hashCardData(parseStoredCardData(priorData) || priorData);
-        }
         // Revisions before the first approval belong to the debut. Later replacements
         // are ranked by submission time as soon as the reviewed list can show them.
         const fileChanged = releaseRequested && nextDataHash != null && nextDataHash !== previousFileHash;
-        const shouldRefreshLatestRank = fileChanged && (card.review_status === 'approved'
+        const shouldRefreshLatestRank = !holdVersion && fileChanged && (card.review_status === 'approved'
             || !!db.prepare('SELECT 1 FROM recommendation_publications WHERE card_id = ?').get(card.id));
         if (shouldRefreshLatestRank) {
             fields.push('latest_rank_at = ?');
@@ -6223,8 +6371,12 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, re
         // A concurrent edit or review during preview generation must win.
         values.push(card.id, card.updated_at, card.data_hash, card.review_status, card.reviewed_at, card.audience, card.uploader_user_id);
         const updateCard = db.transaction(() => {
+            // A reviewer may have restored this card while its new preview was rendering.
+            const current = cardVisibility(card.id);
+            if (!current) return false;
+            if (current.visibility_version !== holdVersion) return { conflict: true };
             const now = Date.now();
-            const restriction = cardSubmissionPause(authorId, now) || (hasReviewContentUpdate && publicationLimitError(authorId, card.id, now));
+            const restriction = cardSubmissionPause(authorId, now) || (!holdVersion && hasReviewContentUpdate && publicationLimitError(authorId, card.id, now));
             if (restriction) return restriction;
             const change = db.prepare(`UPDATE character_cards SET ${fields.join(', ')}
                 WHERE id = ? AND updated_at IS ? AND data_hash IS ? AND review_status IS ?
@@ -6232,8 +6384,11 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, re
             if (!change.changes) {
                 return db.prepare('SELECT 1 FROM character_cards WHERE id = ?').get(card.id) ? { conflict: true } : false;
             }
-            if (hasReviewContentUpdate) recordPublicationSlot(authorId, card.id, now, false);
-            if (releaseRequested) {
+            if (holdVersion) {
+                db.prepare(`UPDATE card_visibility SET moderation_state = 'revised', revised_at = ?, visibility_version = ?
+                    WHERE card_id = ?`).run(editTime, crypto.randomUUID(), card.id);
+            } else if (hasReviewContentUpdate) recordPublicationSlot(authorId, card.id, now, false);
+            if (releaseRequested && !holdVersion) {
                 recommendations.replace(db, card.id,
                     recommendationContentHash(card.data), recommendationContentHash(detailPreviewDataSource));
                 if (req.admin && card.review_status === 'approved') {
@@ -6272,6 +6427,7 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, re
         });
 
         const updated = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(req.params.id);
+        Object.assign(updated, cardVisibility(card.id));
         attachCardDetailPreview(updated);
         attachUiTemplateSummary(updated, { preferStoredSummary: true });
         res.json([sanitizeCharacterCardForClient(updated, { viewer: { admin: req.admin, user: req.user } })]);
@@ -6516,7 +6672,7 @@ function authenticateCardFile(req, res, next) {
     next();
 }
 
-app.post('/api/cards/:id/download', requireUserOrAdmin, (req, res) => {
+app.post('/api/cards/:id/download', requireUserOrAdmin, requireVisibleCard, (req, res) => {
     try {
         const { id } = req.params;
         const card = db.prepare(
@@ -6529,10 +6685,6 @@ app.post('/api/cards/:id/download', requireUserOrAdmin, (req, res) => {
         if (!card) return res.status(404).json({ error: '卡片不存在' });
         const isOwner = req.user && card.uploader_user_id === req.user.id;
         const isModerator = isModeratorUser(req.user);
-        if (!isPublicCardStatus(card.review_status) && !req.admin && !isModerator && !isOwner) {
-            return res.status(404).json({ error: '卡片不存在' });
-        }
-
         const isFreeDownload = card.review_status === 'unreviewed';
         let newCredits = null;
         let downloadCounted = false;
@@ -6604,14 +6756,6 @@ app.get('/api/cards/:id/download/file', authenticateCardFile, requireVisibleCard
         if (!card) {
             return res.status(404).json({ error: '卡片不存在' });
         }
-        const canView = isPublicCardStatus(card.review_status)
-            || (req.admin && req.admin.id)
-            || isModeratorUser(req.user)
-            || (req.user && card.uploader_user_id === req.user.id);
-        if (!canView) {
-            return res.status(404).json({ error: '卡片不存在' });
-        }
-
         try {
             card.data = card.data ? JSON.parse(card.data) : null;
         } catch {
@@ -6621,9 +6765,8 @@ app.get('/api/cards/:id/download/file', authenticateCardFile, requireVisibleCard
         const fileBuffer = await getCardDownloadFile(card);
         const fileName = sanitizeDownloadFilename(card.name);
         res.set('Content-Type', 'image/png');
-        res.set('Cache-Control', res.locals.cardMediaCacheControl || 'private, max-age=3600');
-        res.set('Content-Disposition', createAttachmentDisposition(fileName));
-        res.send(fileBuffer);
+        res.set('Cache-Control', 'private, no-store');
+        sendCardMedia(req, res, fileBuffer, fileName);
     } catch (err) {
         console.error('Download file error:', err);
         res.status(500).json({ error: '生成下载文件失败' });
@@ -6636,7 +6779,7 @@ app.post('/api/cards/:id/like', authenticateUser, (req, res) => {
         const cardId = req.params.id;
         const userId = req.user.id;
 
-        const card = db.prepare("SELECT id FROM character_cards WHERE id = ? AND review_status IN ('approved', 'unreviewed')").get(cardId);
+        const card = db.prepare("SELECT id FROM visible_card_catalog WHERE id = ? AND review_status IN ('approved', 'unreviewed')").get(cardId);
         if (!card) return res.status(404).json({ error: '角色卡不存在' });
 
         const existing = db.prepare('SELECT id FROM card_likes WHERE card_id = ? AND user_id = ?').get(cardId, userId);
@@ -6845,15 +6988,6 @@ app.get('/api/cards/:cardId/comments', optionalUserAuth, requireVisibleCard, asy
         const cardId = req.params.cardId;
         const userId = req.user ? req.user.id : null;
         markPerf(req, 'comments-start', { cardId, userId: userId || null });
-        const card = await sqliteReadPool.get('SELECT id, uploader_user_id, review_status FROM character_cards WHERE id = ?', [cardId]);
-        markPerf(req, 'comments-card-read', { found: Boolean(card), reviewStatus: card?.review_status || null });
-        if (!card) return res.status(404).json({ error: '卡片不存在' });
-        const canView = isPublicCardStatus(card.review_status)
-            || (req.admin && req.admin.id)
-            || isModeratorUser(req.user)
-            || (req.user && card.uploader_user_id === req.user.id);
-        if (!canView) return res.status(404).json({ error: '卡片不存在' });
-
         const result = await getVisibleComments(req, {
             commentTable: 'character_comments',
             likesTable: 'comment_likes',
@@ -6863,6 +6997,7 @@ app.get('/api/cards/:cardId/comments', optionalUserAuth, requireVisibleCard, asy
             ownerAlias: 'card_uploader_id',
             userId
         });
+        if (!canReadCard(req, cardAccess(cardId))) return res.status(404).json({ error: '卡片不存在' });
         markPerf(req, 'comments-visible', { rows: Array.isArray(result) ? result.length : result.comments.length, total: result.total });
         res.set('Cache-Control', 'private, no-store').json(result);
     } catch (err) {
@@ -6904,7 +7039,7 @@ app.post('/api/cards/:cardId/comments', authenticateUser, (req, res) => {
         const card = db.prepare(
             `SELECT cc.id, cc.name, cc.uploader_user_id, cc.review_status,
                     u.username, u.email, u.email_verified, u.comment_email_notifications, u.comment_email_keywords, u.comment_email_keywords_custom
-             FROM character_cards cc
+             FROM visible_card_catalog cc
              LEFT JOIN users u ON cc.uploader_user_id = u.id
              WHERE cc.id = ? AND cc.review_status IN ('approved', 'unreviewed')`
         ).get(req.params.cardId);
@@ -7276,7 +7411,9 @@ app.post('/api/comments/:id/like', authenticateUser, (req, res) => {
         const userId = req.user.id;
 
         // Check if comment exists
-        const comment = db.prepare('SELECT id, card_id FROM character_comments WHERE id = ?').get(commentId);
+        const comment = db.prepare(`SELECT c.id, c.card_id FROM character_comments c
+            JOIN visible_card_catalog cc ON cc.id = c.card_id
+            WHERE c.id = ? AND cc.review_status IN ('approved', 'unreviewed')`).get(commentId);
         if (!comment) return res.status(404).json({ error: '评论不存在' });
 
         // Check if already liked
@@ -7526,6 +7663,10 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
              WHERE cc.id = ?`
         ).get(id);
         if (!card) return res.status(404).json({ error: '卡片不存在' });
+        const visibility = cardVisibility(id);
+        if (visibility.moderation_state) {
+            return res.status(409).json({ error: '此卡已暂时下架，请在下架列表中复核' });
+        }
         if (card.review_status === 'unreviewed') {
             return res.status(400).json({ error: '无收益专区角色卡无需审核' });
         }
@@ -7570,7 +7711,7 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
                     ).run(id, card.uploader_user_id, card.name, approvalNote, now);
                     insertNotification({ userId: card.uploader_user_id, type: 'card_approval_note', cardId: id, approvalNoteId: note.lastInsertRowid });
                 }
-                emails = recordCardUpdate(card, now);
+                if (!visibility.author_hidden) emails = recordCardUpdate(card, now);
             } else {
                 db.prepare('DELETE FROM card_publication_slots WHERE card_id = ? AND approved = 0').run(id);
             }
@@ -8093,7 +8234,8 @@ app.get('/api/admin/newapi-redemptions', authenticateAdmin, (req, res) => {
 // Only cards suitable for a public, pre-audience landing page can appear here.
 const SHOWCASE_ELIGIBLE = `cc.review_status = 'approved' AND ${NON_R18_CARD}`;
 
-app.get('/api/discovery/covers', async (req, res, next) => {
+app.get('/api/discovery/covers', async function listCovers(req, res, next) {
+    const visibilityAtStart = visibilityRevision;
     try {
         const discovery = readDiscoveryFilter(req.query);
         if (!discovery) return res.status(400).json({ error: '屏蔽设置格式无效' });
@@ -8105,12 +8247,13 @@ app.get('/api/discovery/covers', async (req, res, next) => {
         const rows = await sqliteReadPool.all(`WITH scores AS MATERIALIZED (
             SELECT cc.id, cc.audience, cc.created_at, COALESCE(cc.updated_at,cc.created_at) AS version,
                 ${cardPeriodHeatExpr('cc', '-7 days')} AS weekly, ${cardHeatOrderExpr('cc')} AS heat
-            FROM character_card_catalog cc ${DISCOVERY_JOIN}
+            FROM visible_card_catalog cc ${DISCOVERY_JOIN}
             WHERE ${[SHOWCASE_ELIGIBLE, ...discovery.conditions].join(' AND ')}
         ), ranks AS (
             SELECT id, audience, version, ROW_NUMBER() OVER (ORDER BY ${order}) AS overall,
                 ROW_NUMBER() OVER (PARTITION BY audience ORDER BY ${order}) AS within_audience FROM scores
         ) SELECT * FROM ranks WHERE overall <= 3 OR within_audience <= 3 ORDER BY overall`, discovery.params);
+        if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, listCovers, next);
         const groups = Object.fromEntries(['all', ...CARD_AUDIENCES].map(group => [group, []]));
         for (const row of rows) {
             const cover = { id: row.id, version: row.version };
@@ -8125,7 +8268,7 @@ app.put('/api/admin/showcase', authenticateAdmin, (req, res) => {
     const { pins, title, url, start, end } = req.body;
     if (!Array.isArray(pins) || pins.length > 3 || pins.some(id => typeof id !== 'string' || id.length > 100) ||
         new Set(pins).size !== pins.length) return res.status(400).json({ error: '最多可选三张不同的推荐卡' });
-    const eligible = db.prepare(`SELECT 1 FROM character_card_catalog cc WHERE cc.id = ? AND ${SHOWCASE_ELIGIBLE}`);
+    const eligible = db.prepare(`SELECT 1 FROM visible_card_catalog cc WHERE cc.id = ? AND ${SHOWCASE_ELIGIBLE}`);
     if (pins.some(id => !eligible.get(id))) return res.status(400).json({ error: '请选择已过审且可在分区入口公开展示的卡片' });
     if (![title, url, start, end].every(value => typeof value === 'string') || title.length > 80 || url.length > 1024) {
         return res.status(400).json({ error: '请检查活动标题和链接' });
@@ -8150,7 +8293,8 @@ app.put('/api/admin/showcase', authenticateAdmin, (req, res) => {
     res.json({ success: true });
 });
 
-app.get('/api/showcase', optionalUserAuth, async (req, res, next) => {
+app.get('/api/showcase', optionalUserAuth, async function showcase(req, res, next) {
+    const visibilityAtStart = visibilityRevision;
     try {
         const config = JSON.parse(getSettingValue('plaza_showcase') || '{}');
         const pins = config.pins || [];
@@ -8177,7 +8321,7 @@ app.get('/api/showcase', optionalUserAuth, async (req, res, next) => {
                 SELECT cc.id, cc.name, cc.updated_at, cc.created_at, cc.downloads_count, cc.uploader_user_id,
                        ${manual} AS manual, ${cardPeriodHeatExpr('cc', getRankingPeriodModifier('weekly'))} AS weekly_heat,
                        ${cardHeatOrderExpr('cc')} AS total_heat
-                FROM character_card_catalog cc ${DISCOVERY_JOIN} WHERE ${filteredWhere}
+                FROM visible_card_catalog cc ${DISCOVERY_JOIN} WHERE ${filteredWhere}
             ), selection AS (
                 SELECT * FROM candidates WHERE weekly_heat > 0 OR manual
                 ORDER BY manual DESC, ${heatOrder} LIMIT 24
@@ -8185,6 +8329,7 @@ app.get('/api/showcase', optionalUserAuth, async (req, res, next) => {
             SELECT cc.id, cc.name, cc.updated_at, ${excludeR18 ? '0' : R18_CARD} AS is_r18,
                 (SELECT username FROM users WHERE users.id = cc.uploader_user_id) AS uploader_username
             FROM selection cc ORDER BY ${heatOrder}`, [...pins, ...discovery.params]);
+        if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, showcase, next);
         const cards = rows.map(row => ({ ...row, is_r18: Boolean(row.is_r18), source: pins.includes(row.id) ? 'manual' : 'weekly' }));
         return sendCardListCache(req, res, setCardListCache(key, { cards, activity }, cards.length));
     } catch (err) { next(err); }
@@ -8679,13 +8824,7 @@ app.post('/api/cards/:id/view', optionalUserAuth, requireVisibleCard, (req, res)
     try {
         const { id } = req.params;
         markPerf(req, 'card-view-start', { id });
-        const card = db.prepare('SELECT id, uploader_user_id, review_status FROM character_cards WHERE id = ?').get(id);
-        markPerf(req, 'card-view-db-card', { found: Boolean(card), reviewStatus: card?.review_status || null });
-        if (!card) return res.status(404).json({ error: '卡片不存在' });
-        if (!isPublicCardStatus(card.review_status) && !req.admin && !isModeratorUser(req.user) && !(req.user && card.uploader_user_id === req.user.id)) {
-            return res.status(404).json({ error: '卡片不存在' });
-        }
-
+        const card = res.locals.cardAccess;
         // Skip view count increment for admins and card owners.
         const isOwner = req.user && card.uploader_user_id === req.user.id;
         if (req.admin || isModeratorUser(req.user) || isOwner) {

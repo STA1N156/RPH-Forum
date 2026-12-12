@@ -248,7 +248,7 @@
             overflow: hidden;
         }
     </style>
-    <link rel="stylesheet" href="/modern.css?v=20261203-approval-notes">
+    <link rel="stylesheet" href="/modern.css?v=20261213-card-visibility">
     <link rel="stylesheet" href="/plaza-refresh.css?v=20261203-section-switches-2">
     <link rel="stylesheet" href="/plaza-discovery.css?v=20261203-update-type">
 </head>
@@ -297,7 +297,7 @@
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
                         <span class="header-upload__label">{{ uploadButtonLabel }}</span>
                     </button>
-                    <button v-if="canModerate" @click="contentSection = 'all'; currentTab = 'mine'" class="header-review" aria-label="审核">
+                    <button v-if="canModerate" @click="openMine(false)" class="header-review" aria-label="审核">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.031 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
                         <span>审核</span>
                     </button>
@@ -321,14 +321,21 @@
                                 </div>
                                 <ul v-else class="notice-list">
                                     <li v-for="item in notifications" :key="item.id" class="notice-item" :class="{ 'is-unread': item.unread, 'is-static': !notificationDestination(item) }" @click="openNotification(item)">
-                                        <span v-if="item.type === 'card_approval_note'" class="notice-item__review-icon" aria-hidden="true">
+                                        <span v-if="item.type === 'card_hold'" class="notice-item__review-icon" aria-hidden="true">
+                                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7v6m0 4v-.2"/></svg>
+                                        </span>
+                                        <span v-else-if="item.type === 'card_approval_note'" class="notice-item__review-icon" aria-hidden="true">
                                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><path stroke-linejoin="round" d="M4 4h16v12H9l-5 4z"/><path stroke-linecap="round" stroke-linejoin="round" d="m8 10 2.5 2.5 5-5"/></svg>
                                         </span>
                                         <button v-else type="button" class="notice-item__avatar" :title="item.actor.username">
                                             <user-avatar :user-id="item.actor.id" :name="item.actor.username" :avatar-at="item.actor.avatar_updated_at"></user-avatar>
                                         </button>
                                         <div class="notice-item__body">
-                                            <template v-if="item.type === 'card_approval_note'">
+                                            <template v-if="item.type === 'card_hold'">
+                                                <p class="notice-item__text"><b>「{{ item.target_name }}」已下架</b></p>
+                                                <p class="notice-item__review-note">{{ item.moderation_reason }}</p>
+                                            </template>
+                                            <template v-else-if="item.type === 'card_approval_note'">
                                                 <p class="notice-item__text"><b>「{{ item.target_name }}」已通过审核</b></p>
                                                 <p class="notice-item__review-note">{{ item.approval_note }}</p>
                                             </template>
@@ -359,11 +366,13 @@
                         <!-- Dropdown -->
                         <div v-if="showUserMenu" class="user-menu absolute right-0 top-full mt-2 bg-white z-50 animate-scale-in">
                             <p class="account-role">{{ canModerate ? (isAdmin ? '管理员' : '审核员') : isCertifiedAuthor ? '认证作者' : '玩家' }}</p>
+                            <button v-if="canModerate" @click="openReviewInbox('card-holds')" class="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">下架复核</button>
                             <button v-if="canModerate" @click="openReviewInbox('preview-timeouts')" class="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">开场白超时</button>
                             <button v-if="canModerate" @click="openQuotaInbox" class="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">补档申请审核</button>
-                            <button v-if="canModerate || isCertifiedAuthor" @click="contentSection = 'all'; currentTab = 'mine'; showUserMenu = false" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
+                            <button v-if="canModerate" @click="openMine(false)" class="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">审核队列</button>
+                            <button @click="openMine(true)" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition-colors">
                                 <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
-                                {{ canModerate ? '审核队列' : '我的卡片' }}
+                                我的卡片
                             </button>
                             <button @click="openFavorites" class="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
                                 <span aria-hidden="true">☆</span> 我的收藏
@@ -453,8 +462,8 @@
         <typhon-cup v-if="cupOpen" aria-labelledby="cup-title" tabindex="-1" @leave="cupOpen = false"></typhon-cup>
         <!-- Main Content -->
         <main v-else :inert="Boolean(selectedCard)" :class="{ 'discovery-home': isDiscoveryList, 'author-catalog': currentTab === 'author', 'plaza-home': currentTab === 'all' }" class="site-main flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full">
-            <h1 v-if="currentTab === 'mine'" class="sr-only">{{ canModerate ? '审核队列' : contentSection === 'uitemplates' ? '我的 UI 模板' : '我的卡片' }}</h1>
-            <details ref="archiveInbox" id="archive-inbox" v-if="currentTab === 'mine' && canModerate && contentSection === 'all'" class="quota-inbox" @toggle="$event.currentTarget.open && loadQuotaInbox()">
+            <h1 v-if="currentTab === 'mine'" class="sr-only">{{ isReviewQueue ? '审核队列' : contentSection === 'uitemplates' ? '我的 UI 模板' : '我的卡片' }}</h1>
+            <details ref="archiveInbox" id="archive-inbox" v-if="isReviewQueue && contentSection === 'all'" class="quota-inbox" @toggle="$event.currentTarget.open && loadQuotaInbox()">
                 <summary>补档申请审核</summary>
                 <button type="button" @click="loadQuotaInbox" :disabled="inboxLoading">刷新申请</button>
                 <p v-if="inboxLoading">正在读取…</p>
@@ -470,10 +479,13 @@
                     </form>
                 </article>
             </details>
-            <rejection-history v-if="currentTab === 'mine' && canModerate && contentSection === 'all'"
+            <card-holds v-if="isReviewQueue && contentSection === 'all'"
+                id="card-holds" ref="cardHolds" :key="isAdmin ? 'admin-holds' : 'holds-' + currentUser.id"
+                :auth-headers="moderationAuthHeaders" :format-date="formatDate" @open-card="openCardFromLink"></card-holds>
+            <rejection-history v-if="isReviewQueue && contentSection === 'all'"
                 id="rejection-inbox" ref="rejectionHistory" :key="isAdmin ? 'admin' : currentUser.id" :auth-headers="moderationAuthHeaders"
                 @open-card="openCardFromLink"></rejection-history>
-            <preview-timeouts v-if="currentTab === 'mine' && canModerate && contentSection === 'all'"
+            <preview-timeouts v-if="isReviewQueue && contentSection === 'all'"
                 id="preview-timeouts" ref="previewTimeouts" :key="isAdmin ? 'admin-previews' : 'previews-' + currentUser.id"
                 :auth-headers="moderationAuthHeaders" @open-card="openCardFromLink"></preview-timeouts>
             <!-- Credits Banner (Only in Mine Tab) -->
@@ -604,7 +616,7 @@
             <div class="catalog-navigation">
             <div class="catalog-tabs mb-4 animate-fade-in">
                 <div role="group" aria-label="作品类型" v-active-underline="contentSection" class="flex items-center gap-2 overflow-x-auto no-scrollbar">
-                    <button v-if="currentTab !== 'mine' || canModerate || isCertifiedAuthor" @click="contentSection = 'all'" :aria-pressed="contentSection === 'all'"
+                    <button @click="contentSection = 'all'" :aria-pressed="contentSection === 'all'"
                             class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 flex-shrink-0"
                             :class="contentSection === 'all'
                                 ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-100'
@@ -613,7 +625,7 @@
                         角色卡
                         <span v-if="currentTab !== 'mine' || (contentSection === 'all' && !loading)" class="text-[10px] opacity-70">{{ currentTab === 'mine' ? currentListLength : cardSectionCounts.reviewed }}</span>
                     </button>
-                    <button @click="contentSection = 'uitemplates'" :aria-pressed="contentSection === 'uitemplates'"
+                    <button v-if="!viewingOwnCards || !canModerate" @click="contentSection = 'uitemplates'" :aria-pressed="contentSection === 'uitemplates'"
                             class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 flex-shrink-0"
                             :class="contentSection === 'uitemplates'
                                 ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-100'
@@ -622,14 +634,14 @@
                         UI模板
                         <span v-if="currentTab !== 'mine' || (contentSection === 'uitemplates' && !loading)" class="text-[10px] opacity-80">{{ currentTab === 'mine' ? currentListLength : uiTemplateCardsCount }}</span>
                     </button>
-                    <button v-if="currentTab === 'author' && isSelf(viewingAuthor.id) && cardSectionCounts.unreviewed > 0" @click="contentSection = 'unreviewed'" :aria-pressed="contentSection === 'unreviewed'"
+                    <button v-if="(currentTab === 'author' && isSelf(viewingAuthor.id) && cardSectionCounts.unreviewed > 0) || viewingOwnCards" @click="contentSection = 'unreviewed'" :aria-pressed="contentSection === 'unreviewed'"
                             class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 flex-shrink-0"
                             :class="contentSection === 'unreviewed'
                                 ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-100'
                                 : 'bg-white text-blue-600 border-blue-100 hover:border-blue-300 hover:bg-blue-50'">
                         <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M5.07 19h13.86A2 2 0 0020.66 16L13.73 4a2 2 0 00-3.46 0L3.34 16A2 2 0 005.07 19z"/></svg>
                         无收益区
-                        <span class="text-[10px] opacity-70">{{ cardSectionCounts.unreviewed }}</span>
+                        <span v-if="currentTab !== 'mine' || (contentSection === 'unreviewed' && !loading)" class="text-[10px] opacity-70">{{ currentTab === 'mine' ? currentListLength : cardSectionCounts.unreviewed }}</span>
                     </button>
                 </div>
             </div>
@@ -639,7 +651,8 @@
             </div>
 
             <p v-if="contentSection === 'unreviewed'" class="section-note leading-relaxed">
-                下载不消耗次数；广场不对无收益专区内容和质量负责。
+                <template v-if="currentTab === 'mine'">这些作品不产生收益。取消隐藏或通过复核后，作品仍保留在无收益区。</template>
+                <template v-else>下载不消耗次数。广场不对无收益专区内容和质量负责。</template>
             </p>
 
             <!-- Sort + Tags row -->
@@ -1046,13 +1059,13 @@
                                 <div class="card-actions flex items-center gap-1 flex-shrink-0 ml-1">
 
                                     <!-- Feature Toggle Button (Admin Only) -->
-                                    <button v-if="canModerate && card.review_status === 'pending'"
+                                    <button v-if="canModerate && !isSelf(card.uploader_user_id) && !card.moderation_state && card.review_status === 'pending'"
                                             @click.stop="reviewCard(card, 'approved')"
                                             class="p-1.5 text-green-500 hover:text-green-600 hover:bg-green-50 rounded-lg transition-all flex-shrink-0"
                                             title="通过审核">
                                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
                                     </button>
-                                    <button v-if="canModerate && card.review_status === 'pending'"
+                                    <button v-if="canModerate && !isSelf(card.uploader_user_id) && !card.moderation_state && card.review_status === 'pending'"
                                             @click.stop="reviewCard(card, 'rejected')"
                                             class="p-1.5 text-red-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all flex-shrink-0"
                                             title="拒绝审核">
@@ -1060,7 +1073,7 @@
                                     </button>
 
                                     <!-- Feature Toggle Button (Admin Only) -->
-                                    <button v-if="isAdmin && card.review_status !== 'unreviewed'"
+                                    <button v-if="isAdmin && !isPrivateCard(card) && card.review_status !== 'unreviewed'"
                                             @click.stop="toggleFeatured(card)"
                                             class="p-1.5 rounded-lg transition-all md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 flex-shrink-0"
                                             :class="card.is_featured ? 'text-amber-400 hover:text-amber-500 hover:bg-amber-50' : 'text-gray-300 hover:text-amber-400 hover:bg-amber-50'"
@@ -1087,9 +1100,15 @@
                             </div>
 
                             <p v-if="card.list_copy?.excerpt && !isFrontLocked(card)" class="text-xs sm:text-sm text-gray-500 leading-relaxed break-words line-clamp-2">{{ card.list_copy.excerpt }}</p>
-                            <button v-if="canModerate && card.review_status === 'pending' && card.uploader_user_id"
+                            <button v-if="canModerate && !isSelf(card.uploader_user_id) && !card.moderation_state && card.review_status === 'pending' && card.uploader_user_id"
                                     @click.stop="reviewCard(card, 'approved', true)"
                                     class="self-start rounded-lg px-3 py-1.5 text-sm font-medium text-green-600 bg-green-50">留言通过</button>
+                            <div v-if="(currentTab === 'mine' || isPrivateCard(card)) && isSelf(card.uploader_user_id) && (isPublishedCard(card) || card.author_hidden) && !isFrontLocked(card)" class="card-visibility-row">
+                                <span v-if="card.moderation_state" class="rejection-status" :class="{ 'is-pending': card.moderation_state === 'revised' }">{{ holdLabel(card) }}</span>
+                                <span v-if="card.author_hidden" class="rejection-status">已隐藏</span>
+                                <button type="button" @click.stop="openVisibility(card, card.author_hidden ? 'show' : 'hide')">{{ card.author_hidden ? '取消隐藏' : '隐藏作品' }}</button>
+                                <p v-if="card.moderation_state" class="line-clamp-2">{{ card.moderation_reason }}</p>
+                            </div>
                             <div v-if="card.review_status === 'rejected' && card.rejection_reason" class="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
                                 退回原因：{{ card.rejection_reason }}
                                 <button v-if="currentUser && !currentUser.is_moderator && currentUser.id === card.uploader_user_id" @click.stop="startEditCard(card)" class="resubmit-link">修改后重新送审</button>
@@ -1176,6 +1195,35 @@
                 @click.self="rulesDialog.close()" @keydown.esc.stop>
             <div class="rules-reader-tools"><button type="button" autofocus @click="rulesDialog.close()">关闭</button></div>
             <!-- recommendation-rules-article -->
+        </dialog>
+        <dialog ref="visibilityDialog" class="discovery-dialog visibility-dialog" aria-labelledby="visibility-title"
+                @cancel="visibilityBusy && $event.preventDefault()" @close="visibilityTarget = null">
+            <form v-if="visibilityTarget" class="discovery-dialog-body" @submit.prevent="confirmVisibility">
+                <h2 id="visibility-title">{{ visibilityTarget.title }}</h2>
+                <p class="visibility-name">「{{ visibilityTarget.name }}」</p>
+                <template v-if="visibilityTarget.action === 'hold'">
+                    <p>作者会收到下架原因。作品修改后，需经复核才能恢复。</p>
+                    <label for="hold-reason">下架原因 <small>{{ visibilityReasonLength }} / 500</small></label>
+                    <textarea id="hold-reason" v-model="visibilityReason" rows="4" :aria-invalid="visibilityReasonLength > 500" autofocus required
+                        :disabled="visibilityBusy" placeholder="写清楚哪里有问题，作者需要怎样修改"></textarea>
+                    <p v-if="visibilityReasonLength > 500" role="alert">下架原因不能超过 500 字。</p>
+                </template>
+                <p v-else-if="visibilityTarget.action === 'restore'">
+                    {{ visibilityTarget.moderation_state === 'revised' ? '请确认已查看最新版本，问题已解决。' : '作者还没有修改作品。仅在误下架时撤销。' }}
+                    {{ visibilityTarget.author_hidden ? '作者已隐藏这张卡，解除下架后仍不会公开。' : '确认后，作品会在原分区重新公开。' }}
+                </p>
+                <p v-else-if="visibilityTarget.action === 'hide'">其他玩家将无法查看或下载这张卡。你可以在「我的卡片」里取消隐藏。{{ visibilityTarget.moderation_state ? '隐藏不会影响下架复核。' : '' }}</p>
+                <p v-else-if="!isPublishedCard(visibilityTarget)">取消隐藏不会改变审核状态。作品通过审核后才会公开。</p>
+                <p v-else>{{ visibilityTarget.moderation_state ? '这张卡仍处于下架状态，解除下架后才会公开。' : '作品将在原分区重新公开，其他玩家可以查看和下载。' }}</p>
+                <p v-if="visibilityError" role="alert">{{ visibilityError }}</p>
+                <div class="delete-confirm-actions">
+                    <button type="button" :disabled="visibilityBusy" @click="visibilityDialog.close()">取消</button>
+                    <button type="submit" :class="visibilityTarget.action === 'hold' ? 'delete-confirm-danger' : 'visibility-primary'"
+                            :disabled="visibilityBusy || (visibilityTarget.action === 'hold' && (!visibilityReasonLength || visibilityReasonLength > 500))">
+                        {{ visibilityBusy ? '正在保存…' : visibilityTarget.title }}
+                    </button>
+                </div>
+            </form>
         </dialog>
         <dialog ref="deleteDialog" class="discovery-dialog" aria-labelledby="delete-card-title"
                 @cancel="deleteBusy && $event.preventDefault()" @close="deleteTarget = null">
@@ -1634,7 +1682,7 @@
         </div>
 
         <!-- Edit Card Modal -->
-        <div v-if="showEditModal && editingCard" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+        <div v-if="showEditModal && editingCard" class="card-editor fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
             <div class="modal-panel bg-white rounded-[2rem] w-full max-w-md shadow-2xl transform transition-all flex flex-col max-h-[90vh] overflow-hidden">
                 <div class="modal-head border-b flex justify-between items-center flex-shrink-0">
                     <h3 class="text-xl font-bold text-gray-800 flex items-center">
@@ -1646,6 +1694,14 @@
                     </button>
                 </div>
                 <div class="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex flex-col gap-4">
+                    <div v-if="isPrivateCard(editingCard)" class="reader-visibility is-private">
+                        <template v-if="editingCard.moderation_state">
+                            <strong>{{ holdLabel(editingCard) }}</strong>
+                            <p class="rejection-reason">下架原因：{{ editingCard.moderation_reason }}</p>
+                            <p>修改作品后，审核员会复核新版本。复核前作品不会公开。</p>
+                        </template>
+                        <p v-if="editingCard.author_hidden">这张卡已隐藏。保存后仍会保持隐藏。</p>
+                    </div>
                     <!-- Name -->
                     <div>
                         <label class="block text-sm font-medium text-gray-700 mb-1">名称</label>
@@ -1676,7 +1732,7 @@
                         <p v-else-if="editingCard.review_status === 'rejected' && isLoggedIn && !isAdmin" class="text-sm text-gray-500">从未过审的卡重新送审时需占用 1 个新卡名额。<template v-if="quotaFull">本周名额已满，可在「上传」中查看补档申请。</template></p>
                         <button @click="confirmEditCard" :disabled="!!editFileReading || isEditUploading || !!cardPauseNotice" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-bold transition-all shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
                             <span v-if="isEditUploading" class="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
-                            {{ editFileReading ? '读取中…' : isEditUploading ? '保存中...' : editingCard.review_status === 'rejected' ? '修改并重新送审' : '保存修改' }}
+                            {{ editFileReading ? '读取中…' : isEditUploading ? '保存中...' : editingCard.moderation_state ? '保存修改并等待复核' : editingCard.review_status === 'rejected' ? '修改并重新送审' : '保存修改' }}
                         </button>
                         <button @click="showEditModal = false" :disabled="isEditUploading" class="w-full text-gray-400 text-sm font-bold py-2 hover:text-gray-600 transition-colors">取消</button>
                     </div>
@@ -1698,7 +1754,7 @@
 
         <!-- Character card detail -->
         <transition name="card-reader">
-        <div v-if="selectedCard" ref="cardReader" class="character-detail-overlay fixed inset-0 z-50 flex md:items-center justify-center bg-black/60 md:p-4 md:backdrop-blur-sm"
+        <div v-if="selectedCard" ref="cardReader" :inert="showEditModal" class="character-detail-overlay fixed inset-0 z-50 flex md:items-center justify-center bg-black/60 md:p-4 md:backdrop-blur-sm"
              role="dialog" :aria-label="selectedCard.name" aria-modal="true" @keydown.esc.stop="closeSelectedCard()">
             <div v-if="windowWidth < 768" class="card-mobile-reader">
                 <button type="button" class="reader-back" aria-label="关闭角色卡详情" @click="closeSelectedCard()">
@@ -1725,7 +1781,7 @@
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 3v12m-4-4 4 4 4-4M5 14v5a2 2 0 002 2h10a2 2 0 002-2v-5"></path></svg>
                     {{ isSelectedCardImporting ? '导入中…' : '导入' }}
                 </button>
-                    <button v-if="isAdmin && selectedCard.review_status !== 'unreviewed'" @click.stop="toggleFeatured(selectedCard)" class="w-14 rounded-2xl flex items-center justify-center transition-colors" :class="selectedCard.is_featured ? 'bg-amber-50 text-amber-500' : 'bg-gray-50 text-gray-400'" :title="selectedCard.is_featured ? '取消精选' : '设为精选'">
+                    <button v-if="isAdmin && !isPrivateCard(selectedCard) && selectedCard.review_status !== 'unreviewed'" @click.stop="toggleFeatured(selectedCard)" class="w-14 rounded-2xl flex items-center justify-center transition-colors" :class="selectedCard.is_featured ? 'bg-amber-50 text-amber-500' : 'bg-gray-50 text-gray-400'" :title="selectedCard.is_featured ? '取消精选' : '设为精选'">
                     <svg class="w-6 h-6" viewBox="0 0 24 24" :fill="selectedCard.is_featured ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
                 </button>
                 <button v-if="(isLoggedIn && currentUser && selectedCard.uploader_user_id === currentUser.id) || canModerate" @click="deleteCard(selectedCard)" type="button" aria-label="删除角色卡" class="w-14 bg-red-50 text-red-500 rounded-2xl flex items-center justify-center">
@@ -1775,7 +1831,7 @@
                             <svg class="w-5 h-5 md:w-6 md:h-6 transform transition-transform group-hover:translate-y-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 3v12m-4-4 4 4 4-4M5 14v5a2 2 0 002 2h10a2 2 0 002-2v-5"></path></svg>
                             {{ isSelectedCardImporting ? '导入中…' : '导入' }}
                         </button>
-                    <button v-if="isAdmin && selectedCard.review_status !== 'unreviewed'" @click.stop="toggleFeatured(selectedCard)" class="w-14 rounded-2xl flex items-center justify-center transition-colors" :class="selectedCard.is_featured ? 'bg-amber-50 hover:bg-amber-100 text-amber-500' : 'bg-gray-50 hover:bg-gray-100 text-gray-400'" :title="selectedCard.is_featured ? '取消精选' : '设为精选'">
+                    <button v-if="isAdmin && !isPrivateCard(selectedCard) && selectedCard.review_status !== 'unreviewed'" @click.stop="toggleFeatured(selectedCard)" class="w-14 rounded-2xl flex items-center justify-center transition-colors" :class="selectedCard.is_featured ? 'bg-amber-50 hover:bg-amber-100 text-amber-500' : 'bg-gray-50 hover:bg-gray-100 text-gray-400'" :title="selectedCard.is_featured ? '取消精选' : '设为精选'">
                             <svg class="w-6 h-6" viewBox="0 0 24 24" :fill="selectedCard.is_featured ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
                         </button>
                         <button v-if="(isLoggedIn && currentUser && !currentUser.is_moderator && selectedCard.uploader_user_id === currentUser.id) || isAdmin" @click="startEditCard(selectedCard)" class="w-14 bg-blue-50 hover:bg-blue-100 text-blue-500 rounded-2xl flex items-center justify-center transition-colors" title="编辑">
@@ -2197,8 +2253,8 @@
 
         // API Configuration (local backend)
         const API_BASE = '';  // Same origin
-        const THUMBNAIL_ASSET_VERSION = 'thumb800-v4';
-        const PREVIEW_IMAGE_ASSET_VERSION = 'preview800-v3';
+        const THUMBNAIL_ASSET_VERSION = 'thumb800-v5';
+        const PREVIEW_IMAGE_ASSET_VERSION = 'preview800-v4';
 
         const getCardAssetVersion = (card) => card?.updated_at || card?.created_at || '';
 
@@ -2358,6 +2414,7 @@
             components: { CommentComposer },
             props: {
                 authorId: { type: [Number, String], default: null },
+                readOnly: Boolean,
                 earnsCredits: { type: Boolean, default: true }
             },
             setup() {
@@ -2370,11 +2427,12 @@
                         评论 ({{ commentTotal }})
                         <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
                     </h4>
-                    <comment-composer v-if="!newComment.reply_to_id" v-model="newComment.content" :is-logged-in="isLoggedIn" :earns-credits="earnsCredits" @submit="submitComment" @login="openLogin"></comment-composer>
+                    <p v-if="readOnly" class="reader-comment-closed">作品未公开，暂时无法评论。</p>
+                    <comment-composer v-else-if="!newComment.reply_to_id" v-model="newComment.content" :is-logged-in="isLoggedIn" :earns-credits="earnsCredits" @submit="submitComment" @login="openLogin"></comment-composer>
                     <div v-if="loadingComments" class="flex justify-center py-4">
                         <div class="animate-spin rounded-full h-6 w-6 border-2 border-primary-500 border-t-transparent"></div>
                     </div>
-                    <div v-else-if="comments.length === 0" class="text-center py-8 text-gray-400 text-sm">暂无评论，快来抢沙发吧~</div>
+                    <div v-else-if="comments.length === 0" class="text-center py-8 text-gray-400 text-sm">{{ readOnly ? '暂无评论' : '暂无评论，快来抢沙发吧~' }}</div>
                     <div v-else class="space-y-4">
                         <div v-for="root in commentTree" :key="root.id" class="comment-item">
                             <div class="flex justify-between items-start mb-1">
@@ -2385,10 +2443,10 @@
                                     <span v-if="root.featured_at" class="comment-feature-label">作者精选</span>
                                     <span class="text-[10px] text-gray-400">{{ formatDate(root.created_at) }}</span>
                                 </div>
-                                <button v-if="canDeleteComment(root)" @click="deleteComment(root.id)" class="comment-delete text-xs">删除</button>
+                                <button v-if="!readOnly && canDeleteComment(root)" @click="deleteComment(root.id)" class="comment-delete text-xs">删除</button>
                             </div>
                             <p class="text-gray-600 text-sm leading-relaxed whitespace-pre-wrap mt-1"><span v-if="root.featured_at && root.reply_to_name" class="text-gray-400">回复 {{ root.reply_to_name }}：</span>{{ root.content }}</p>
-                            <div class="flex items-center gap-3 mt-2">
+                            <div v-if="!readOnly" class="flex items-center gap-3 mt-2">
                                 <button @click="likeComment(root)" class="flex items-center gap-1 text-xs transition-all active:scale-95" :class="root.user_liked ? 'text-pink-500' : 'text-gray-400 hover:text-pink-400'">
                                     <svg class="w-4 h-4" :fill="root.user_liked ? 'currentColor' : 'none'" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"></path></svg>
                                     {{ root.likes_count || 0 }}
@@ -2399,7 +2457,7 @@
                                     回复
                                 </button>
                             </div>
-                            <comment-composer v-if="newComment.reply_to_id === root.id" v-model="newComment.content" :is-logged-in="isLoggedIn" :reply-name="newComment.reply_to_name" inline @submit="submitComment" @cancel="cancelReply"></comment-composer>
+                            <comment-composer v-if="!readOnly && newComment.reply_to_id === root.id" v-model="newComment.content" :is-logged-in="isLoggedIn" :reply-name="newComment.reply_to_name" inline @submit="submitComment" @cancel="cancelReply"></comment-composer>
                             <div v-if="root.replies.length > 0" class="mt-3 border-t border-gray-100 pt-3">
                                 <div class="comment-thread space-y-2 pl-3 border-l-2">
                                     <div v-for="reply in (expandedComments.has(root.id) ? root.replies : root.replies.slice(0, 2))" :key="reply.id" class="comment-reply">
@@ -2411,10 +2469,10 @@
                                                 <span v-if="reply.reply_to_name" class="text-[10px] text-gray-400">回复 <span class="font-bold text-primary-500">{{ reply.reply_to_name }}</span></span>
                                                 <span class="text-[10px] text-gray-400">{{ formatDate(reply.created_at) }}</span>
                                             </div>
-                                            <button v-if="canDeleteComment(reply)" @click="deleteComment(reply.id)" class="comment-delete text-xs">删除</button>
+                                            <button v-if="!readOnly && canDeleteComment(reply)" @click="deleteComment(reply.id)" class="comment-delete text-xs">删除</button>
                                         </div>
                                         <p class="text-gray-600 text-sm leading-relaxed whitespace-pre-wrap mt-1">{{ reply.content }}</p>
-                                        <div class="flex items-center gap-3 mt-1.5">
+                                        <div v-if="!readOnly" class="flex items-center gap-3 mt-1.5">
                                             <button @click="likeComment(reply)" class="flex items-center gap-1 text-xs transition-all active:scale-95" :class="reply.user_liked ? 'text-pink-500' : 'text-gray-400 hover:text-pink-400'">
                                                 <svg class="w-3.5 h-3.5" :fill="reply.user_liked ? 'currentColor' : 'none'" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"></path></svg>
                                                 {{ reply.likes_count || 0 }}
@@ -2425,7 +2483,7 @@
                                                 回复
                                             </button>
                                         </div>
-                                        <comment-composer v-if="newComment.reply_to_id === reply.id" v-model="newComment.content" :is-logged-in="isLoggedIn" :reply-name="newComment.reply_to_name" inline @submit="submitComment" @cancel="cancelReply"></comment-composer>
+                                        <comment-composer v-if="!readOnly && newComment.reply_to_id === reply.id" v-model="newComment.content" :is-logged-in="isLoggedIn" :reply-name="newComment.reply_to_name" inline @submit="submitComment" @cancel="cancelReply"></comment-composer>
                                     </div>
                                 </div>
                                 <button v-if="root.replies.length > 2" @click="toggleReplies(root.id)" class="text-xs text-primary-500 font-bold mt-2 flex items-center gap-1 hover:text-primary-600 transition-colors pl-3">
@@ -2445,7 +2503,7 @@
         const FavoriteAction = {
             setup() { return inject('cardDetail'); },
             template: `
-                <button v-if="selectedCard.review_status === 'approved'" type="button" class="favorite-action"
+                <button v-if="selectedCard.review_status === 'approved' && !isPrivateCard(selectedCard)" type="button" class="favorite-action"
                         :aria-pressed="favoriteActive" :aria-label="(favoriteActive ? '取消收藏' : '收藏并接收更新提醒') + '，' + selectedCard.favorite_count + ' 人收藏'"
                         :disabled="favoriteBusy" @click="toggleFavorite">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.3.9-4.55 4.45 1.08 6.28L12 17.37l-5.63 2.96 1.08-6.28L2.9 9.6l6.3-.9z"/></svg>
@@ -2459,7 +2517,7 @@
             props: { mobile: Boolean },
             components: { CommentSection, UserAvatar, FollowButton, FeaturedBadge, WorkCoverCounts, WorkTags },
             setup() {
-                return inject('cardDetail');
+                return { ...inject('cardDetail'), coverExpanded: ref(false) };
             },
             template: `
                 <div class="character-reader-body">
@@ -2486,6 +2544,38 @@
                             <follow-button v-if="!isSelf(selectedCard.uploader_user_id)" :following="Boolean(selectedCard.uploader_followed)" :busy="followBusy" @toggle="toggleFollow(selectedCard.uploader_user_id, selectedCard.uploader_followed)"></follow-button>
                         </div>
                     </div>
+                    <section v-if="!selectedCardDetailLoading && !selectedCardDetailError && (isPublishedCard(selectedCard) || (ownerReviewCard && selectedCard.author_hidden)) && (ownerReviewCard || canModerate)"
+                             class="reader-visibility" :class="{ 'is-private': isPrivateCard(selectedCard) }" aria-label="作品可见性">
+                        <template v-if="selectedCard.moderation_state">
+                            <strong>{{ holdLabel(selectedCard) }}</strong>
+                            <p class="rejection-reason">下架原因：{{ selectedCard.moderation_reason }}</p>
+                            <div class="rejection-attribution">
+                                <span>下架于 {{ formatDate(selectedCard.moderated_at) }}</span>
+                                <span v-if="selectedCard.revised_at">修改于 {{ formatDate(selectedCard.revised_at) }}</span>
+                            </div>
+                            <p v-if="ownerReviewCard && currentUser.is_moderator">审核员账号无法编辑，请联系管理员协助修改。</p>
+                            <p v-else-if="ownerReviewCard">{{ selectedCard.moderation_state === 'revised' ? '作品正在等待复核，暂未公开。' : '请根据下架原因修改作品。保存修改后，审核员会复核新版本。' }}</p>
+                        </template>
+                        <p v-if="selectedCard.author_hidden">{{ ownerReviewCard ? '你已隐藏这张卡。' : '作者已隐藏这张卡。' }}{{ selectedCard.moderation_state ? '解除下架后也不会自动公开。' : '其他玩家看不到这张卡。' }}</p>
+                        <button v-if="mobile && canModerate && !ownerReviewCard && selectedCard.moderation_state && !detailCover.failed"
+                                type="button" class="hold-cover" :aria-expanded="coverExpanded" @click="coverExpanded = !coverExpanded">
+                            <img :key="selectedCard.thumbnail_url" :src="selectedCard.thumbnail_url" alt="当前封面"
+                                 decoding="async" @error="useCoverFallback($event.currentTarget)">
+                            <span>{{ coverExpanded ? '收起封面' : '放大查看当前封面' }}</span>
+                        </button>
+                        <div class="visibility-actions">
+                            <template v-if="ownerReviewCard">
+                                <button v-if="(mobile || selectedCard.moderation_state) && !currentUser.is_moderator" type="button" @click="startEditCard(selectedCard)">修改作品</button>
+                                <button type="button" @click="openVisibility(selectedCard, selectedCard.author_hidden ? 'show' : 'hide')">{{ selectedCard.author_hidden ? '取消隐藏' : '隐藏作品' }}</button>
+                            </template>
+                            <template v-else-if="canModerate">
+                                <button v-if="!selectedCard.moderation_state || selectedCard.moderation_state === 'revised'" type="button"
+                                    @click="openVisibility(selectedCard, 'hold')">{{ selectedCard.moderation_state ? '要求再次修改' : '下架并通知作者' }}</button>
+                                <button v-if="selectedCard.moderation_state" class="visibility-primary" type="button" :disabled="!selectedCard.visibility_version"
+                                    @click="openVisibility(selectedCard, 'restore')">{{ selectedCard.moderation_state === 'revised' ? '复核通过' : '撤销下架' }}</button>
+                            </template>
+                        </div>
+                    </section>
                     <section v-if="ownerReviewCard && (approvalNotes.length || approvalNotesFailed)" class="reader-review-notes" aria-label="审核建议">
                         <header><strong>审核建议</strong><span>仅自己可见</span></header>
                         <p v-if="approvalNotesFailed">暂时无法加载审核建议。<button type="button" @click="approvalNotesRetry++">重试</button></p>
@@ -2564,11 +2654,102 @@
                         </section>
 
                         <section>
-                            <comment-section :author-id="selectedCard.uploader_user_id" :earns-credits="selectedCard.review_status !== 'unreviewed'"></comment-section>
+                            <comment-section :author-id="selectedCard.uploader_user_id" :read-only="isPrivateCard(selectedCard)" :earns-credits="!isPrivateCard(selectedCard) && selectedCard.review_status !== 'unreviewed'"></comment-section>
                         </section>
                     </div>
                 </div>
             `
+        };
+
+        const isPrivateCard = card => Boolean(card?.author_hidden || card?.moderation_state);
+        const isPublishedCard = card => ['approved', 'unreviewed'].includes(card?.review_status);
+        const holdLabel = card => card.moderation_state === 'revised' ? '已修改，待复核' : '已下架，待修改';
+
+        const CardHolds = {
+            props: {
+                authHeaders: { type: Function, required: true },
+                formatDate: { type: Function, required: true }
+            },
+            emits: ['open-card'],
+            setup(props) {
+                const panel = ref(null), report = ref(null), busy = ref(false), error = ref('');
+                const filters = { '': '全部', needs_changes: '待修改', revised: '已修改' };
+                const state = ref(''), page = ref(1);
+                let request;
+                async function load(next = 1, filter = state.value) {
+                    request?.abort();
+                    const controller = request = new AbortController();
+                    state.value = filter;
+                    page.value = next;
+                    busy.value = true;
+                    error.value = '';
+                    report.value = null;
+                    try {
+                        const params = new URLSearchParams({ page: next, limit: 20 });
+                        if (filter) params.set('state', filter);
+                        const res = await fetch(API_BASE + '/api/moderation/card-holds?' + params, {
+                            headers: props.authHeaders(), signal: controller.signal, cache: 'no-store'
+                        });
+                        if (!res.ok) throw Error([401, 403].includes(res.status) ? '请使用审核员账号登录。' : '读取下架记录失败。');
+                        const data = await res.json();
+                        if (controller.signal.aborted) return;
+                        if (next > 1 && !data.rows.length) return load(1);
+                        report.value = data;
+                    } catch (err) {
+                        if (!controller.signal.aborted) error.value = err.name === 'Error' ? err.message : '读取下架记录失败。';
+                    } finally {
+                        if (request === controller) busy.value = false;
+                    }
+                }
+                onUnmounted(() => request?.abort());
+                const refresh = () => {
+                    if (panel.value?.open) return load(page.value);
+                    request?.abort();
+                    report.value = null;
+                };
+                return { panel, report, busy, error, state, page, filters, load, refresh, holdLabel };
+            },
+            template: `
+                <details ref="panel" class="rejection-history card-holds" @toggle="$event.currentTarget.open && refresh()">
+                    <summary>
+                        <svg class="rejection-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9v6m6-6v6"/></svg>
+                        <strong>下架复核</strong>
+                        <span v-if="report" class="rejection-count">{{ state ? filters[state] + ' ' : '' }}{{ report.total }} 张</span>
+                        <svg class="rejection-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 8 5 5 5-5"/></svg>
+                    </summary>
+                    <div class="rejection-toolbar">
+                        <div class="rejection-days" role="group" aria-label="下架状态">
+                            <button v-for="(label, key) in filters" :key="key" type="button"
+                                :aria-pressed="state === key" @click="load(1, key)">{{ label }}</button>
+                        </div>
+                        <button type="button" :disabled="busy" @click="refresh">刷新</button>
+                        <template v-if="report && report.total > report.limit">
+                            <button type="button" :disabled="page <= 1" @click="load(page - 1)">上一页</button>
+                            <span>{{ page }} / {{ Math.ceil(report.total / report.limit) }}</span>
+                            <button type="button" :disabled="page * report.limit >= report.total" @click="load(page + 1)">下一页</button>
+                        </template>
+                    </div>
+                    <p v-if="busy" class="rejection-message" role="status">正在读取下架记录…</p>
+                    <p v-else-if="error" class="rejection-message" role="alert">{{ error }} <button type="button" @click="refresh">重试</button></p>
+                    <p v-else-if="report && !report.total" class="rejection-message" role="status">暂无{{ state ? filters[state] + '的' : '下架' }}作品。</p>
+                    <template v-else-if="report">
+                        <article v-for="row in report.rows" :key="row.id">
+                            <div class="rejection-heading">
+                                <a :href="'/card/' + encodeURIComponent(row.id)" @click.exact.prevent="$emit('open-card', row.id)">{{ row.name || '未命名角色卡' }}</a>
+                                <span class="rejection-status" :class="{ 'is-pending': row.moderation_state === 'revised' }">{{ holdLabel(row) }}</span>
+                            </div>
+                            <div class="rejection-attribution">
+                                <span>{{ row.uploader_name || '未知作者' }}</span>
+                                <span v-if="row.review_status === 'unreviewed'">无收益区</span>
+                                <span v-if="row.author_hidden">作者已隐藏</span>
+                                <span>下架于 {{ formatDate(row.moderated_at) }}</span>
+                                <span v-if="row.revised_at">修改于 {{ formatDate(row.revised_at) }}</span>
+                            </div>
+                            <p class="rejection-reason">{{ row.moderation_reason }}</p>
+                            <button type="button" class="hold-open" @click="$emit('open-card', row.id)">{{ row.moderation_state === 'revised' ? '查看修改并复核' : '查看作品' }} →</button>
+                        </article>
+                    </template>
+                </details>`
         };
 
         const PreviewTimeouts = {
@@ -2811,7 +2992,7 @@
             components: {
                 AuthorUploadRules: authorRules.component,
                 AuthorUploadGate: uploadComponent('/author-upload-gate.js').component,
-                WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, TyphonCup, RejectionHistory, PreviewTimeouts, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
+                WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, TyphonCup, RejectionHistory, PreviewTimeouts, CardHolds, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
             setup() {
                 const defaultAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==';
                 
@@ -3257,6 +3438,15 @@
                 const currentUser = ref(null);
                 const isLoggedIn = computed(() => !!currentUser.value);
                 const canModerate = computed(() => isAdmin.value || Boolean(currentUser.value?.is_moderator));
+                const personalMine = ref(false);
+                const viewingOwnCards = computed(() => currentTab.value === 'mine' && (!canModerate.value || personalMine.value));
+                const isReviewQueue = computed(() => currentTab.value === 'mine' && !viewingOwnCards.value);
+                const openMine = owned => {
+                    showUserMenu.value = false;
+                    personalMine.value = owned && canModerate.value && isLoggedIn.value;
+                    contentSection.value = 'all';
+                    currentTab.value = 'mine';
+                };
                 const isCertifiedAuthor = computed(() => Boolean(currentUser.value?.is_certified_author));
                 const needsCertification = computed(() => isLoggedIn.value && !isCertifiedAuthor.value);
                 const requiresEmailBinding = computed(() => Boolean(currentUser.value?.requires_email_binding));
@@ -3455,6 +3645,7 @@
                         showAdminLogin.value = false;
                         adminLoginForm.password = '';
                         showToast('已进入管理员模式', 'success');
+                        personalMine.value = false;
                         currentTab.value = 'mine';
                         if (contentSection.value === 'uitemplates') fetchUiTemplates();
                         else fetchCards();
@@ -4206,7 +4397,7 @@
                         return (searchQuery.value || selectedTag.value) ? '没有找到匹配的角色卡' : '无收益专区还没有作品';
                     }
                     if (currentTab.value === 'mine' && !searchQuery.value && !selectedTag.value)
-                        return canModerate.value ? '没有待审核的角色卡' : '你还没有上传角色卡';
+                        return isReviewQueue.value ? '没有待审核的角色卡' : '你还没有上传角色卡';
                     return '没有找到匹配的角色卡';
                 });
 
@@ -4222,7 +4413,7 @@
                             : '上传独立的 UI 模板文件后，会显示在这个专属分区。';
                     }
                     if (currentTab.value === 'mine' && !searchQuery.value && !selectedTag.value)
-                        return canModerate.value ? '新的投稿会出现在这里。' : '上传作品后，可以在这里查看状态和审核反馈。';
+                        return isReviewQueue.value ? '新的投稿会出现在这里。' : '上传作品后，可以在这里查看状态和审核反馈。';
                     if (isDiscoveryList.value && (discoveryGenre.value || blockCount.value)) return '可以换个题材，或在「屏蔽设置」里调整偏好。';
                     return '换个关键词试试，或上传您的第一张角色卡！';
                 });
@@ -4345,9 +4536,9 @@
 
                 const fetchCardDetail = async (id, signal) => {
                     const resp = await fetch(API_BASE + '/api/cards/' + encodeURIComponent(id), {
-                        headers: getCardRequestHeaders(), signal
+                        headers: getCardRequestHeaders(), signal, cache: 'no-store'
                     });
-                    if (!resp.ok) throw new Error('完整内容请求失败');
+                    if (!resp.ok) throw Object.assign(new Error('完整内容请求失败'), { status: resp.status });
                     return resp.json();
                 };
 
@@ -4476,6 +4667,7 @@
                     }
                     if (requestedTag) params.set('tag', requestedTag);
                     if (requestedMine) params.set('mine', '1');
+                    if (viewingOwnCards.value) params.set('owned', '1');
                     if (requestedAuthor) params.set('author', String(requestedAuthor));
                     if (isDiscoveryList.value) {
                         applyDiscoveryFilters(params);
@@ -4484,7 +4676,7 @@
                             for (const [key,value] of Object.entries(discoveryHistoryQuery)) params.set(key,value);
                         }
                     }
-                    const queryKey = JSON.stringify(['cards', pageSize, requestedScope, requestedSort, requestedZone, requestedQuery, requestedTag, requestedMine, requestedAuthor, params.get('genre'), params.get('blocked'), params.get('blocked_authors'), params.get('blocked_titles'), params.get('seed')]);
+                    const queryKey = JSON.stringify(['cards', pageSize, requestedScope, requestedSort, requestedZone, requestedQuery, requestedTag, requestedMine, params.get('owned'), requestedAuthor, params.get('genre'), params.get('blocked'), params.get('blocked_authors'), params.get('blocked_titles'), params.get('seed')]);
                     const cached = !force ? getFreshCatalogPage(cardPageCache, queryKey, requestedPage) : null;
                     if (cached) {
                         editionRanked.value = cached.edition || [];
@@ -4510,7 +4702,7 @@
                     pendingCardPage.value = requestedPage;
                     try {
                         const resp = await fetch(API_BASE + '/api/cards?' + params.toString(), {
-                            headers: getCardRequestHeaders(requestedSort === 'following'),
+                            headers: getCardRequestHeaders(viewingOwnCards.value || requestedSort === 'following'),
                             signal: controller.signal
                         });
                         if (!resp.ok) throw new Error('加载失败');
@@ -5043,10 +5235,12 @@
                             history.replaceState(null, '', routePath.value);
                             return;
                         }
-                        previewCard(card);
-                    } catch {
+                        previewCard(card, null, true);
+                    } catch (error) {
                         if (isCurrent() && !controller.signal.aborted) {
-                            showToast('卡片不存在或无权查看', 'error');
+                            if (selectedCard.value?.id === id) closeSelectedCard();
+                            if ([401, 403, 404].includes(error.status)) refreshVisibilityLists();
+                            showToast(error.status === 404 || error.status === 403 ? '卡片不存在或无权查看' : '读取作品失败，请重试。', 'error');
                             history.replaceState(null, '', routePath.value);
                         }
                     } finally {
@@ -5138,7 +5332,7 @@
                     const card = selectedCard.value;
                     favoriteReady = false;
                     favoriteActive.value = false;
-                    favoriteBusy.value = !!(userToken.value && card?.review_status === 'approved');
+                    favoriteBusy.value = !!(userToken.value && card?.review_status === 'approved' && !isPrivateCard(card));
                     if (!favoriteBusy.value) return;
                     try {
                         const data = await favoriteApi('/' + encodeURIComponent(card.id) + '/seen', 'POST', { reviewed_at: card.reviewed_at ?? null });
@@ -5150,7 +5344,7 @@
                     }
                 };
                 watch([() => selectedCard.value?.id, () => selectedCard.value?.reviewed_at,
-                    () => selectedCard.value?.review_status, userToken], refreshFavorite);
+                    () => selectedCard.value?.review_status, () => isPrivateCard(selectedCard.value), userToken], refreshFavorite);
                 watch(userToken, () => {
                     ++shelfRequest;
                     favoritesDialog.value?.close();
@@ -5158,7 +5352,7 @@
                 });
                 const toggleFavorite = async () => {
                     if (!isLoggedIn.value) { userAuthMode.value = 'login'; showUserAuthModal.value = true; return; }
-                    if (favoriteBusy.value || !selectedCard.value) return;
+                    if (favoriteBusy.value || !selectedCard.value || isPrivateCard(selectedCard.value)) return;
                     if (!favoriteReady) { await refreshFavorite(); return; }
                     const request = ++favoriteRequest;
                     favoriteBusy.value = true;
@@ -5458,14 +5652,14 @@
                     finally { requestBusy.value = false; refreshQuota(); }
                 };
                 const rejectionHistory = ref(null);
+                const cardHolds = ref(null);
                 const previewTimeouts = ref(null);
                 const archiveInbox = ref(null);
                 const openReviewInbox = async (type) => {
-                    showUserMenu.value = false;
-                    contentSection.value = 'all';
-                    currentTab.value = 'mine';
+                    openMine(false);
                     await nextTick();
-                    const inbox = type === 'preview-timeouts' ? previewTimeouts.value?.$el
+                    const inbox = type === 'card-holds' ? cardHolds.value?.$el
+                        : type === 'preview-timeouts' ? previewTimeouts.value?.$el
                         : type === 'rejections' ? rejectionHistory.value?.$el : archiveInbox.value;
                     if (inbox) {
                         inbox.open = true;
@@ -5475,7 +5669,7 @@
                 };
                 const openQuotaInbox = () => openReviewInbox('archives');
                 const requestedInbox = new URLSearchParams(location.search).get('review');
-                if (['archives', 'rejections', 'preview-timeouts'].includes(requestedInbox)) {
+                if (['archives', 'rejections', 'preview-timeouts', 'card-holds'].includes(requestedInbox)) {
                     const stop = watch(canModerate, allowed => { if (allowed) { stop(); openReviewInbox(requestedInbox); } });
                 }
                 const quotaInbox = ref([]), inboxError = ref(''), inboxLoading = ref(false);
@@ -5802,7 +5996,7 @@
 
 
                 const toggleFeatured = async (card) => {
-                    if (!isAdmin.value || card?.review_status === 'unreviewed') return;
+                    if (!isAdmin.value || isPrivateCard(card) || card?.review_status === 'unreviewed') return;
                     try {
                         const resp = await fetch(API_BASE + '/api/cards/' + card.id + '/feature', {
                             method: 'PUT',
@@ -5858,7 +6052,7 @@
                 };
 
                 const reviewCard = async (card, status, withNote = false) => {
-                    if (!canModerate.value || !card) return;
+                    if (!canModerate.value || card?.review_status !== 'pending' || card.moderation_state || isSelf(card.uploader_user_id)) return;
                     const decision = await cardReviewDecision(status, card.name, withNote);
                     if (!decision) return;
                     try {
@@ -5882,6 +6076,105 @@
                         showToast(err.message || '审核失败', 'error');
                     }
                 };
+
+                const visibilityDialog = ref(null), visibilityTarget = ref(null), visibilityBusy = ref(false);
+                const visibilityReason = ref(''), visibilityError = ref('');
+                const visibilityReasonLength = computed(() => Array.from(visibilityReason.value.trim()).length);
+                const openVisibility = async (card, action) => {
+                    if (!card || visibilityTarget.value || visibilityBusy.value) return;
+                    if (!isPublishedCard(card) && !(action === 'show' && card.author_hidden)) return;
+                    const isOwner = isSelf(card.uploader_user_id);
+                    if (action === 'hide' || action === 'show') {
+                        if (!isOwner || !userToken.value || Boolean(card.author_hidden) !== (action === 'show')) return;
+                    } else {
+                        if (!canModerate.value || isOwner || selectedCard.value !== card ||
+                            selectedCardDetailLoading.value || selectedCardDetailError.value) return;
+                        if (action === 'hold' && card.moderation_state === 'needs_changes') return;
+                        if (action === 'restore' && !card.moderation_state) return;
+                        if (card.moderation_state && !card.visibility_version) {
+                            showToast('请重新打开作品，查看最新版本。', 'warning');
+                            return;
+                        }
+                    }
+                    const titles = { hide: '隐藏作品', show: '取消隐藏',
+                        hold: card.moderation_state ? '要求再次修改' : '下架并通知作者',
+                        restore: card.moderation_state === 'revised' ? '复核通过' : '撤销下架' };
+                    // Keep the version the reviewer actually saw, even if an update arrives during confirmation.
+                    const { id, name, review_status, author_hidden, moderation_state, visibility_version } = card;
+                    visibilityTarget.value = { id, name, review_status, author_hidden, moderation_state, visibility_version, action, title: titles[action] };
+                    visibilityReason.value = visibilityError.value = '';
+                    await nextTick();
+                    if (visibilityTarget.value) visibilityDialog.value.showModal();
+                };
+
+                const refreshVisibilityLists = () => {
+                    cardPageCache.clear();
+                    front.refresh();
+                    cardHolds.value?.refresh();
+                    if (contentSection.value !== 'uitemplates') fetchCards({ page: currentPage.value, force: true });
+                };
+
+                const confirmVisibility = async () => {
+                    const target = visibilityTarget.value;
+                    if (!target || visibilityBusy.value) return;
+                    const { id, action, visibility_version, moderation_state } = target;
+                    const authorAction = action === 'hide' || action === 'show';
+                    const reason = visibilityReason.value.trim();
+                    if (action === 'hold' && (!reason || visibilityReasonLength.value > 500)) return;
+                    const path = (authorAction ? '/api/cards/' : '/api/moderation/cards/') + encodeURIComponent(id)
+                        + (authorAction ? '/visibility' : '/hold');
+                    const body = authorAction ? { hidden: action === 'hide' } : { action };
+                    if (action === 'hold') body.reason = reason;
+                    if (!authorAction && moderation_state) body.visibility_version = visibility_version;
+                    visibilityBusy.value = true;
+                    visibilityError.value = '';
+                    try {
+                        const response = await fetch(API_BASE + path, {
+                            method: 'PUT', headers: authorAction ? userAuthHeaders() : moderationAuthHeaders(), body: JSON.stringify(body)
+                        });
+                        const data = await response.json().catch(() => ({}));
+                        if (target !== visibilityTarget.value) return;
+                        if (response.status === 409 || response.status === 404) {
+                            visibilityDialog.value.close();
+                            refreshVisibilityLists();
+                            if (selectedCard.value?.id === id) {
+                                if (response.status === 404) closeSelectedCard();
+                                else openCardFromLink(id);
+                            }
+                            showToast(response.status === 404 ? '作品不存在或已无法查看。' : '作品状态有变化，请查看最新版本后再操作。', 'warning');
+                            return;
+                        }
+                        if (!response.ok || !data.card) throw Error(data.error || '操作失败，请重试。');
+                        const card = data.card;
+                        if (selectedCard.value?.id === id) Object.assign(selectedCard.value, card);
+                        if (currentTab.value === 'mine') {
+                            const mine = cards.value.find(item => item.id === id);
+                            if (mine) Object.assign(mine, card);
+                        } else if (isPrivateCard(card)) {
+                            cards.value = cards.value.filter(item => item.id !== id);
+                        }
+                        visibilityDialog.value.close();
+                        refreshVisibilityLists();
+                        const message = {
+                            hide: '作品已隐藏。',
+                            show: card.moderation_state ? '已取消隐藏，作品仍未解除下架。'
+                                : !isPublishedCard(card) ? '已取消隐藏，作品通过审核后才会公开。' : '已取消隐藏，作品已公开。',
+                            hold: '已通知作者修改，作品暂不公开。',
+                            restore: card.author_hidden ? '已解除下架，作品仍由作者隐藏。' : '已解除下架，作品已在原分区公开。'
+                        };
+                        showToast(message[action], 'success');
+                    } catch (error) {
+                        if (target === visibilityTarget.value) visibilityError.value = error.name === 'Error' ? error.message : '保存失败，请重试。';
+                    } finally {
+                        visibilityBusy.value = false;
+                    }
+                };
+                watch([userToken, isAdmin, () => currentUser.value?.id], ([token, admin, id], [oldToken, oldAdmin, oldId]) => {
+                    if (token === oldToken && admin === oldAdmin && !oldId) return;
+                    visibilityTarget.value = null;
+                    visibilityDialog.value?.close();
+                    if (selectedCard.value) closeSelectedCard();
+                });
 
                 const deleteDialog = ref(null), deleteTarget = ref(null), deleteBusy = ref(false), deleteError = ref('');
                 const deleteCard = async (card) => {
@@ -5919,8 +6212,8 @@
                         deleteDialog.value.close();
                         if (selectedCard.value?.id === card.id) closeSelectedCard();
                         showToast('删除成功', 'success');
-                        front.refresh();
-                        fetchCards();
+                        refreshVisibilityLists();
+                        if (card.moderation_state) loadNotifications();
                         refreshUserCredits();
                     } catch (err) {
                         deleteError.value = err.message || '删除失败，请重试';
@@ -6022,7 +6315,7 @@
                     };
                 };
 
-                const previewCard = async (card, source) => {
+                const previewCard = async (card, source, verified = false) => {
                     if (!canBrowseR18.value && isR18Card(card)) return;
                     discoveryHistory.open(card);
                     personalityExpanded.value = false;
@@ -6036,11 +6329,12 @@
                     detailCover.tile = tile?.complete && tile.naturalWidth && !tile.dataset.fallback ? tile.currentSrc : '';
                     detailCover.failed = false;
 
-                    const lightweightPreview = buildPreviewCardModel(card);
+                    // A cached listing is not proof that this viewer still has access.
+                    const lightweightPreview = buildPreviewCardModel(verified ? card : { ...card, data: undefined, _display: undefined });
                     selectedCard.value = lightweightPreview;
                     selectedCardDetailError.value = '';
                     selectedCardDetailCardId.value = card.id;
-                    selectedCardDetailLoading.value = !card._display?.detail_ready && !card.data;
+                    selectedCardDetailLoading.value = !verified;
 
                     fetchComments(card.id);
 
@@ -6061,28 +6355,28 @@
                         }
                     }
 
-                    if (!card._display?.detail_ready && !card.data) {
+                    if (!verified) {
                         const controller = new AbortController();
                         detailRequest = controller;
                         try {
                             const fullCard = await fetchCardDetail(card.id, controller.signal);
                             if (requestId !== previewOpenRequestId) return;
-                            const listCard = cards.value.find(c => c.id === card.id);
-                            const merged = {
-                                ...(listCard || card),
-                                ...fullCard,
-                                thumbnail_url: buildCardAssetUrl(card.id, 'thumbnail', getCardAssetVersion(fullCard) || getCardAssetVersion(card)),
-                                preview_image_url: buildCardAssetUrl(card.id, 'preview-image', getCardAssetVersion(fullCard) || getCardAssetVersion(card)),
-                                avatar_url: API_BASE + '/api/cards/' + card.id + '/avatar'
-                            };
-                            parseCreatorNotes(merged);
-                            if (listCard) Object.assign(listCard, merged);
-                            Object.assign(card, merged);
-                            if (selectedCard.value && selectedCard.value.id === card.id) {
-                                selectedCard.value = buildPreviewCardModel(merged, fullCard.data);
+                            if (selectedCard.value?.id !== card.id) return;
+                            if (!canBrowseR18.value && isR18Card(fullCard)) {
+                                closeSelectedCard();
+                                showR18Disclaimer();
+                                return;
                             }
+                            // Keep raw data, review reasons and visibility versions out of shared list caches.
+                            selectedCard.value = buildPreviewCardModel(prepareCard(fullCard));
                         } catch (e) {
-                            if (controller.signal.aborted) return;
+                            if (controller.signal.aborted || requestId !== previewOpenRequestId) return;
+                            if ([401, 403, 404].includes(e.status)) {
+                                closeSelectedCard();
+                                refreshVisibilityLists();
+                                showToast('卡片不存在或无权查看。', 'error');
+                                return;
+                            }
                             console.error('Load card data error:', e);
                             if (requestId === previewOpenRequestId && selectedCard.value && selectedCard.value.id === card.id) {
                                 selectedCardDetailError.value = '完整内容加载失败，刷新或稍后再试一下。';
@@ -6110,7 +6404,7 @@
                 });
 
                 const canDownloadSelectedCard = computed(() =>
-                    Boolean(selectedCard.value) && !selectedCardDetailLoading.value && !preparingCardIds.has(selectedCard.value.id)
+                    Boolean(selectedCard.value) && !selectedCardDetailLoading.value && !selectedCardDetailError.value && !preparingCardIds.has(selectedCard.value.id)
                 );
 
                 const canImportSelectedCard = computed(() => canDownloadSelectedCard.value && !cardTransferProgress.cardId);
@@ -6312,6 +6606,7 @@
                 }, { flush: 'post' });
 
                 const submitComment = async () => {
+                    if (isPrivateCard(selectedCard.value)) return;
                     if (!isLoggedIn.value) {
                         showUserAuthModal.value = true;
                         showToast('请先登录后再评论', 'warning');
@@ -6933,7 +7228,7 @@
                 }, { flush: 'sync' });
                 watch(() => currentUser.value?.id, (id, previous) => {
                     if (!previous || id === previous) return;
-                    if (currentTab.value === 'mine' && !canModerate.value && (!id || (!isCertifiedAuthor.value && contentSection.value !== 'uitemplates'))) currentTab.value = 'all';
+                    if (currentTab.value === 'mine') currentTab.value = 'all';
                     showEditModal.value = false;
                     editingCard.value = null;
                     if (contentSection.value !== 'uitemplates') {
@@ -6970,6 +7265,9 @@
                         data: card.data,
                         full_data: card.data,
                         review_status: card.review_status,
+                        moderation_state: card.moderation_state,
+                        moderation_reason: card.moderation_reason,
+                        author_hidden: card.author_hidden,
                         reupload_replace: false
                     };
                     showEditModal.value = true;
@@ -7044,28 +7342,18 @@
                             parseCreatorNotes(updatedCard);
                             updatedCard.ui_template_count = Number(updatedCard.ui_template_count || 0);
                             updatedCard.has_ui_templates = isUiTemplateCard(updatedCard);
-                            const idx = cards.value.findIndex(c => c.id === editingCard.value.id);
-                            if (idx !== -1) {
-                                updatedCard = { ...cards.value[idx], ...updatedCard };
-                                parseCreatorNotes(updatedCard);
-                                updatedCard.ui_template_count = Number(updatedCard.ui_template_count || 0);
-                                updatedCard.has_ui_templates = isUiTemplateCard(updatedCard);
-                                cards.value[idx] = updatedCard;
-                            } else {
-                                cards.value.unshift(updatedCard);
-                            }
                         }
-                        showToast(updatedCard?.review_status === 'pending' ? '修改已保存，等待审核。' : '修改成功', 'success');
+                        const message = updatedCard?.moderation_state === 'revised' ? '修改已保存，等待复核。'
+                            : updatedCard?.moderation_state === 'needs_changes' ? '作品仍待修改，请根据下架原因修改内容。'
+                            : updatedCard?.review_status === 'pending' ? '修改已保存，等待审核。'
+                            : updatedCard?.author_hidden ? '修改已保存，作品仍处于隐藏状态。' : '修改成功';
+                        showToast(message, 'success');
                         showEditModal.value = false;
                         editingCard.value = null;
-                        if (updatedCard && selectedCard.value && selectedCard.value.id === updatedCard.id) {
-                            const refreshedDetail = buildPreviewCardModel({ ...selectedCard.value, ...updatedCard }, updatedCard.data);
-                            selectedCard.value = refreshedDetail;
-                            preparePreviewAsset(refreshedDetail).catch((error) => {
-                                console.error('Refresh preview asset error:', error);
-                            });
+                        if (updatedCard && selectedCard.value?.id === updatedCard.id) {
+                            selectedCard.value = buildPreviewCardModel({ ...selectedCard.value, ...updatedCard }, updatedCard.data);
                         }
-                        fetchCards();
+                        refreshVisibilityLists();
                     } catch (err) {
                         if (token && token !== userToken.value) return;
                         showToast('修改失败: ' + err.message, 'error');
@@ -7124,6 +7412,7 @@
                 };
                 const opensComments = item => item.type === 'reply' && Boolean(item.card_id || item.template_id);
                 const notificationDestination = item => {
+                    if (item.type === 'card_hold') return item.card_id ? '查看下架原因和作品详情' : '';
                     if (item.type === 'card_approval_note') return item.card_id ? '查看卡内审核建议' : '';
                     if (opensComments(item)) return '查看评论';
                     return item.actor?.id ? '进入 ' + item.actor.username + ' 的主页' : '';
@@ -7143,7 +7432,7 @@
                 const openNotification = async (item) => {
                     if (!notificationDestination(item)) return;
                     showNotifications.value = false;
-                    if (item.type === 'card_approval_note') return openCardFromLink(item.card_id);
+                    if (item.type === 'card_approval_note' || item.type === 'card_hold') return openCardFromLink(item.card_id);
                     if (!opensComments(item)) {
                         if (item.actor?.id) openAuthor(item.actor.id);
                         return;
@@ -7178,7 +7467,7 @@
                     if (currentTab.value !== 'author') return [];
                     const covers = new Map();
                     pagedCards.value
-                        .filter(card => card.uploader_user_id === viewingAuthor.value?.id && card.thumbnail_url)
+                        .filter(card => card.uploader_user_id === viewingAuthor.value?.id && !isPrivateCard(card) && card.thumbnail_url)
                         .sort((a, b) => isR18Card(a) - isR18Card(b))
                         .forEach((card) => {
                             const url = sizedThumbnailUrl(card.thumbnail_url, 480);
@@ -7363,10 +7652,9 @@
                     if (contentSection.value === 'uitemplates') fetchUiTemplates({ page: 1 });
                     else fetchCards({ page: 1 });
                 });
-                watch(currentTab, (tab) => {
-                    // The unreviewed section is open only on your own author page and "following" only in the plaza;
-                    // the section and sort watchers reload the list.
-                    if (tab !== 'author' && contentSection.value === 'unreviewed') {
+                watch([currentTab, personalMine], ([tab]) => {
+                    // Leaving the owner's catalog must not expose its private unreviewed tab.
+                    if (tab !== 'author' && !viewingOwnCards.value && contentSection.value === 'unreviewed') {
                         contentSection.value = 'all';
                         return;
                     }
@@ -7736,8 +8024,9 @@
 
                 provide('cardDetail', {
                     favoriteActive, favoriteBusy, toggleFavorite, ownerReviewCard, approvalNotes, approvalNotesFailed,
+                    canModerate, currentUser, startEditCard, isPublishedCard, isPrivateCard, holdLabel, openVisibility,
                     approvalNotesRetry, showEarlierNotes, formatDate,
-                    selectedCard, detailCover, personalityExpanded, selectedCardDetailLoading, selectedCardDetailError,
+                    selectedCard, detailCover, useCoverFallback, personalityExpanded, selectedCardDetailLoading, selectedCardDetailError,
                     renderMarkdown, renderUiTemplatePreview, openAuthor, isSelf, followBusy, toggleFollow, authorHueStyle
                 });
                 provide('commentSection', {
@@ -7764,7 +8053,7 @@
                     customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
                     cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, toggleSortMenu, closeSortMenu, selectDiscoveryGenre, onSortMenuKey, homeSorts, selectHomeSort, popularSorts, isPopularSort, isRankedList, lastPopularSort, openCatalogSort, showPicksLayout, feedToolbar, editionRanked, front, randomTitle, randomFooter, randomBatchDisabled, randomBatchLabel, changeRandomBatch, arrivalRail, arrivalNav, arrivalImage, frontCover, isFrontLocked, openFrontCard, firstPublishedAt: DiscoveryFront.firstPublishedAt, arrivalDate, updateTime, shelfDateTime, releaseDates,
                     openFavorites, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
-                    plazaActivity, openCardFromLink, latestLabel, submissionQuota, quotaFull, cardPauseNotice, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, openReviewInbox, archiveInbox, rejectionHistory, previewTimeouts, moderationAuthHeaders,
+                    plazaActivity, openCardFromLink, latestLabel, submissionQuota, quotaFull, cardPauseNotice, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, openReviewInbox, archiveInbox, rejectionHistory, previewTimeouts, cardHolds, moderationAuthHeaders,
                     requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
                     viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl, buildCardAssetUrl,
                     notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
@@ -7777,6 +8066,8 @@
                     selectedTemplate, selectedTemplateLoading, selectedTemplatePreviewItems, openTemplateDetail, closeTemplateDetail,
                     handleFileSelect, handleTemplateFileSelect, confirmUpload, confirmTemplateUpload, handleUploadClick,
                     downloadTemplate, reviewTemplate, deleteTemplate, toggleTemplateFeatured, formatFileSize, isTemplateOwnedByCurrentUser, canViewTemplateDownloads, computeTemplateHeat,
+                    isPublishedCard, isPrivateCard, holdLabel, formatDate, openVisibility, confirmVisibility,
+                    visibilityDialog, visibilityTarget, visibilityBusy, visibilityReason, visibilityReasonLength, visibilityError,
                     selectedCard, previewCard, downloadCard, deleteCard, deleteDialog, deleteTarget, deleteBusy, deleteError, confirmDeleteCard, toggleFeatured, reviewCard, markCardThumbnailLoaded, markCardThumbnailError,
                     rphubImportOrigin, preparingCardIds, isSelectedCardImporting, cardTransferPercent, cardTransferLabel,
                     previewOpening, previewCancel, cancelPreviewLoad, closeSelectedCard,
@@ -7784,7 +8075,7 @@
                     isUiTemplateCard, uiTemplateCardsCount, emptyStateTitle, emptyStateDescription, emptyStateActionLabel, showEmptyStateAction, uploadButtonLabel,
                     formatTemplateVariableBadge,
                     windowWidth,
-                    isAdmin, canModerate, handleLogoClick, handleAdminLogout, renderMarkdown, renderAnnouncementMarkdown, rulesDialog, openRecommendationRules, onAnnouncementLink, renderUiTemplatePreview,
+                    isAdmin, canModerate, openMine, viewingOwnCards, isReviewQueue, handleLogoClick, handleAdminLogout, renderMarkdown, renderAnnouncementMarkdown, rulesDialog, openRecommendationRules, onAnnouncementLink, renderUiTemplatePreview,
                     showAdminLogin, adminLoginForm, adminLoginError, handleAdminLogin,
                     downloadCredits, computeHeat, shelfHeat,
                     showHeatEditModal, editingHeatCard, editingHeatType, heatEditForm, openHeatEdit, submitHeatEdit,

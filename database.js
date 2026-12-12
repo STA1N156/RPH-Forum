@@ -889,6 +889,30 @@ function initDatabase() {
         console.warn('[DB] Failed to build card catalog:', e.message);
     }
 
+    // An entry exists only while at least one independent visibility restriction is active.
+    // Reference the original card, since catalog rows are replaced on every metadata update.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS card_visibility (
+            card_id TEXT PRIMARY KEY REFERENCES character_cards(id) ON DELETE CASCADE,
+            author_hidden INTEGER NOT NULL DEFAULT 0 CHECK (author_hidden IN (0, 1)),
+            moderation_state TEXT CHECK (moderation_state IN ('needs_changes', 'revised')),
+            moderation_reason TEXT,
+            moderated_at TEXT,
+            revised_at TEXT,
+            visibility_version TEXT,
+            CHECK (author_hidden = 1 OR moderation_state IS NOT NULL),
+            CHECK (moderation_state IS NULL OR (moderation_reason IS NOT NULL AND visibility_version IS NOT NULL))
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS idx_card_visibility_queue
+            ON card_visibility(moderation_state, moderated_at DESC);
+        CREATE VIEW IF NOT EXISTS visible_card_catalog AS
+            SELECT c.* FROM character_card_catalog c
+            WHERE NOT EXISTS (SELECT 1 FROM card_visibility v WHERE v.card_id = c.id);
+        CREATE VIEW IF NOT EXISTS visible_character_cards AS
+            SELECT c.* FROM character_cards c
+            WHERE NOT EXISTS (SELECT 1 FROM card_visibility v WHERE v.card_id = c.id);
+    `);
+
     db.exec(`
         CREATE TABLE IF NOT EXISTS submission_pauses (
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

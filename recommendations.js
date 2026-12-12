@@ -159,7 +159,7 @@ function loadCatalog(db, heatExpression, now) {
     const hot = new Set(
         db
             .prepare(
-                `SELECT cc.id, ${heatExpression} AS heat FROM character_card_catalog cc
+                `SELECT cc.id, ${heatExpression} AS heat FROM visible_card_catalog cc
         WHERE cc.review_status='approved' ORDER BY heat DESC,cc.id LIMIT 48`
             )
             .all()
@@ -185,7 +185,7 @@ function loadCatalog(db, heatExpression, now) {
           SELECT *,LAG(first_at) OVER (PARTITION BY author_id ORDER BY first_at,idx) AS previous_at FROM recommendation_publications
         )
         SELECT cc.id,cc.creator_notes,${catalogGenreSql} AS genre,h.idx,h.author_id,h.first_at,h.previous_at
-        FROM history h JOIN character_card_catalog cc ON cc.id=h.card_id
+        FROM history h JOIN visible_card_catalog cc ON cc.id=h.card_id
         LEFT JOIN card_discovery cd ON cd.card_id=cc.id WHERE cc.review_status='approved'`
         )
         .all();

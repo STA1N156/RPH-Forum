@@ -233,6 +233,43 @@ test('an edit awaiting preview cannot overwrite an intervening review', async t 
     assert.equal(detail.review_status, 'approved');
 });
 
+test('a held edit that finishes after a reviewer restores the previous version cannot go live', async t => {
+    const { request, author, moderator, approve, previewStarted } = await startForum(t, { slowPreview: true });
+    const [card] = await request('POST', '/api/cards', author.token, newCard('海岸'));
+    await approve(card.id);
+    const hold = '/api/moderation/cards/' + card.id + '/hold';
+    const { card: held } = await request('PUT', hold, moderator.token, { action: 'hold', reason: '请调整开场白' });
+    const draft = newCard('未经复核的修改');
+    draft.data.first_mes = 'slow preview fixture';
+    draft.data.extensions.regex_scripts = [{ findRegex: 'fixture', replaceString: 'rendered' }];
+    const edit = request('PUT', '/api/cards/' + card.id, author.token, draft, 409);
+    await waitForSlowPreview(previewStarted);
+    await request('PUT', hold, moderator.token, { action: 'restore', visibility_version: held.visibility_version });
+    await edit;
+    const detail = await request('GET', '/api/cards/' + card.id);
+    assert.equal(detail.name, card.name);
+    assert.equal(detail.moderation_state, null);
+});
+
+test('visibility survives restart and a moderator can find but not review their own old cards', async t => {
+    const { db, request, author, moderator, approve, restart } = await startForum(t);
+    const [card] = await request('POST', '/api/cards', author.token, newCard('群岛'));
+    await approve(card.id);
+    const hold = '/api/moderation/cards/' + card.id + '/hold';
+    await request('PUT', hold, moderator.token, { action: 'hold', reason: '封面需要调整' });
+    await request('PUT', '/api/cards/' + card.id + '/visibility', author.token, { hidden: true });
+    db.prepare('UPDATE users SET is_moderator = 1, is_certified_author = 0 WHERE id = ?').run(author.id);
+    await restart();
+    const login = await request('POST', '/api/user/login', null, { username: 'author', password: 'fixture-password' });
+    assert.deepEqual(await request('GET', '/api/cards?mine=1', login.token), []);
+    const [own] = await request('GET', '/api/cards?mine=1&owned=1', login.token);
+    assert.equal(own.id, card.id);
+    assert.equal(own.moderation_state, 'needs_changes');
+    assert.equal(own.author_hidden, 1);
+    await request('PUT', hold, login.token, { action: 'restore', visibility_version: own.visibility_version }, 403);
+    await request('GET', '/api/cards/' + card.id, null, undefined, 404);
+});
+
 test('a pending detail read cannot publish a hidden card or overwrite a newer opening', async t => {
     const { db, request, previewStarted } = await startForum(t, { slowPreview: true });
     db.prepare(`INSERT INTO character_cards (id, name, data, review_status, reviewed_at)
