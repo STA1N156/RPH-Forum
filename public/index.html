@@ -2,6 +2,20 @@
 <html lang="zh-CN" data-card-material="cut">
 <head>
     <meta charset="UTF-8">
+    <script>
+        // Fetch the session in parallel with the CSS, Vue and templates. Keep the
+        // existing authorization checks before showing personalized content.
+        let firstSession = (() => {
+            const admin = fetch('/api/auth/me', { cache: 'no-store' }).catch(() => null);
+            let token;
+            try { token = localStorage.getItem('user_token'); } catch {}
+            const readUser = value => fetch('/api/user/me', {
+                cache: 'no-store', headers: { Authorization: 'Bearer ' + value }
+            });
+            const user = token && readUser(token).catch(() => null);
+            return { admin, user: value => value === token ? user : readUser(value) };
+        })();
+    </script>
     <script src="/theme.js?v=20261011-dark"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <!-- Disable HTML caching so clients always receive the latest UI logic. -->
@@ -806,7 +820,7 @@
                             <div class="update-cover">
                                 <span v-if="isFrontLocked(card)">R18</span>
                                 <img v-else :src="frontCover(card, 240) || defaultAvatar"
-                                     :srcset="card.thumbnail_url?.includes('/thumbnail?') ? frontCover(card, 240) + ' 240w, ' + frontCover(card, 480) + ' 480w' : null"
+                                     :srcset="card.thumbnail_url?.includes('/thumbnail?') ? frontCover(card, 240) + ' 240w, ' + frontCover(card, 352) + ' 352w, ' + frontCover(card, 480) + ' 480w' : null"
                                      sizes="auto, (max-width: 700px) clamp(104px, 32.3vw, 142px), clamp(116px, 11.3vw, 160px)" alt="" loading="lazy" decoding="async"
                                      @error.once="$event.target.removeAttribute('srcset'); $event.target.src = defaultAvatar">
                             </div>
@@ -3332,8 +3346,8 @@
                 // Check existing token on load
                 const checkAdminToken = async () => {
                     try {
-                        const resp = await fetch(API_BASE + '/api/auth/me', { cache: 'no-store' });
-                        if (resp.ok) {
+                        const resp = await firstSession.admin;
+                        if (resp?.ok) {
                             isAdmin.value = true;
                         } else {
                             isAdmin.value = false;
@@ -3393,11 +3407,8 @@
                     const token = userToken.value;
                     if (!token) return;
                     try {
-                        const resp = await fetch(API_BASE + '/api/user/me', {
-                            cache: 'no-store',
-                            headers: { 'Authorization': 'Bearer ' + token }
-                        });
-                        if (token !== userToken.value) return;
+                        const resp = await firstSession.user(token);
+                        if (!resp || token !== userToken.value) return;
                         if (resp.ok) {
                             const data = await resp.json();
                             if (token !== userToken.value) return;
@@ -3944,7 +3955,6 @@
                     const nextTurnstileSiteKey = String(settings.turnstile_site_key || '').trim();
                     const turnstileKeyChanged = nextTurnstileSiteKey !== turnstileSiteKey.value;
                     turnstileSiteKey.value = nextTurnstileSiteKey;
-                    if (nextTurnstileSiteKey) loadTurnstileScript().catch(() => {});
                     if (turnstileKeyChanged && (showEmailBindModal.value || (showUserAuthModal.value && userAuthMode.value !== 'login'))) {
                         resetTurnstile();
                     }
@@ -7382,16 +7392,17 @@
                 const isFrontLocked = card => isR18Card(card) && !r18Confirmed.value;
                 const arrivalImage = (card, cover) => isFrontLocked(card) ? null : {
                     fetchpriority: cover?.ahead ? 'low' : null,
-                    srcset: !cover?.compact && card.thumbnail_url?.includes('/thumbnail?') ? sizedThumbnailUrl(card.thumbnail_url, 480) + ' 2x' : null,
+                    srcset: !cover?.compact && card.thumbnail_url?.includes('/thumbnail?') ? sizedThumbnailUrl(card.thumbnail_url, 352) + ' 2x, ' + sizedThumbnailUrl(card.thumbnail_url, 480) + ' 3x' : null,
                     src: sizedThumbnailUrl(card.thumbnail_url, 240) || defaultAvatar
                 };
+                const restoringUser = ref(Boolean(userToken.value));
                 const front = DiscoveryFront.use({
                     arrivalImage,
                     compactArrivals: computed(() => windowWidth.value <= 767),
                     total: cardCatalogTotal,
                     ranked: editionRanked, seed: discoverySeed,
                     scope: viewerScope,
-                    query: computed(() => showPicksLayout.value
+                    query: computed(() => !restoringUser.value && showPicksLayout.value
                         ? applyDiscoveryFilters(new URLSearchParams({ zone: 'reviewed', view: 'list' })).toString() : ''),
                     canRead: card => canBrowseR18.value || !isR18Card(card),
                     async readPage(filters, options, signal) {
@@ -7549,6 +7560,11 @@
                     } catch {}
                 };
 
+                watch(isAdmin, enabled => {
+                    if (enabled) fetchVisits();
+                    else totalVisits.value = 0;
+                });
+
                 const handleWindowMessage = (event) => {
                     const data = event.data || {};
                     if (window.parent !== window && event.source === window.parent) {
@@ -7582,12 +7598,13 @@
                     loadPublicSettings();
                     // A shared address opens once the session is known, so permissions and the R18 choice are the visitor's own.
                     Promise.allSettled([checkAdminToken(), checkUserToken()]).then(async () => {
+                        firstSession = null;
+                        restoringUser.value = false;
                         await applyLocationRoute();
                         if (!cupOpen.value && currentTab.value === 'all') fetchCards({ page: 1 });
                     });
                     window.addEventListener('popstate', applyLocationRoute);
                     trackVisit();
-                    fetchVisits();
                     announcementPollTimer = setInterval(loadPublicSettings, 30000);
                     window.addEventListener('resize', handleWindowResize);
                     authorMotionPreference.addEventListener?.('change', syncAuthorMotion);

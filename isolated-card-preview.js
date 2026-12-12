@@ -10,6 +10,12 @@ const MAX_WAITING = 4;
 const waiting = [];
 const children = new Set();
 let active = 0;
+const counters = { started: 0, timeouts: 0, skipped: 0, busy: 0, unavailable: 0 };
+const recent = [];
+
+function previewDiagnostics() {
+    return { ...counters, active, waiting: waiting.length, timeoutMs: TIMEOUT_MS, recent: recent.slice() };
+}
 
 class PreviewBusyError extends Error {
     constructor() {
@@ -32,13 +38,26 @@ if (require.main === module && process.send) {
     });
 }
 
-function skipOpening(id, reason) {
-    console.warn('[CardDetailPreview] skipped opening', { id, reason });
+function skipOpening(context, reason) {
+    counters.skipped++;
+    if (reason === 'timeout') counters.timeouts++;
+    // Only record the authenticated submitter on a write. A reader who triggered
+    // backfill is neither the author nor evidence of a bad upload.
+    const event = {
+        at: new Date().toISOString(), cardId: context.id, operation: context.operation,
+        actorType: context.actorType, actorId: context.actorId, reason
+    };
+    recent.unshift(event);
+    if (recent.length > 30) recent.pop();
+    console.warn('[CardDetailPreview] skipped opening', JSON.stringify(event));
+    context.onSkipped?.(event);
     return '';
 }
 
-function renderIsolated(payload, id) {
-    if (Buffer.byteLength(payload) > MAX_INPUT_BYTES) return skipOpening(id, 'input limit');
+function renderIsolated(payload, context) {
+    const { id } = context;
+    if (Buffer.byteLength(payload) > MAX_INPUT_BYTES) return skipOpening(context, 'input limit');
+    counters.started++;
     return new Promise((resolve, reject) => {
         let child;
         try {
@@ -49,6 +68,7 @@ function renderIsolated(payload, id) {
                 serialization: 'advanced'
             });
         } catch (err) {
+            counters.unavailable++;
             console.warn('[CardDetailPreview] cannot start renderer', { id, code: err.code });
             return reject(new PreviewBusyError());
         }
@@ -73,10 +93,11 @@ function renderIsolated(payload, id) {
             if (!failure && opening !== undefined) return resolve(opening);
             // Temporary host failures must not permanently blank a good cached preview.
             if (!child.pid || failure === 'process error' || failure === 'send failed') {
+                counters.unavailable++;
                 console.warn('[CardDetailPreview] renderer unavailable', { id, reason: failure });
                 return reject(new PreviewBusyError());
             }
-            resolve(skipOpening(id, failure || 'renderer exited'));
+            resolve(skipOpening(context, failure || 'renderer exited'));
         });
         child.once('spawn', () => {
             try {
@@ -96,10 +117,13 @@ async function buildIsolatedCardDetailPreviewJson(data, fallback = {}, previousP
     if (first_mes) {
         if (active < MAX_ACTIVE) active++;
         else if (waiting.length < MAX_WAITING) await new Promise(resolve => waiting.push(resolve));
-        else throw new PreviewBusyError();
+        else {
+            counters.busy++;
+            throw new PreviewBusyError();
+        }
         try {
             const payload = JSON.stringify({ first_mes, regex_scripts: getOpeningScripts(raw) });
-            opening = await renderIsolated(payload, fallback.id);
+            opening = await renderIsolated(payload, fallback);
         } finally {
             if (waiting.length) waiting.shift()();
             else active--;
@@ -109,4 +133,4 @@ async function buildIsolatedCardDetailPreviewJson(data, fallback = {}, previousP
     return buildCardDetailPreviewJson(raw, fallback, previousPreview, opening);
 }
 
-module.exports = { buildIsolatedCardDetailPreviewJson, PreviewBusyError };
+module.exports = { buildIsolatedCardDetailPreviewJson, PreviewBusyError, previewDiagnostics };

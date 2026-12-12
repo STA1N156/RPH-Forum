@@ -341,6 +341,11 @@ function initDatabase() {
         CREATE INDEX IF NOT EXISTS idx_login_attempts_ip_time ON login_attempts(ip_address, attempt_time);
         CREATE INDEX IF NOT EXISTS idx_operation_logs_created_at ON operation_logs(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_operation_logs_action ON operation_logs(action);
+        -- Match the review repair predicates below without indexing unrelated log entries.
+        CREATE INDEX IF NOT EXISTS idx_operation_logs_review_target ON operation_logs(target_id, target_type, action)
+            WHERE action = 'upload_pending' OR action = 'upload_ui_template_pending'
+               OR action IN ('admin_approve_card', 'moderator_approve_card')
+               OR action IN ('admin_approve_ui_template', 'moderator_approve_ui_template');
         CREATE INDEX IF NOT EXISTS idx_card_rejections_time ON operation_logs(julianday(created_at) DESC, id DESC)
             WHERE target_type = 'card' AND action IN ('admin_reject_card','moderator_reject_card');
         CREATE INDEX IF NOT EXISTS idx_page_views_created_at ON page_views(created_at DESC);

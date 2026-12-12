@@ -17,9 +17,11 @@ try {
 } catch (err) {
     console.warn('[Server] sharp unavailable, image compression disabled:', err.message);
 }
+const diagnostics = require('./forum-diagnostics').startDiagnostics();
+diagnostics.phase('open-database');
 const { db, DB_PATH, initDatabase, cleanupLoginAttempts, cleanupOldLogs } = require('./database');
 const { PNG_SIGNATURE, buildCardPng } = require('./card-png');
-const { buildIsolatedCardDetailPreviewJson, PreviewBusyError } = require('./isolated-card-preview');
+const { buildIsolatedCardDetailPreviewJson, PreviewBusyError, previewDiagnostics } = require('./isolated-card-preview');
 const { CARD_DETAIL_PREVIEW_VERSION, parseCardDetailPreview,
     clonePlainObject, parseStoredCardData, stripTemplateCodeFence } = require('./card-detail-preview');
 const { read: readListCopy, readNotes: readListNotes } = require('./public/card-list-copy');
@@ -354,16 +356,17 @@ const publicAssetCache = new Map();
 const CACHED_PUBLIC_ASSETS = new Set([
     'app.css', 'modern.css', 'theme.js', 'card-list-copy.js', 'discovery-history.js', 'discovery-front.js',
     'vue.global.js', 'marked.min.js', 'purify.min.js',
-    'plaza-discovery.css',
+    'plaza-discovery.css', 'plaza-refresh.css', 'card-opening-preview.js', 'ui-template-preview.js',
+    'card-file.js', 'rejection-dialog.js', 'rejection-dialog.css',
     'card-cover-tone.js', 'shelf-entrance.js', 'author-upload-gate.js', 'author-upload-rules.js'
 ]);
 
-// Precompressed copies; Brotli comes out about a fifth smaller than gzip on these text files.
+// Keep first-request CPU bounded during cold starts. Both variants stay cached.
 function compressAsset(body) {
     return {
-        gzip: zlib.gzipSync(body, { level: 9 }),
+        gzip: zlib.gzipSync(body, { level: 6 }),
         br: zlib.brotliCompressSync(body, {
-            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length }
+            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 7, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length }
         })
     };
 }
@@ -388,12 +391,13 @@ function versionPublicAssetUrls(html) {
 }
 
 function getCachedHtmlAsset(fileName) {
+    const cached = htmlAssetCache.get(fileName);
+    if (cached && IS_PRODUCTION) return cached;
     const filePath = path.join(PUBLIC_DIR, fileName);
     const stat = fs.statSync(filePath);
     const rulesPath = fileName === 'index.html' ? path.join(PUBLIC_DIR, 'recommendation-rules.html') : null;
     const rulesStat = rulesPath && fs.statSync(rulesPath);
     const assetSignature = [...CACHED_PUBLIC_ASSETS].map(name => getCachedPublicAsset(name)?.hash || '').join(',');
-    const cached = htmlAssetCache.get(fileName);
     if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs && cached.assetSignature === assetSignature && cached.rulesMtime === rulesStat?.mtimeMs) return cached;
 
     let html = fs.readFileSync(filePath, 'utf8');
@@ -441,11 +445,12 @@ function sendCachedHtml(req, res, fileName) {
 }
 
 function getCachedPublicAsset(fileName) {
+    const cached = publicAssetCache.get(fileName);
+    if (cached && IS_PRODUCTION) return cached;
     if (!CACHED_PUBLIC_ASSETS.has(fileName)) return null;
     const filePath = path.join(PUBLIC_DIR, fileName);
     const stat = fs.statSync(filePath, { throwIfNoEntry: false });
     if (!stat?.isFile()) return null;
-    const cached = publicAssetCache.get(fileName);
     if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached;
 
     const body = fs.readFileSync(filePath);
@@ -810,6 +815,15 @@ function logOperation({ userType, userId, username, action, targetType, targetId
     } catch (err) {
         console.error('Log operation error:', err);
     }
+}
+
+// Persist the exception even if a concurrent edit wins or the server restarts.
+// A detail read or a migration has no submitting account.
+function logSkippedOpening({ cardId, operation, actorType, actorId, reason }) {
+    logOperation({
+        userType: actorType || 'system', userId: actorId, action: 'card_preview_skipped',
+        targetType: 'card', targetId: cardId, details: { operation, reason }
+    });
 }
 
 function getModerationActor(req) {
@@ -3300,6 +3314,8 @@ async function rebuildStoredCardPreview(id, req) {
     const previous = parseCardDetailPreview(row.detail_preview);
     if (previous?.version === CARD_DETAIL_PREVIEW_VERSION) return 0;
     if (req) markPerf(req, 'card-detail-preview-miss-read-data', { dataBytes: Buffer.byteLength(row.data || '', 'utf8') });
+    row.operation = req ? 'detail' : 'backfill';
+    row.onSkipped = logSkippedOpening;
     const json = await buildIsolatedCardDetailPreviewJson(row.data, row, previous);
     if (json === null) return 0;
     if (req) markPerf(req, 'card-detail-preview-built', { previewBytes: Buffer.byteLength(json, 'utf8') });
@@ -5094,7 +5110,7 @@ const thumbnailBuildPromises = new Map();
 const THUMBNAIL_CACHE_DIR = path.join(SERVER_DATA_DIR, 'thumbnail-cache');
 const THUMBNAIL_CACHE_VERSION = 'thumbnail-v3-w800-q84';
 // Smaller copies for the plaza (?w=480 for tiles, ?w=240 for the audience gate); 800 stays the default for the detail view.
-const THUMBNAIL_VARIANT_WIDTHS = new Set([240, 480]);
+const THUMBNAIL_VARIANT_WIDTHS = new Set([240, 352, 480]);
 const previewImageCache = new Map();
 const PREVIEW_IMAGE_MAX_CACHE = 300;
 const previewImageBuildPromises = new Map();
@@ -5907,7 +5923,8 @@ async function createCharacterCard(req, res) {
         const dataStr = sanitizedCardData ? JSON.stringify(sanitizedCardData) : null;
         const uiSummary = buildCardUiTemplateSummary(dataStr);
         const detailPreview = await buildIsolatedCardDetailPreviewJson(dataStr, {
-            id, name,
+            id, name, operation: 'create', onSkipped: logSkippedOpening,
+            actorType: req.admin ? 'admin' : 'user', actorId: req.admin?.id ?? uploaderUserId,
             description: description || ''
         });
         const safeAvatarUrl = sanitizeAvatarUrl(avatar_url, id);
@@ -6154,7 +6171,8 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, re
         }
         fields.push('detail_preview = ?');
         values.push(await buildIsolatedCardDetailPreviewJson(detailPreviewDataSource, {
-            id: card.id,
+            id: card.id, operation: 'edit', onSkipped: logSkippedOpening,
+            actorType: userType, actorId: userId,
             name: nextName,
             description: nextDescription || ''
         }));
@@ -8286,6 +8304,17 @@ app.put('/api/admin/settings', authenticateAdmin, (req, res) => {
     }
 });
 
+app.get('/api/admin/diagnostics', authenticateAdmin, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({
+        at: new Date().toISOString(),
+        runtime: diagnostics.snapshot(),
+        pendingSqliteReads: sqliteReadPool.tasks.size,
+        pendingThumbnails: thumbnailBuildPromises.size,
+        previews: previewDiagnostics()
+    });
+});
+
 app.get('/api/admin/logs', authenticateAdmin, (req, res) => {
     try {
         const page = parseInt(req.query.page) || 1;
@@ -8666,10 +8695,10 @@ app.post('/api/cards/:id/view', optionalUserAuth, requireVisibleCard, (req, res)
     }
 });
 
-app.get('/api/stats/visits', (req, res) => {
+app.get('/api/stats/visits', async (req, res) => {
     try {
         markPerf(req, 'visits-start');
-        const total = db.prepare('SELECT COUNT(*) as count FROM page_views').get().count;
+        const { count: total } = await sqliteReadPool.get('SELECT COUNT(*) as count FROM page_views');
         markPerf(req, 'visits-db-count', { total });
         res.json({ totalVisits: total });
         markPerf(req, 'visits-response-json');
@@ -8935,7 +8964,7 @@ function getFileSizeSafe(filePath) {
     }
 }
 
-function logDatabaseHealth() {
+async function logDatabaseHealth() {
     const started = performance.now();
     const dbPath = path.join(SERVER_DATA_DIR, 'forum.db');
     const tables = [
@@ -8958,7 +8987,7 @@ function logDatabaseHealth() {
     for (const table of tables) {
         const tableStart = performance.now();
         try {
-            counts[table] = db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count;
+            counts[table] = (await sqliteReadPool.get(`SELECT COUNT(*) AS count FROM ${table}`)).count;
             tableTimings[table] = formatDuration(performance.now() - tableStart);
         } catch (err) {
             counts[table] = `ERR:${err.message}`;
@@ -8971,7 +9000,7 @@ function logDatabaseHealth() {
     if (DB_HEALTH_QUICK_CHECK) {
         const quickStart = performance.now();
         try {
-            const row = db.prepare('PRAGMA quick_check').get();
+            const row = await sqliteReadPool.get('PRAGMA quick_check');
             quickCheck = row ? Object.values(row)[0] : 'empty';
         } catch (err) {
             quickCheck = `ERR:${err.message}`;
@@ -8983,8 +9012,11 @@ function logDatabaseHealth() {
 }
 
 // ============== Initialize & Start ==============
+diagnostics.phase('initialize-database');
 initDatabase();
+diagnostics.phase('recommendations');
 recommendations.initialize(db);
+diagnostics.phase('read-pool');
 recommendationIndexVersion = getSettingValue('recommendation_index_version');
 sqliteReadPool = new SqliteReadPool(DB_PATH);
 console.log(`[DB] SQLite read pool started with ${sqliteReadPool.size} workers (${sqliteReadPool.fastSize} reserved for homepage)`);
@@ -8995,15 +9027,20 @@ setInterval(cleanupEmailCodes, 60 * 60 * 1000);
 setInterval(cleanupOldLogs, 24 * 60 * 60 * 1000);
 
 const server = app.listen(PORT, HOST, () => {
+    diagnostics.phase('listening');
     console.log(`[Server] RP Forum running at http://${HOST}:${PORT}`);
     console.log(`[Server] Admin panel at http://${HOST}:${PORT}/admin`);
-    setTimeout(() => {
+    setTimeout(async () => {
+        diagnostics.phase('prepare-assets');
         warmPublicAssetCache();
-        logDatabaseHealth();
+        diagnostics.phase('database-health');
+        await logDatabaseHealth();
+        diagnostics.phase('image-cache');
         cleanupOutdatedImageCaches();
         scheduleCardUiSummaryBackfill();
         scheduleCardDetailPreviewBackfill();
         scheduleCardDataAvatarCleanup();
+        diagnostics.phase('serving');
     }, 1000);
 });
 

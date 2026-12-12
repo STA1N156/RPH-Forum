@@ -807,7 +807,10 @@
 
                     <div v-if="currentPage === 'logs'">
                         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4">
-                            <span class="text-sm text-gray-500">共 {{ logData.total || 0 }} 条记录</span>
+                            <div class="flex items-center gap-3 text-sm">
+                                <span class="text-gray-500">共 {{ logData.total || 0 }} 条记录</span>
+                                <a class="text-blue-600 hover:underline" href="/api/admin/diagnostics" target="_blank" rel="noopener">查看运行诊断</a>
+                            </div>
                             <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
                                 <div class="relative">
                                     <input v-model.trim="logSearch" @keyup.enter="logPage = 1; loadLogs()" type="search" placeholder="搜索用户、卡名、IP、详情"
@@ -822,6 +825,7 @@
                                     <option value="register">注册</option>
                                     <option value="upload">上传</option>
                                     <option value="upload_pending">上传待审核</option>
+                                    <option value="card_preview_skipped">开场白预览跳过</option>
                                     <option value="download">下载</option>
                                     <option value="edit">编辑</option>
                                     <option value="delete">删除</option>
@@ -1790,7 +1794,7 @@
                 function getActionLabel(action) {
                     const labels = {
                         login: '登录', register: '注册', upload: '上传',
-                        upload_pending: '上传待审核',
+                        upload_pending: '上传待审核', card_preview_skipped: '开场白预览跳过',
                         download: '下载', edit: '编辑', delete: '删除',
                         admin_login: '管理员登录', admin_delete_card: '管理员删卡',
                         admin_delete_comment: '管理员删评论',
@@ -1851,6 +1855,10 @@
                 }
 
                 function formatLogActor(log) {
+                    if (log?.action === 'card_preview_skipped') {
+                        if (!log.user_id) return log.details_json?.operation === 'backfill' ? '启动补算' : '详情补算';
+                        return (log.user_type === 'admin' ? '管理员' : '投稿用户') + ' #' + log.user_id;
+                    }
                     return log?.actor_label || log?.username || '-';
                 }
 

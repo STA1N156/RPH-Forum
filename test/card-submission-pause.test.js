@@ -125,6 +125,14 @@ async function startForum(t, { captureEmail = false, slowPreview = false } = {})
     return { base, db, request, account, author, moderator, quota, approve, reject, seedPendingCard, checkSlots, emails, previewStarted, restart };
 }
 
+async function adminCookie(base) {
+    const login = await fetch(base + '/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'fixture-only' })
+    });
+    assert.equal(login.status, 200);
+    return login.headers.get('set-cookie').split(';')[0];
+}
+
 async function waitForSlowPreview(marker) {
     const deadline = Date.now() + 12_000;
     while (!await fs.access(marker).then(() => true, () => false)) {
@@ -147,7 +155,7 @@ async function beginSlowEdit(t, expected) {
 }
 
 test('a stalled opening cannot block health checks or prevent saving the original card', async t => {
-    const { request, author, card, db, endpoint, draft, edit } = await beginSlowEdit(t, 200);
+    const { base, request, author, card, db, endpoint, draft, edit } = await beginSlowEdit(t, 200);
     const health = await Promise.race([request('GET', '/health'), edit.then(() => null)]);
     assert.equal(health?.status, 'ok', 'health should respond while the edit is outstanding');
     const [saved] = await edit;
@@ -157,6 +165,23 @@ test('a stalled opening cannot block health checks or prevent saving the origina
     assert.deepEqual(stored.extensions.regex_scripts, draft.data.extensions.regex_scripts);
     const detail = await request('GET', endpoint, author.token);
     assert.equal(detail._display.first_mes, '');
+
+    const diagnostics = '/api/admin/diagnostics';
+    await request('GET', diagnostics, null, undefined, 401);
+    await request('GET', diagnostics, author.token, undefined, 401);
+    const response = await fetch(base + diagnostics, { headers: { cookie: await adminCookie(base) } });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const report = await response.json();
+    assert.ok(report.previews.timeouts >= 1);
+    assert.ok(Number.isFinite(report.runtime.eventLoopMaxLagMs));
+    const logged = db.prepare("SELECT user_id, target_id, details FROM operation_logs WHERE action='card_preview_skipped'").get();
+    assert.equal(logged.user_id, author.id);
+    assert.equal(logged.target_id, card.id);
+    assert.deepEqual(JSON.parse(logged.details), { operation: 'edit', reason: 'timeout' });
+    assert.ok(report.previews.recent.some(item => item.cardId === card.id && item.reason === 'timeout'));
+    assert.doesNotMatch(JSON.stringify(report), /海岸|fixture|regex_scripts|findRegex|replaceString|:"rendered"/);
+
     draft.data.first_mes = 'new fixture';
     const [next] = await request('PUT', endpoint, author.token, draft);
     assert.equal(next._display.first_mes, 'new rendered');
@@ -222,6 +247,10 @@ test('startup backfill isolates slow openings and keeps their fallback through a
     seedControl('witness-2');
     await restart();
     await verifyPass('witness-2');
+    const events = db.prepare("SELECT user_id, details FROM operation_logs WHERE action='card_preview_skipped'").all();
+    assert.equal(events.length, 1);
+    assert.equal(events[0].user_id, null);
+    assert.deepEqual(JSON.parse(events[0].details), { operation: 'backfill', reason: 'timeout' });
 });
 
 test('approval notes go only to the author and survive retries, replacement and deletion', async t => {
@@ -284,12 +313,8 @@ test('approval notes go only to the author and survive retries, replacement and 
     await request('GET', '/api/cards/' + previous.card_id, author.token);
     assert.equal((await privateHistory())[0].approval_note, first);
 
-    const login = await fetch(base + '/api/auth/login', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'fixture-only' })
-    });
-    assert.equal(login.status, 200);
     const approved = await fetch(base + review, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', origin: base, cookie: login.headers.get('set-cookie').split(';')[0] },
+        method: 'PUT', headers: { 'Content-Type': 'application/json', origin: base, cookie: await adminCookie(base) },
         body: JSON.stringify({ status: 'approved', approval_note: second })
     });
     assert.equal(approved.status, 200);
