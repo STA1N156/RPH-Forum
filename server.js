@@ -5047,7 +5047,7 @@ async function buildCardDownloadFile(card) {
     return buildCardPng(pngBuffer, sanitizeCardDataForStorage(card.data).value);
 }
 
-const CARD_DOWNLOAD_CACHE_VERSION = 'card-download-v2';
+const CARD_DOWNLOAD_CACHE_VERSION = 'card-download-v3';
 const CARD_DOWNLOAD_CACHE_DIR = path.join(SERVER_DATA_DIR, 'card-download-cache');
 const CARD_DOWNLOAD_MEMORY_MAX = 50;
 const cardDownloadCache = new Map();
@@ -5073,7 +5073,7 @@ function makeCardDownloadCacheKey(card) {
         .update(JSON.stringify(card.data ?? null))
         .digest('hex')
         .slice(0, 24);
-    return `${getCardCacheFilePrefix(card.id)}-${signature}.png`;
+    return `${getCardCacheFilePrefix(card.id)}-${signature}.${CARD_DOWNLOAD_CACHE_VERSION}.png`;
 }
 
 async function getCardDownloadFile(card) {
@@ -5205,7 +5205,8 @@ function ensureImageCacheVersion(cacheDir, version, label) {
 
         fs.promises.readdir(cacheDir, { withFileTypes: true })
             .then((entries) => {
-                const targets = entries.filter(entry => entry.name !== '.cache-version');
+                // Downloads may already have populated the new cache before the delayed startup cleanup.
+                const targets = entries.filter(entry => entry.name !== '.cache-version' && !entry.name.endsWith(`.${version}.png`));
                 let index = 0;
                 let removed = 0;
                 const removeNextBatch = () => {

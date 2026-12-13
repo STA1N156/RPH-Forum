@@ -10,6 +10,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const bcrypt = require('bcryptjs');
 const Database = require('better-sqlite3');
 const { buildCardPng } = require('../card-png');
+const { readCardPng } = require('../public/card-file');
 const { CARD_DETAIL_PREVIEW_VERSION } = require('../card-detail-preview');
 
 const newCard = name => ({ name, data: { name, extensions: { rp_hub_watermark: 'rp-hub' } } });
@@ -497,6 +498,48 @@ test('PNG submissions preserve review, ownership, watermark and weekly slot rule
     assert.equal(stored().review_status, 'pending');
     assert.equal(stored().avatar_url, 'data:image/png;base64,' + replacement.toString('base64'));
     await checkSlots(0, 1);
+});
+
+test('editing a protected listing replaces its PNG payload across repeated browser downloads', async t => {
+    const { base, db, request, author, approve } = await startForum(t);
+    const cover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==', 'base64');
+    const card = newCard('夜歌');
+    card.data.extensions.rp_hub_protection = { locked: true, code: 'RP-TEST' };
+    card.data.creator_notes = '7000+世界书';
+    const form = new FormData();
+    form.set('metadata', JSON.stringify({ name: card.name, creator_notes: card.data.creator_notes }));
+    form.set('card_png', new Blob([buildCardPng(cover, card)], { type: 'image/png' }), 'original.png');
+    const [created] = await request('POST', '/api/cards', author.token, form);
+    await approve(created.id);
+    const endpoint = '/api/cards/' + created.id;
+    async function download() {
+        const ticket = await request('POST', endpoint + '/download', author.token, { delivery: 'browser' });
+        const response = await fetch(base + ticket.download_url);
+        assert.equal(response.status, 200);
+        return Buffer.from(await response.arrayBuffer());
+    }
+    const first = await download();
+    assert.equal(readCardPng(first).data.creator_notes, '7000+世界书');
+    await request('PUT', endpoint, author.token, { creator_notes: '8000+世界书' });
+    const current = JSON.parse(db.prepare('SELECT data FROM character_cards WHERE id = ?').pluck().get(created.id));
+    const revised = await download();
+    assert.equal(readCardPng(revised).data.creator_notes, '8000+世界书');
+    assert.deepEqual(revised, buildCardPng(cover, current));
+    assert.equal(revised.includes(Buffer.from('tEXtchara\0')), false);
+    assert.deepEqual(await download(), revised);
+
+    // The server starts accepting downloads before its first cache cleanup.
+    const cache = path.join(path.dirname(db.name), 'card-download-cache');
+    const marker = path.join(cache, '.cache-version');
+    let version;
+    for (let i = 0; i < 100 && !version; i++) {
+        version = await fs.readFile(marker, 'utf8').catch(() => '');
+        if (!version) await delay(50);
+    }
+    assert.ok(version);
+    const files = (await fs.readdir(cache)).filter(name => name.startsWith(created.id + '-') && name.endsWith('.' + version + '.png'));
+    assert.equal(files.length, 1);
+    assert.deepEqual(await fs.readFile(path.join(cache, files[0])), revised);
 });
 
 test('a moderation pause applies to new cards and all resubmissions by the same author', async t => {

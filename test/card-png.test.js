@@ -65,8 +65,75 @@ test('edited cards export the published data; plain covers receive a readable ca
     const revised = structuredClone(published);
     revised.data.creator_notes = 'Revised edition';
     for (const png of [cover, insertChunks(regular), insertChunks(native, credit)]) {
-        assert.deepEqual(readExport(buildCardPng(png, revised)), revised);
+        const output = buildCardPng(png, revised);
+        assert.deepEqual(readExport(output), revised);
+        assert.equal(output.includes(native), false);
     }
+});
+
+// Match the protection writer independently, including escaped UTF-16 surrogate pairs.
+function protectedChunk(card) {
+    const json = JSON.stringify(card).replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+    return textChunk('RoleplayHubCard', json);
+}
+
+test('edited protected cards keep one native payload, original artwork, credit and fingerprint', () => {
+    const protection = { locked: true, mode: 'rphub-parser-compat-v1', code: 'RP-TEST', sourceFingerprint: 'fixture' };
+    const original = {
+        data: {
+            name: '黎明 🌅', creator_notes: '7000+世界书',
+            extensions: { rp_hub_watermark: 'rp-hub', rp_hub_protection: protection }
+        },
+        extensions: { rp_hub_protection: protection }
+    };
+    const revised = structuredClone(original);
+    revised.data.creator_notes = '8000+世界书';
+    const old = protectedChunk(original);
+    const extra = textChunk('Artist', '绘师');
+    const source = insertChunks(old, credit, fingerprint, extra);
+    assert.equal(buildCardPng(source, original), source);
+    const legacy = textChunk('chara', Buffer.from(JSON.stringify(revised)).toString('base64'));
+    const expected = insertChunks(protectedChunk(revised), credit, fingerprint, extra);
+    for (const input of [source, insertChunks(legacy, old, credit, fingerprint, extra),
+        insertChunks(old, old, legacy, credit, fingerprint, extra)]) {
+        const output = buildCardPng(input, revised);
+        assert.deepEqual(output, expected);
+        assert.deepEqual(readCardPng(output), revised);
+        assert.equal(buildCardPng(output, revised), output);
+    }
+});
+
+test('locked data still uses native format after replacing the cover or importing a standard copy', () => {
+    for (const target of ['root', 'data']) {
+        const card = structuredClone(published);
+        (target === 'root' ? card : card.data).extensions = { rp_hub_protection: { locked: true } };
+        const standard = textChunk('chara', Buffer.from(JSON.stringify(card)).toString('base64'));
+        for (const input of [cover, insertChunks(standard)]) {
+            assert.deepEqual(buildCardPng(input, card), insertChunks(protectedChunk(card)));
+        }
+    }
+});
+
+test('a fingerprinted native source stays native even without a separate lock flag', () => {
+    const revised = structuredClone(published);
+    revised.data.creator_notes = '新版';
+    const output = buildCardPng(insertChunks(native, credit, fingerprint), revised);
+    assert.deepEqual(output, insertChunks(protectedChunk(revised), credit, fingerprint));
+});
+
+test('repack removes stale formats regardless of chunk type and leaves unrelated metadata intact', () => {
+    const other = textChunk('ImageSettings', JSON.stringify({ version: 1, name: 'Untitled', contrast: 0.3, description: 'Artwork' }));
+    const stale = ['RoleplayHubCard', ' ROLEPLAYHUBCARD ', 'chara', 'ccv2', 'ccv3', 'character', 'character_card', 'character-card', 'rp_hub_card'];
+    const input = insertChunks(...stale.flatMap(key => ['tEXt', 'zTXt', 'iTXt'].map(type => textChunk(key, 'stale', type))), other);
+    assert.deepEqual(buildCardPng(input, published), insertChunks(regular, other));
+});
+
+test('legacy vendor-key payloads are replaced while JSON provenance is retained', () => {
+    const legacy = JSON.stringify({ data: { name: 'Earlier edition', first_mes: 'An older opening'.repeat(20) } });
+    const authorData = textChunk('rp_hub_credit', JSON.stringify({ name: 'Author', creator_notes: '保留作者署名'.repeat(20) }));
+    const png = insertChunks(textChunk('other', legacy), textChunk('custom', Buffer.from(legacy).toString('base64')),
+        textChunk('vendor', '\0\0en\0title\0' + legacy, 'iTXt'), authorData);
+    assert.deepEqual(buildCardPng(png, published), insertChunks(regular, authorData));
 });
 
 test('ambiguous, unrecognized and invalid metadata take the existing export path', () => {
