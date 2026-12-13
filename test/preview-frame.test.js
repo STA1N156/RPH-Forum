@@ -2,9 +2,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { frameStyle } = require('../public/ui-template-preview');
+const { installBridge } = require('../public/preview-frame');
+
+function injectBridge(context) {
+    // The iframe gets the function source only, without the module's lexical scope.
+    context.window = context;
+    vm.runInNewContext(`(${installBridge.toString()})("opening-1")`, context);
+}
 
 test('a bridge injected into the head observes the later body and reports expansion and collapse', () => {
-    const { installBridge } = require('../public/preview-frame');
     const messages = [];
     const frames = [];
     const observers = new Map();
@@ -28,13 +34,11 @@ test('a bridge injected into the head observes the later body and reports expans
             observe(node) { observers.set(node, this.callback); }
         }
     };
-    context.window = context;
     const flush = () => frames.splice(0).forEach(callback => callback());
     let height = 320;
     function bounds() { return { top: 0, height, bottom: height }; }
 
-    // The iframe gets the function source only, without the module's lexical scope.
-    vm.runInNewContext(`(${installBridge.toString()})("opening-1")`, context);
+    injectBridge(context);
     flush();
     assert.deepEqual(messages, []);
     const panel = { tagName: 'DIV', offsetTop: 0, get offsetHeight() { return height; }, getBoundingClientRect: bounds };
@@ -57,10 +61,10 @@ test('a bridge injected into the head observes the later body and reports expans
         observers.get(body)([{ target: body, contentRect: bounds() }]);
         flush();
     }
-    for (const value of [320, 1850, 1850, 240, 240]) layout(value);
+    for (const value of [320, 321, 1850, 1850, 240, 240]) layout(value);
     context.updateHeight();
     flush();
-    assert.deepEqual(messages, [resize(320), resize(1850), resize(240)]);
+    assert.deepEqual(messages, [resize(320), resize(321), resize(1850), resize(240)]);
 
     // A 100vh panel plus an 80px footer grows each time the parent applies a new height.
     const before = messages.length;
@@ -77,6 +81,50 @@ test('a bridge injected into the head observes the later body and reports expans
     assert.deepEqual(messages.at(-1), { type: 'slash_command', frameId: 'opening-1', content: '/echo 开场' });
 });
 
+test('native vertical scrolling survives card handlers while other gestures reach the card', () => {
+    const document = new EventTarget();
+    const events = new EventTarget();
+    const bubble = [];
+    injectBridge({
+        document, requestAnimationFrame() {},
+        addEventListener(type, handler, options) {
+            if (options === true || options?.capture) events.addEventListener(type, handler);
+            else bubble.push([type, handler]);
+        }
+    });
+    // A card registers its own capture handlers after the bridge, before the bubble phase.
+    for (const type of ['wheel', 'touchstart', 'touchmove', 'click']) {
+        events.addEventListener(type, event => {
+            event.reachedCard = !event.defaultPrevented;
+            if (type === 'wheel' || type === 'touchmove') event.preventDefault();
+        });
+    }
+    for (const [type, handler] of bubble) events.addEventListener(type, handler);
+    function send(type, fields, reachesCard) {
+        const event = Object.assign(new Event(type, { cancelable: true }), fields);
+        events.dispatchEvent(event);
+        assert.equal(Boolean(event.reachedCard), reachesCard, type);
+        assert.equal(event.defaultPrevented, reachesCard && (type === 'wheel' || type === 'touchmove'), type);
+    }
+    const wheel = { deltaX: 1, deltaY: 60 };
+    const touch = (clientX, clientY) => ({ clientX, clientY });
+    const start = { touches: [touch(20, 20)] };
+    const vertical = { touches: [touch(22, 80)] };
+    send('wheel', wheel, false);
+    send('wheel', { ...wheel, ctrlKey: true }, true);
+    send('wheel', { deltaX: 60, deltaY: 1 }, true);
+    send('touchstart', start, true);
+    send('touchmove', vertical, false);
+    send('touchmove', { touches: [touch(22, 80), touch(10, 30)] }, true);
+    send('touchstart', start, true);
+    send('touchmove', { touches: [touch(80, 22)] }, true);
+    send('click', {}, true);
+    document.fullscreenElement = {};
+    send('wheel', wheel, true);
+    send('touchstart', start, true);
+    send('touchmove', vertical, true);
+});
+
 test('template frame styles do not force vertical clipping at the root', () => {
     const css = frameStyle.replace(/<\/?style>/g, '');
     for (const [, selectors, declarations] of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
@@ -85,50 +133,4 @@ test('template frame styles do not force vertical clipping at the root', () => {
             assert.doesNotMatch(value.trim().split(/\s+/).at(-1), /^(hidden|clip)$/i);
         }
     }
-});
-
-test('tall card frames start in reading mode and keep their interaction state through resizes', () => {
-    const { syncInteraction } = require('../public/preview-frame');
-    let controls;
-    const attributes = new Set();
-    const host = {
-        querySelector: () => controls,
-        insertBefore(bar, target) {
-            assert.equal(target, frame);
-            assert.equal(controls, undefined);
-            controls = bar;
-        }
-    };
-    const frame = {
-        parentElement: host, offsetHeight: 443,
-        closest: () => ({ clientHeight: 730 }),
-        hasAttribute: name => attributes.has(name),
-        toggleAttribute: (name, value) => value ? attributes.add(name) : attributes.delete(name),
-        removeAttribute: name => attributes.delete(name)
-    };
-    const document = {
-        createElement: () => Object.assign(new EventTarget(), {
-            append(...nodes) { this.children = nodes; },
-            remove() { controls = undefined; }
-        })
-    };
-    const sync = vm.runInNewContext('(' + syncInteraction.toString() + ')', { document });
-    sync(frame);
-    assert.equal(controls, undefined);
-    attributes.add('data-card-interactive');
-    sync(frame);
-    assert.ok(attributes.has('inert'));
-    const toggle = controls.children[1];
-    toggle.dispatchEvent(new Event('click'));
-    assert.ok(!attributes.has('inert'));
-    frame.offsetHeight = 884;
-    sync(frame);
-    assert.equal(controls.children[1], toggle);
-    assert.ok(!attributes.has('inert'));
-    toggle.dispatchEvent(new Event('click'));
-    assert.ok(attributes.has('inert'));
-    frame.offsetHeight = 90;
-    sync(frame);
-    assert.equal(controls, undefined);
-    assert.ok(!attributes.has('inert'));
 });

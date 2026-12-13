@@ -1,8 +1,45 @@
 // The bridge runs in an opaque srcdoc frame. Keep it self-contained when serializing it.
 (() => {
+    // Let the browser chain scrolling into the reader, even on a map or at the
+    // end of a nested panel. A canvas still receives horizontal drags and pinches.
+    const gestureStyle = `<style>
+@layer rph-reader {
+    :where(html, body, body *):not(:fullscreen, :fullscreen *) {
+        overscroll-behavior-y: auto !important;
+        touch-action: manipulation !important;
+    }
+    :where(canvas, [style*="touch-action" i]):not(:fullscreen, :fullscreen *) {
+        touch-action: pan-y !important;
+    }
+}
+</style>`;
+
     function installBridge(frameId) {
         const post = (type, fields) => window.parent.postMessage({ type, frameId, ...fields }, '*');
         window.triggerSlash = content => post('slash_command', { content });
+
+        // Capture before card scripts. Do not cancel the browser's default action:
+        // it knows which inner scroller can move and when to continue up the page.
+        const capture = { capture: true, passive: true };
+        window.addEventListener('wheel', event => {
+            if (document.fullscreenElement || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.stopImmediatePropagation();
+        }, capture);
+
+        let startPoint = null, axis = '';
+        window.addEventListener('touchstart', event => {
+            const point = event.touches[0];
+            startPoint = event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null;
+            axis = '';
+        }, capture);
+        window.addEventListener('touchmove', event => {
+            if (!startPoint || event.touches.length !== 1 || document.fullscreenElement) return;
+            const point = event.touches[0];
+            const dx = Math.abs(point.clientX - startPoint.x);
+            const dy = Math.abs(point.clientY - startPoint.y);
+            if (!axis && Math.max(dx, dy) >= 5) axis = dy > dx ? 'y' : 'x';
+            if (axis === 'y' || (!axis && dy > dx)) event.stopImmediatePropagation();
+        }, capture);
 
         let lastHeight = 0, scheduled = false;
         let lastViewport = 0, growthSteps = 0, lastResize = 0;
@@ -22,7 +59,8 @@
                 height = Math.max(height, child.getBoundingClientRect().bottom - top + margin);
             }
             height = Math.ceil(height);
-            if (!height || Math.abs(height - lastHeight) <= 1) return;
+            // A spare pixel is harmless. Clipping one pixel creates a scrollable iframe.
+            if (!height || height === lastHeight || height === lastHeight - 1) return;
 
             // A 100vh root plus a footer would grow its own viewport on every resize.
             // Stop that feedback loop. The frame can still scroll and respond to later edits.
@@ -70,40 +108,7 @@
         });
     }
 
-    // Do not reload the iframe on mode changes. Menus and maps can keep their current state.
-    function syncInteraction(frame) {
-        if (!frame.hasAttribute('data-card-interactive')) return;
-        const reader = frame.closest('.reader-scroll, .overflow-y-auto');
-        if (!reader || !frame.closest('.character-reader-body')) return;
-        const host = frame.parentElement;
-        const controls = host.querySelector(':scope > .card-frame-controls');
-        // A portrait introduction can be shorter than the reader and still fill the thumb area.
-        const tall = frame.offsetHeight >= Math.min(340, reader.clientHeight / 2);
-        if (!tall) {
-            if (controls) {
-                controls.remove();
-                frame.removeAttribute('inert');
-            }
-            return;
-        }
-        if (controls) return;
-        const bar = document.createElement('div');
-        bar.className = 'card-frame-controls';
-        const status = document.createElement('span');
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        function setMode(interactive) {
-            frame.toggleAttribute('inert', !interactive);
-            status.textContent = interactive ? '正在操作卡片' : '可在卡面上滑动浏览';
-            toggle.textContent = interactive ? '退出交互' : '操作卡片';
-        }
-        toggle.addEventListener('click', () => setMode(frame.hasAttribute('inert')));
-        bar.append(status, toggle);
-        setMode(false);
-        host.insertBefore(bar, frame);
-    }
-
-    const api = { installBridge, syncInteraction };
+    const api = { installBridge, gestureStyle };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else globalThis.PreviewFrame = api;
 })();

@@ -3355,7 +3355,6 @@
                 let previewOpenRequestId = 0;
                 const handleWindowResize = () => {
                     windowWidth.value = window.innerWidth;
-                    document.querySelectorAll('iframe[data-card-interactive]').forEach(PreviewFrame.syncInteraction);
                 };
 
                 const handleWindowFocus = () => {
@@ -6449,7 +6448,7 @@
                     const jqueryScript = '<script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js" defer><\/script>';
                     const resizeScript = `<script>(${PreviewFrame.installBridge.toString()})(${JSON.stringify(frameId)});<\/script>`;
                     const content = String(rawHtml || '');
-                    const injection = metaViewport + resetStyle + jqueryScript + resizeScript;
+                    const injection = metaViewport + PreviewFrame.gestureStyle + resetStyle + jqueryScript + resizeScript;
                     const headRegex = /<head(\s[^>]*)?>/i;
                     const htmlRegex = /<html(\s[^>]*)?>/i;
                     if (/^\s*(<!doctype|<html)/i.test(content)) {
@@ -6462,13 +6461,10 @@
                 const createIframe = (rawHtml, frameStyle) => {
                     const iframe = document.createElement('iframe');
                     const frameId = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-                    iframe.className = 'w-full border-t border-gray-200 bg-white shadow-sm block executable-html-frame';
+                    iframe.className = 'w-full border-0 bg-white shadow-sm block executable-html-frame';
                     iframe.dataset.rphFrameId = frameId;
                     iframe.loading = 'lazy';
                     iframe.style.height = 'auto';
-                    if (/<(?:canvas|iframe|script)\b|touch-action\s*:|on(?:pointer|touch|wheel)/i.test(rawHtml)) {
-                        iframe.dataset.cardInteractive = '';
-                    }
                     iframe.style.transition = 'none';
                     iframe.style.margin = '0';
                     iframe.style.padding = '0';
@@ -7890,8 +7886,7 @@
                         if (!Number.isFinite(height)) return;
                         const nextHeight = Math.min(Math.max(height, 1), 50000);
                         const currentHeight = sourceFrame.getBoundingClientRect().height;
-                        if (Math.abs(nextHeight - currentHeight) > 1) sourceFrame.style.height = nextHeight + 'px';
-                        PreviewFrame.syncInteraction(sourceFrame);
+                        if (nextHeight > currentHeight || currentHeight - nextHeight > 1) sourceFrame.style.height = nextHeight + 'px';
                     } else if (data.type === 'slash_command') {
                         showToast(`触发指令：${data.content}`, 'success');
                     }
