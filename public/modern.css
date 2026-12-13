@@ -1891,6 +1891,38 @@ body.forum-shell {
     min-width: 0 !important;
     max-width: 100% !important;
 }
+.character-reader-body :is(.html-card-container, .ui-preview) {
+    /* Clip corners without creating a scroll container that traps the sticky controls. */
+    overflow: visible !important;
+    overflow: clip !important;
+}
+.character-reader-body iframe[data-card-interactive][inert] { pointer-events: none; }
+.card-frame-controls {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 0;
+    background: var(--c-surface);
+    color: var(--c-text-3);
+    font-size: 12px;
+    line-height: 1.45;
+    letter-spacing: 0;
+}
+.card-frame-controls button {
+    flex-shrink: 0;
+    padding: 7px 13px;
+    border: 1px solid var(--c-accent-edge);
+    border-radius: 999px;
+    color: var(--c-accent-text);
+    font-size: 13px;
+    font-weight: 600;
+}
+.card-frame-controls button:hover { background: var(--c-raised); }
+.card-frame-controls button:focus-visible { outline: 2px solid var(--c-accent-text); }
 .reader-rest { margin-top:40px; }
 .reader-extras:empty,.reader-rest:empty { display:none; }
 @media(max-width:767px) {

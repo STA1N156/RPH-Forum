@@ -195,7 +195,9 @@
     }
 
     const frameStyle = `<style>
-html,body{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:auto!important;word-wrap:break-word!important;box-sizing:border-box!important;overflow:hidden!important;}
+html,body{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:auto!important;word-wrap:break-word!important;box-sizing:border-box!important;}
+html{overflow-x:hidden!important;overflow-y:auto!important;}
+body{overflow:visible!important;}
 ::-webkit-scrollbar{display:none;}
 *,*::before,*::after{box-sizing:inherit!important;}
 img,video,canvas,svg{max-width:100%!important;height:auto!important;}

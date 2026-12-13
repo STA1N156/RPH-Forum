@@ -356,7 +356,7 @@ const publicAssetCache = new Map();
 const CACHED_PUBLIC_ASSETS = new Set([
     'app.css', 'modern.css', 'theme.js', 'card-list-copy.js', 'discovery-history.js', 'discovery-front.js',
     'vue.global.js', 'marked.min.js', 'purify.min.js',
-    'plaza-discovery.css', 'plaza-refresh.css', 'card-opening-preview.js', 'ui-template-preview.js',
+    'plaza-discovery.css', 'plaza-refresh.css', 'card-opening-preview.js', 'ui-template-preview.js', 'preview-frame.js',
     'card-file.js', 'rejection-dialog.js', 'rejection-dialog.css',
     'card-cover-tone.js', 'shelf-entrance.js', 'author-upload-gate.js', 'author-upload-rules.js'
 ]);
