@@ -5,7 +5,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 // 运行广场实际的请求、阅读器、通知和账号逻辑。登录记录、宿主和请求均为内存中的替身。
-function setup({ token = "first", blocked = [] } = {}) {
+function setup({ token = "first", blocked = [], firstShelf } = {}) {
   const events = {}, sent = [], imported = [], messages = [];
   const response = (data) => ({ ok: true, json: async () => data });
   const here = { origin: "https://test.invalid", pathname: "/", hash: "", reloads: 0,
@@ -27,9 +27,11 @@ function setup({ token = "first", blocked = [] } = {}) {
       setItem: (key, value) => { local[key] = value; },
       removeItem: key => { delete local[key]; },
     },
-    document: { addEventListener(name, cb) { events[name] = cb; } },
+    document: { currentScript: firstShelf && { hasAttribute: key => key === "data-preload-newest" },
+      addEventListener(name, cb) { events[name] = cb; } },
     addEventListener(name, cb) { events[name] = cb; },
     fetch: async (url, opts) => {
+      if (firstShelf && url.pathname === "/api/cards") return response(firstShelf(url, opts));
       sent.push([url.pathname, opts.method]);
       return response({});
     },
@@ -38,7 +40,7 @@ function setup({ token = "first", blocked = [] } = {}) {
   const studio = readFileSync(join(__dirname, "../public/studio-core.js"), "utf8");
   const changeLogin = vm.runInContext("const userTokenStorage = localStorage; (" +
     studio.match(/function storeLoginChange\(value\) \{[\s\S]*?\n\}/)[0] + ")", ctx);
-  for (const name of ["square-catalog", "square-discovery", "square-collections", "square-hub", "square-notice", "square-reader"]) {
+  for (const name of ["card-import", "square-catalog", "square-discovery", "square-collections", "square-hub", "square-notice", "square-reader"]) {
     vm.runInContext(readFileSync(join(__dirname, "../public", name + ".js"), "utf8"), ctx, { filename: name });
   }
   const [hub, notice, reader, api] = vm.runInContext("[hubMixin, noticeMixin, SquareReader, SquareAPI]", ctx);
@@ -53,6 +55,7 @@ function setup({ token = "first", blocked = [] } = {}) {
   };
   const page = {
     ...reader.data(), ...reader.methods, card, data: { metrics: { ...card } }, user: app.user,
+    transferCredits: n => app.setCredits(n), transferNotice: app.notify,
     $nextTick() {},
     $emit(k, v) {
       if (k === "credits") app.setCredits(v);
@@ -169,6 +172,44 @@ test("底栏连点或交替点下载和导入均不提交，只有弹窗确认�
   }
 });
 
+test("首排在挂载前预取并只消费一次，沿用屏蔽条件与访客限制，失败可重取", async () => {
+  const requests = [];
+  const { api, ctx } = setup({ token: "", blocked: [{ id: 12 }], firstShelf(url, opts) {
+    requests.push([url.searchParams.get("sort"), opts.priority, url.searchParams.get("exclude_r18"),
+      url.searchParams.get("blocked_authors")]);
+    return requests.length === 1 ? null : [];
+  } });
+  ctx.sectionNames = { newest: "最新上架", weekly: "本周热门" };
+  assert.deepEqual(requests, [["newest", "high", "1", "[12]"]]);
+  const shelves = await api.catalog();
+  assert.deepEqual(Array.from(shelves.failed), ["newest"]);
+  assert.deepEqual(requests.map(r => r[0]), ["newest", "weekly"]);
+  await api.reloadShelf("newest");
+  assert.deepEqual(requests.map(r => r[0]), ["newest", "weekly", "newest"]);
+});
+
+test("导入时关闭阅读器，父页面仍然收到次数和导入结果", async () => {
+  for (const failed of [false, true]) {
+    const { page, api, app, messages } = setup();
+    const pending = Promise.withResolvers();
+    api.transfer = async (_, importing, charged) => {
+      await pending.promise;
+      charged({ new_credits: 0 });
+      if (failed) throw Error("保存失败");
+      return { imported_name: "海风" };
+    };
+    page.transfer("import");
+    const sending = page.confirmTransfer();
+    page.disposed = true;
+    page.$emit = () => {};
+    pending.resolve();
+    await sending;
+    assert.equal(app.user.download_credits, 0);
+    assert.equal(page.card.already_downloaded, true);
+    assert.equal(messages.at(-1), failed ? "保存失败" : "已将「海风」导入角色库");
+  }
+});
+
 test("访客必须点去登录，额度不足和预览样本不会意外发起下载", async () => {
   const { page, sent } = setup({ token: "" });
   const events = [];
@@ -225,6 +266,239 @@ test("取卡过程中切换账号时不向宿主发送文件，记账失败时�
         return new ArrayBuffer(1);
       } };
   await assert.rejects(api.transfer(card, true), /登录状态已变更/);
+  assert.equal(imported.length, 0);
+});
+
+function cardResponse(body, headers = {}, status = 200) {
+  return new Response(body, {
+    status, headers: {
+      "X-RPH-Receipt": JSON.stringify({ success: true, new_credits: 0, downloads_count: 8 }),
+      "Content-Type": "image/png", ...headers,
+    },
+  });
+}
+
+test("一趟请求按真实分块更新进度，宿主确认前不报完成，切卡也不能并行扣次", async t => {
+  const { api, page, events, ctx } = setup();
+  const requests = [], posted = [];
+  const { percent, amount } = ctx.CardImport.meter.computed;
+  const current = () => percent.call({ state: page.importProgress });
+  const flush = () => new Promise(setImmediate);
+  let stream;
+  const body = new ReadableStream({ start(c) { stream = c; } });
+  ctx.fetch = async (url, options) => {
+    requests.push([url.pathname, options.method, JSON.parse(options.body)]);
+    return cardResponse(body, { "Content-Length": "4" });
+  };
+  ctx.parent.postMessage = (msg, origin) => posted.push({ msg, origin });
+  page.transfer("import");
+  const sending = page.confirmTransfer();
+  t.after(() => clearTimeout(page.doneTimer));
+  assert.equal(page.importProgress.phase, "preparing");
+  assert.equal(current(), null);
+  assert.equal(page.user.download_credits, 1);
+  await assert.rejects(api.transfer({ id: "b" }, true), /仍在导入/);
+  stream.enqueue(Uint8Array.of(1));
+  await flush();
+  assert.equal(page.user.download_credits, 0);
+  assert.equal(page.importProgress.phase, "downloading");
+  assert.equal(current(), 25);
+  assert.equal(amount.call({ state: page.importProgress }), "1 B / 4 B");
+  stream.enqueue(Uint8Array.of(2, 3, 4));
+  await flush();
+  assert.equal(current(), 99);
+  assert.equal(posted.length, 0);
+  stream.close();
+  await flush();
+  assert.equal(posted.length, 1);
+  const { msg, origin } = posted[0];
+  const reply = requestId => events.message({ source: ctx.parent, origin,
+    data: { type: "RPHUB_IMPORT_RESULT", requestId, name: "海风" } });
+  reply("旧请求");
+  await flush();
+  assert.equal(page.importProgress.phase, "saving");
+  assert.equal(current(), null);
+  assert.deepEqual([...new Uint8Array(msg.buffer)], [1, 2, 3, 4]);
+  await assert.rejects(api.transfer({ id: "b" }, true), /仍在导入/);
+  reply(msg.requestId);
+  await sending;
+  assert.equal(page.importProgress.phase, "done");
+  assert.equal(page.importProgress.name, "海风");
+  assert.equal(current(), 100);
+  assert.deepEqual(requests, [["/api/cards/a/download", "POST", { delivery: "import", inline: true }]]);
+});
+
+test("等回执和收卡过程均限制无数据时长，每块重置计时，超时只核对余额不自动重试", async () => {
+  const { page, ctx, imported, messages, response } = setup();
+  const requests = [], timers = new Set();
+  ctx.setTimeout = (fn, delay) => {
+    assert.equal(delay, 45000);
+    timers.add(fn);
+    return fn;
+  };
+  ctx.clearTimeout = fn => timers.delete(fn);
+  const currentTimer = () => {
+    assert.equal(timers.size, 1);
+    return [...timers][0];
+  };
+  ctx.fetch = async (url, { signal }) => {
+    requests.push(url.pathname);
+    if (url.pathname === "/api/user/me") return response({ user: { id: 1, download_credits: 1 } });
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  };
+  page.transfer("import");
+  const preparing = page.confirmTransfer();
+  currentTimer()();
+  await preparing;
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, ["/api/cards/a/download", "/api/user/me"]);
+  assert.equal(page.transferCost(), "paid");
+  assert.equal(page.sending, false);
+  assert.equal(timers.size, 0);
+  assert.match(messages.at(-1), /超时/);
+  let stream;
+  ctx.fetch = async (url, { signal }) => {
+    requests.push(url.pathname);
+    return cardResponse(new ReadableStream({ start(c) {
+      stream = c;
+      signal.addEventListener("abort", () => c.error(signal.reason));
+    } }));
+  };
+  page.transfer("import");
+  const receiving = page.confirmTransfer();
+  await new Promise(setImmediate);
+  const previous = currentTimer();
+  stream.enqueue(Uint8Array.of(1, 2));
+  await new Promise(setImmediate);
+  assert.notEqual(previous, currentTimer());
+  currentTimer()();
+  await receiving;
+  assert.equal(timers.size, 0);
+  assert.equal(page.user.download_credits, 0);
+  assert.equal(page.transferCost(), "again");
+  assert.equal(page.importProgress, null);
+  assert.match(messages.at(-1), /超时/);
+  assert.equal(imported.length, 0);
+  assert.deepEqual(requests, ["/api/cards/a/download", "/api/user/me", "/api/cards/a/download"]);
+});
+
+test("工作台换号时中断在途文件，旧卡不发往 RP-Hub，普通下载仍沿用浏览器接管", async () => {
+  const { card, ctx, imported, response } = setup();
+  const read = name => readFileSync(join(__dirname, "../public", name), "utf8");
+  const { watch, ref } = vm.runInNewContext(read("vue.global.js") + "\nVue");
+  const native = [];
+  const received = Promise.withResolvers();
+  Object.assign(ctx, {
+    watch, API_BASE: "", currentUser: ref({ id: 1 }), userToken: ref("first"),
+    isAdmin: ref(false), isLoggedIn: ref(true), canModerate: ref(false),
+    isCardOwnedByCurrentUser: () => false, downloadCredits: ref(1), cards: ref([card]), selectedCard: ref(card),
+    preparingCardIds: new Set(), overlappingCardRequests: false, creditSnapshotVersion: 0,
+    cardTransferProgress: {}, cardImportController: null, cardDoneTimer: null, rphubImportOrigin: ref("https://hub.invalid"),
+    userAuthHeaders: () => ({}), sendCardToRPHub: () => imported.push(card.id),
+    triggerDirectDownload: url => native.push(url), showToast() {},
+    fetch: async (url, { signal, body }) => {
+      if (JSON.parse(body).delivery === "browser") return response({ download_url: "/file" });
+      return cardResponse(new ReadableStream({ start(c) {
+        received.resolve({ signal, stream: c });
+        signal.addEventListener("abort", () => c.error(signal.reason));
+      } }));
+    },
+  });
+  const core = read("studio-core.js");
+  const download = vm.runInContext(core.slice(core.indexOf("const prepareCardDownload ="),
+    core.indexOf("// ============== Edit Card")) + "downloadCard", ctx);
+  const transferring = download(card, true);
+  const { signal, stream } = await received.promise;
+  stream.enqueue(Uint8Array.of(1));
+  await new Promise(setImmediate);
+  assert.equal(ctx.cardTransferProgress.phase, "downloading");
+  ctx.currentUser.value = { id: 2 };
+  assert.equal(signal.aborted, true);
+  await transferring;
+  assert.equal(imported.length, 0);
+  assert.equal(ctx.cardTransferProgress.cardId, "");
+  await download({ id: "b" });
+  assert.deepEqual(native, ["/file"]);
+});
+
+test("缺少文件大小或内容经过压缩时只显示已接收字节，不拿压缩长度当作传输总量", async () => {
+  const { ctx } = setup();
+  const { read, meter } = ctx.CardImport;
+  for (const headers of [{}, { "Content-Encoding": "gzip", "Content-Length": "1" }]) {
+    const file = cardResponse(new ReadableStream({ start(c) {
+      c.enqueue(Uint8Array.of(1, 2));
+      c.enqueue(Uint8Array.of(3));
+      c.close();
+    } }), headers);
+    const updates = [];
+    const buffer = await read("a", { file }, {}, state => updates.push(state));
+    assert.deepEqual([...new Uint8Array(buffer)], [1, 2, 3]);
+    for (const state of updates) assert.equal(meter.computed.percent.call({ state }), null);
+    assert.match(meter.computed.amount.call({ state: updates[1] }), /已接收 2 B/);
+    assert.equal(file.body.locked, false);
+  }
+});
+
+test("空文件、截断、异常长度、标示或实际超限均不发送给宿主，超限停止读取", async () => {
+  const { api, card, ctx, imported } = setup();
+  const over = 100 * 1024 * 1024 + 1;
+  for (const [length, part, message, cancelled] of [
+    [0, null, /为空/, false],
+    [3, Uint8Array.of(1), /未下载完整/, false],
+    [1, Uint8Array.of(1, 2), /大小异常/, true],
+    [over, null, /超过 100 MB/, true],
+    // 仅模拟块的长度，超限时应先取消，不能分配一个超大缓冲区。
+    [0, { byteLength: over }, /超过 100 MB/, true],
+  ]) {
+    let stopped = false;
+    const body = new ReadableStream({
+      start(c) { if (part) c.enqueue(part); if (!cancelled) c.close(); },
+      cancel() { stopped = true; },
+    });
+    ctx.fetch = async () => cardResponse(body, length ? { "Content-Length": String(length) } : {});
+    await assert.rejects(api.transfer(card, true), message);
+    assert.equal(stopped, cancelled);
+    assert.equal(body.locked, false);
+  }
+  assert.equal(imported.length, 0);
+});
+
+test("同次请求生成文件失败也同步已扣额度，宿主失败时不报成功或自动重试", async () => {
+  const { page, ctx, messages, events } = setup();
+  let calls = 0, deliveries = 0;
+  ctx.fetch = async () => ++calls === 1
+    ? cardResponse(JSON.stringify({ error: "生成下载文件失败" }), { "Content-Type": "application/json" }, 500)
+    : cardResponse(Uint8Array.of(1, 2));
+  ctx.parent.postMessage = ({ requestId }, origin) => {
+    deliveries++;
+    events.message({ source: ctx.parent, origin,
+      data: { type: "RPHUB_IMPORT_RESULT", requestId, error: "已导入，请手动切换" } });
+  };
+  for (const expected of ["生成下载文件失败", "已导入，请手动切换"]) {
+    page.transfer("import");
+    await page.confirmTransfer();
+    assert.equal(messages.at(-1), expected);
+    assert.equal(page.user.download_credits, 0);
+    assert.equal(page.transferCost(), "again");
+    assert.equal(page.importProgress, null);
+    assert.equal(page.sending, false);
+  }
+  assert.equal(calls, 2);
+  assert.equal(deliveries, 1);
+});
+
+test("单请求导入收到回执之前换号，旧回执不扣新账号次数，不提交到角色库", async () => {
+  const { page, ctx, changeLogin, imported } = setup();
+  const pending = Promise.withResolvers();
+  ctx.fetch = () => pending.promise;
+  page.transfer("import");
+  const sending = page.confirmTransfer();
+  changeLogin("second");
+  pending.resolve(cardResponse(Uint8Array.of(1, 2)));
+  await sending;
+  assert.equal(page.user.download_credits, 1);
+  assert.equal(page.transferCost(), "paid");
+  assert.equal(page.importProgress, null);
   assert.equal(imported.length, 0);
 });
 

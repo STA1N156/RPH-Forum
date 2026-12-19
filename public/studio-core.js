@@ -113,13 +113,7 @@ function storeLoginChange(value) {
     return true;
 }
 
-const CardTransferProgress = {
-    props: ['label', 'percent'],
-    template: `<div class="card-transfer-progress" role="status" aria-live="polite">
-        <div class="card-transfer-progress__label"><span>{{ label }}</span><span v-if="percent !== null">{{ percent }}%</span></div>
-        <progress :value="percent" max="100" :aria-label="label"></progress>
-    </div>`
-};
+const CardTransferProgress = CardImport.meter;
 
 // One comment section shared by the card detail (mobile and desktop) and the UI template detail.
 // Each user has a colour (from their id) shared by their initial avatar and their author page.
@@ -309,25 +303,134 @@ const FavoriteAction = {
         </button>`
 };
 
-// Card detail body (title, notes, description, settings, greeting, UI templates, comments),
-// shared by the mobile sheet and the desktop panel. State comes from provide('cardDetail').
+// 目录单独更新，滚动时不重新渲染正文、开场白和模板。
+const CardDetailChapters = {
+    props: { mobile: Boolean },
+    setup(props) {
+        const { selectedCard, personalityExpanded } = inject('cardDetail');
+        const nav = ref(null);
+        const current = ref('');
+        const chapters = computed(() => {
+            const card = selectedCard.value;
+            const data = card?._display;
+            if (!card) return [];
+            return [
+                ('description' in card || data?.description) && ['.reader-summary', '简介'],
+                data?.first_mes && ['.st-opening', '开场白'],
+                !props.mobile && data?.personality && ['.st-settings-section', '设定'],
+                data?.uiTemplates?.length && ['.st-template', 'UI 模板'],
+                ['.comment-section', '评论'],
+            ].filter(Boolean);
+        });
+        let scroller, observer, frame = 0;
+        let targets = [];
+        let jump = null;
+        const destination = section => Math.max(0, Math.min(
+            scroller.scrollHeight - scroller.clientHeight,
+            section.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+                + scroller.scrollTop - nav.value.offsetHeight - 12
+        ));
+        const update = () => {
+            frame = 0;
+            if (!scroller || !nav.value || !targets.length) return;
+            // 模板进入视窗才会量出完整高度。只在抵达刚点击的位置时校正，用户滚走后不再跟随。
+            if (jump && Math.abs(scroller.scrollTop - jump.top) < 2) {
+                jump.reached = true;
+                if (Date.now() < jump.until) {
+                    const next = destination(jump.section);
+                    if (Math.abs(jump.top - next) > 2) {
+                        jump.top = next;
+                        scroller.scrollTo({ top: next, behavior: 'instant' });
+                    }
+                }
+                current.value = jump.selector;
+                return;
+            }
+            if (jump?.reached || (jump && Date.now() >= jump.until)) jump = null;
+            const line = scroller.getBoundingClientRect().top + nav.value.offsetHeight + 20;
+            let visible = targets[0];
+            for (const target of targets) {
+                if (target.element.getBoundingClientRect().top > line) break;
+                visible = target;
+            }
+            const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+            if (atEnd && scroller.scrollTop > 0) visible = targets.at(-1);
+            current.value = visible.selector;
+        };
+        const schedule = () => {
+            if (!frame) frame = requestAnimationFrame(update);
+        };
+        const collect = () => {
+            if (!scroller || !nav.value) return;
+            targets = chapters.value.map(([selector]) => ({
+                selector, element: nav.value.parentElement.querySelector(selector)
+            })).filter(target => target.element);
+            if (jump && !targets.some(target => target.element === jump.section)) jump = null;
+            schedule();
+        };
+        onMounted(() => {
+            if (props.mobile) return;
+            scroller = nav.value.closest('.st-reader-scroll');
+            if (!scroller) return;
+            collect();
+            scroller.addEventListener('scroll', schedule, { passive: true });
+            if (window.ResizeObserver) {
+                observer = new ResizeObserver(schedule);
+                observer.observe(nav.value.parentElement);
+                observer.observe(scroller);
+            }
+        });
+        watch(chapters, collect, { flush: 'post' });
+        onUnmounted(() => {
+            scroller?.removeEventListener('scroll', schedule);
+            observer?.disconnect();
+            cancelAnimationFrame(frame);
+        });
+        const jumpTo = async selector => {
+            if (selector === '.st-settings-section') {
+                personalityExpanded.value = true;
+                await nextTick();
+            }
+            const section = nav.value?.parentElement.querySelector(selector);
+            if (!section) return;
+            const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+            if (!scroller) return section.scrollIntoView({ block: 'start', behavior });
+            const top = destination(section);
+            jump = { selector, section, top, until: Date.now() + 1500 };
+            scroller.scrollTo({ top, behavior });
+            schedule();
+        };
+        return { nav, chapters, current, jumpTo };
+    },
+    template: `
+        <nav ref="nav" class="st-chapters" aria-label="跳转到作品章节">
+            <button v-for="[selector, label] in chapters" :key="selector" type="button"
+                    :aria-current="current === selector ? 'location' : null" @click="jumpTo(selector)">{{ label }}</button>
+        </nav>`
+};
+
+// Shared by the mobile sheet and the desktop panel. State comes from provide('cardDetail').
 const CardDetailBody = {
     props: { mobile: Boolean },
-    components: { CommentSection, UserAvatar, FollowButton, FeaturedBadge, WorkCoverCounts, WorkTags },
+    components: { CardDetailChapters, CommentSection, UserAvatar, FollowButton, FeaturedBadge, WorkCoverCounts, WorkTags },
     setup() {
-        const jumpTo = (event, selector) => {
-            const reader = event.currentTarget.closest('.character-reader-body');
-            reader?.querySelector(selector)?.scrollIntoView({
-                block:'start', behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'
-            });
-        };
-        return { ...inject('cardDetail'), coverExpanded: ref(false), jumpTo };
+        return { ...inject('cardDetail'), coverExpanded: ref(false) };
+    },
+    computed: {
+        introBlocks() {
+            const description = this.selectedCard?._display?.description;
+            if (this.mobile || !description || this.selectedCardDetailLoading || this.selectedCardDetailError) return null;
+            return window.SquareFrame?.descriptionBlocks(description);
+        }
     },
     template: `
         <div class="character-reader-body">
             <div class="reader-heading">
                 <div class="reader-title-group">
                     <h2 :class="mobile ? 'reader-card-title' : 'detail-title'">{{ selectedCard.name }}</h2>
+                    <work-metrics v-if="!mobile && !selectedCardDetailLoading && !selectedCardDetailError"
+                                  :card="selectedCard" :heat="shelfHeat(selectedCard)" :editable-heat="isAdmin"
+                                  @edit-heat="openHeatEdit(selectedCard)"></work-metrics>
                     <div v-if="(selectedCard.is_featured && selectedCard.review_status !== 'unreviewed') || selectedCard.discovery_genre || selectedCard.tags?.length || selectedCard.is_r18" class="detail-meta">
                         <featured-badge v-if="selectedCard.is_featured && selectedCard.review_status !== 'unreviewed'"></featured-badge>
                         <work-tags full :card="selectedCard"></work-tags>
@@ -391,12 +494,7 @@ const CardDetailBody = {
                 </ol>
                 <button v-if="approvalNotes.length > 1" type="button" :aria-expanded="showEarlierNotes" @click="showEarlierNotes = !showEarlierNotes">{{ showEarlierNotes ? '收起历史建议' : '查看更早的建议（' + (approvalNotes.length - 1) + '）' }}</button>
             </section>
-            <nav class="st-chapters" aria-label="跳转到作品章节">
-              <button type="button" v-if="'description' in selectedCard || selectedCard._display?.description" @click="jumpTo($event, '.reader-summary')">简介</button>
-              <button type="button" v-if="selectedCard._display?.first_mes" @click="jumpTo($event, '.st-opening')">开场白</button>
-              <button type="button" v-if="selectedCard._display?.uiTemplates?.length" @click="jumpTo($event, '.st-template')">UI 模板</button>
-              <button type="button" @click="jumpTo($event, '.comment-section')">评论</button>
-            </nav>
+            <card-detail-chapters :mobile="mobile"></card-detail-chapters>
             <div class="reader-extras">
                 <p v-if="detailCover.failed" class="mt-4 text-sm text-gray-500">封面暂时无法加载。</p>
                 <p v-if="selectedCard.clean_notes" class="detail-notes">{{ selectedCard.clean_notes }}</p>
@@ -408,7 +506,8 @@ const CardDetailBody = {
                         作品简介
                         <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
                     </h4>
-                    <div class="text-gray-700 prose prose-lg max-w-none leading-[2] tracking-wide break-words" v-html="renderMarkdown(selectedCard._display?.description || selectedCard.description || '暂无描述')"></div>
+                    <square-frame v-if="introBlocks" :key="selectedCard.id + '-intro'" :intro="introBlocks" @escape="closeSelectedCard"></square-frame>
+                    <div v-else class="text-gray-700 prose prose-lg max-w-none leading-[2] tracking-wide break-words" v-html="renderMarkdown(selectedCard._display?.description || selectedCard.description || '暂无描述')"></div>
                 </section>
 
             <div class="reader-rest space-y-10">
@@ -426,28 +525,30 @@ const CardDetailBody = {
                     {{ selectedCardDetailError }}
                 </section>
 
-                <section v-if="selectedCard._display.personality">
-                    <div class="detail-heading-row flex items-center">
-                        <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
-                        <h4 class="text-base font-black uppercase tracking-[0.2em] text-gray-400">设定</h4>
-                        <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
-                        <button type="button" @click="personalityExpanded = !personalityExpanded" :aria-expanded="personalityExpanded" :aria-label="personalityExpanded ? '收起设定' : '展开设定'" class="flex h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:text-gray-600 active:scale-95">
-                            <svg class="w-5 h-5 transition-transform duration-200" :class="personalityExpanded ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" d="M19 9l-7 7-7-7"/></svg>
-                        </button>
-                    </div>
-                    <transition name="fade">
-                        <div v-show="personalityExpanded" class="text-gray-700 prose prose-lg max-w-none leading-[2] tracking-wide break-words" v-html="renderMarkdown(selectedCard._display.personality)"></div>
-                    </transition>
-                </section>
+                <template v-for="part in (mobile ? ['settings', 'opening'] : ['opening', 'settings'])" :key="part">
+                    <section class="st-opening" v-if="part === 'opening' && selectedCard._display.first_mes">
+                        <h4 class="detail-heading">
+                            <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
+                            开场白
+                            <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
+                        </h4>
+                        <div :key="selectedCard.id + '-first-message'" class="text-gray-700 prose prose-lg max-w-none leading-relaxed tracking-normal break-words" v-html="renderMarkdown(selectedCard._display.first_mes, true)"></div>
+                    </section>
 
-                <section class="st-opening" v-if="selectedCard._display.first_mes">
-                    <h4 class="detail-heading">
-                        <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
-                        开场白
-                        <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
-                    </h4>
-                    <div :key="selectedCard.id + '-first-message'" class="text-gray-700 prose prose-lg max-w-none leading-relaxed tracking-normal break-words" v-html="renderMarkdown(selectedCard._display.first_mes, true)"></div>
-                </section>
+                    <section class="st-settings-section" v-if="part === 'settings' && selectedCard._display.personality">
+                        <div class="detail-heading-row flex items-center">
+                            <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
+                            <h4 class="text-base font-black uppercase tracking-[0.2em] text-gray-400">设定</h4>
+                            <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
+                            <button type="button" @click="personalityExpanded = !personalityExpanded" :aria-expanded="personalityExpanded" :aria-label="personalityExpanded ? '收起设定' : '展开设定'" class="flex h-8 w-8 items-center justify-center text-gray-400 transition-colors hover:text-gray-600 active:scale-95">
+                                <svg class="w-5 h-5 transition-transform duration-200" :class="personalityExpanded ? 'rotate-180' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.25" d="M19 9l-7 7-7-7"/></svg>
+                            </button>
+                        </div>
+                        <transition name="fade">
+                            <div v-show="personalityExpanded" class="text-gray-700 prose prose-lg max-w-none leading-[2] tracking-wide break-words" v-html="renderMarkdown(selectedCard._display.personality)"></div>
+                        </transition>
+                    </section>
+                </template>
 
                 <section class="st-template" v-if="selectedCard._display.uiTemplates && selectedCard._display.uiTemplates.length">
                     <h4 class="detail-heading">
@@ -511,6 +612,7 @@ const CardHolds = {
                 if (request === controller) busy.value = false;
             }
         }
+        onMounted(() => load());
         onUnmounted(() => request?.abort());
         const refresh = () => {
             if (panel.value?.open) return load(page.value);
@@ -520,8 +622,8 @@ const CardHolds = {
         return { panel, report, busy, error, state, page, filters, load, refresh, holdLabel };
     },
     template: `
-        <details ref="panel" class="rejection-history card-holds" @toggle="$event.currentTarget.open && refresh()">
-            <summary>
+        <details ref="panel" class="rejection-history card-holds" open>
+            <summary @click.prevent>
                 <svg class="rejection-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9v6m6-6v6"/></svg>
                 <strong>下架复核</strong>
                 <span v-if="report" class="rejection-count">{{ state ? filters[state] + ' ' : '' }}{{ report.total }} 张</span>
@@ -595,13 +697,14 @@ const PreviewTimeouts = {
                 if (request === controller) busy.value = false;
             }
         }
+        onMounted(() => load());
         onUnmounted(() => request?.abort());
         return { report, busy, error, offset, labels, load,
             dateOf: value => date.format(new Date(value)), timeOf: value => time.format(new Date(value)) };
     },
     template: `
-        <details class="rejection-history preview-timeouts" @toggle="$event.currentTarget.open && load()">
-            <summary>
+        <details class="rejection-history preview-timeouts" open>
+            <summary @click.prevent>
                 <svg class="rejection-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m6 2 2-2m-8 8 3-4"/></svg>
                 <strong>开场白超时</strong><span v-if="report" class="rejection-count">{{ report.total }} 次</span>
                 <svg class="rejection-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 8 5 5 5-5"/></svg>
@@ -654,12 +757,12 @@ const RejectionHistory = {
         }
         async function refresh() {
             cancel();
-            if (document.hidden) return;
+            if (document.hidden || !open.value) return;
             const request = new AbortController();
             controller = request;
             let delay = 30000;
             try {
-                const range = open.value ? day.value : 'summary';
+                const range = day.value;
                 const res = await fetch('/api/moderation/card-rejections?day=' + range, {
                     headers: props.authHeaders(), signal: request.signal, cache: 'no-store'
                 });
@@ -680,7 +783,7 @@ const RejectionHistory = {
             }
         }
         watch([day, open], () => { report.value = null; error.value = ''; refresh(); });
-        onMounted(() => { refresh(); document.addEventListener('visibilitychange', refresh); });
+        onMounted(() => document.addEventListener('visibilitychange', refresh));
         onUnmounted(() => { cancel(); document.removeEventListener('visibilitychange', refresh); });
         return { open, day, report, error, rows, onlyPending, formatTime, formatDate: reviewDate.format, statusLabel, refresh };
     },
@@ -815,6 +918,12 @@ const app = createApp({
         const cardPageLoading = ref(false);
         const showSortDropdown = ref(false);
         const loading = ref(true);
+        const reviewListError = ref('');
+        const retryReviewList = () => {
+            if (!isReviewQueue.value || loading.value) return;
+            const fetchPage = contentSection.value === 'uitemplates' ? fetchUiTemplates : fetchCards;
+            return fetchPage({ page: 1, force: true });
+        };
         const currentTab = ref('all');
         const contentSection = ref('all');
         const isDiscoveryList = computed(() => currentTab.value === 'all' && contentSection.value === 'all');
@@ -1129,13 +1238,7 @@ const app = createApp({
         const rphubImportOrigin = ref(null);
         const cardTransferProgress = reactive({ cardId: '', phase: '', loaded: 0, total: 0 });
         const isSelectedCardImporting = computed(() => Boolean(cardTransferProgress.cardId) && cardTransferProgress.cardId === selectedCard.value?.id);
-        const cardTransferPercent = computed(() => cardTransferProgress.phase === 'saving' ? 100
-            : cardTransferProgress.total > 0 ? Math.min(99, Math.floor(cardTransferProgress.loaded / cardTransferProgress.total * 100)) : null);
-        const cardTransferLabel = computed(() => {
-            if (cardTransferProgress.phase === 'preparing') return '正在准备角色卡…';
-            if (cardTransferProgress.phase === 'saving') return '下载完成，正在导入并切换角色…';
-            return `正在下载 · ${formatFileSize(cardTransferProgress.loaded)}${cardTransferProgress.total > 0 ? ' / ' + formatFileSize(cardTransferProgress.total) : ''}`;
-        });
+        let cardDoneTimer;
         let cardImportController = null;
         let pendingCardImport = null;
         const toasts = ref([]);
@@ -1170,15 +1273,14 @@ const app = createApp({
             windowWidth.value = window.innerWidth;
         };
 
+        // 从预览框切回工作台可能连续收到 focus 和 visibilitychange。仅合并自动刷新。
+        let lastAutoRefresh = Date.now();
         const handleWindowFocus = () => {
+            const now = Date.now();
+            if (document.hidden || now - lastAutoRefresh < 5000) return;
+            lastAutoRefresh = now;
             loadPublicSettings();
-            loadNotifications();
-        };
-
-        const handleVisibilityChange = () => {
-            if (!document.hidden) {
-                loadPublicSettings();
-            }
+            if (!notificationsLoading.value) loadNotifications();
         };
 
         // Comments Logic
@@ -2422,6 +2524,9 @@ const app = createApp({
         const getCatalogScope = () => isAdmin.value ? 'admin' : (userToken.value ? 'user' : 'guest');
 
         const clearCardListCaches = () => {
+            ++cardsRequestId;
+            ++uiTemplatesRequestId;
+            reviewListError.value = '';
             editionRanked.value = [];
             cardCatalogTotal.value = 0;
             uiTemplatesTotal.value = 0;
@@ -2552,13 +2657,7 @@ const app = createApp({
             const requestedPage = Math.max(1, Number(page) || 1);
             const requestedMotionKey = motionKeyForPage(requestedPage);
             const requestedScope = getCatalogScope();
-            if (requestedPage === 1 || force) fetchCardSectionCounts();
-            const requestId = ++cardsRequestId;
-            cardRequestController?.abort();
-            if (force) {
-                cardPageCache.clear();
-                fetchCardTags({ reset: true });
-            }
+            const review = isReviewQueue.value;
             const pageSize = catalogPageSize.value;
             const params = new URLSearchParams({
                 sort: cardApiSort.value,
@@ -2567,7 +2666,7 @@ const app = createApp({
                 offset: String((requestedPage - 1) * pageSize)
             });
             if (requestedScope === 'guest') params.set('exclude_r18', '1');
-            if (!requestedMine && requestedZone === 'reviewed') params.set('view', 'list');
+            if ((!requestedMine || review) && requestedZone === 'reviewed') params.set('view', 'list');
             if (requestedQuery) {
                 params.set('q', requestedQuery);
                 params.set('search_scope', 'work');
@@ -2584,7 +2683,18 @@ const app = createApp({
                 }
             }
             const queryKey = JSON.stringify(['cards', pageSize, requestedScope, requestedSort, requestedZone, requestedQuery, requestedTag, requestedMine, params.get('owned'), requestedAuthor, params.get('genre'), params.get('blocked'), params.get('blocked_authors'), params.get('blocked_titles'), params.get('seed')]);
-            const cached = !force ? getFreshCatalogPage(cardPageCache, queryKey, requestedPage) : null;
+            // 标签页与分区可能同一拍切换。审核只取当前页，不重复发同一请求或复用已审过的缓存。
+            const reviewKey = review && queryKey + ':' + requestedPage;
+            if (review && !force && cardRequestController?.reviewKey === reviewKey && !cardRequestController.signal.aborted) return;
+            const requestId = ++cardsRequestId;
+            cardRequestController?.abort();
+            reviewListError.value = '';
+            if (!review && (requestedPage === 1 || force)) fetchCardSectionCounts();
+            if (force) {
+                cardPageCache.clear();
+                if (!review) fetchCardTags({ reset: true });
+            }
+            const cached = !review && !force ? getFreshCatalogPage(cardPageCache, queryKey, requestedPage) : null;
             if (cached) {
                 editionRanked.value = cached.edition || [];
                 cards.value = cached.items;
@@ -2599,6 +2709,9 @@ const app = createApp({
             editionRanked.value = [];
             const controller = new AbortController();
             cardRequestController = controller;
+            controller.reviewKey = reviewKey;
+            const recordCount = review && StudioShell.beginReviewList('cards',
+                requestedQuery || requestedTag || ['updated', 'featured', 'following'].includes(requestedSort), force);
             let timedOut = false;
             const timeout = setTimeout(() => {
                 timedOut = true;
@@ -2610,6 +2723,7 @@ const app = createApp({
             try {
                 const resp = await fetch(API_BASE + '/api/cards?' + params.toString(), {
                     headers: getCardRequestHeaders(viewingOwnCards.value || requestedSort === 'following'),
+                    ...(review ? { cache: 'no-store' } : {}),
                     signal: controller.signal
                 });
                 if (!resp.ok) throw new Error('加载失败');
@@ -2617,7 +2731,9 @@ const app = createApp({
                 const items = Array.isArray(data) ? data : (data.items || []);
                 const totalHeader = resp.headers.get('X-Total-Count');
                 const activeZone = contentSection.value === 'unreviewed' ? 'unreviewed' : 'reviewed';
-                if (requestId !== cardsRequestId || requestedSort !== cardSort.value || requestedZone !== activeZone || requestedSection !== contentSection.value) return;
+                if (requestId !== cardsRequestId || requestedSort !== cardSort.value || requestedZone !== activeZone || requestedSection !== contentSection.value ||
+                    review !== isReviewQueue.value || requestedScope !== getCatalogScope()) return;
+                if (review && (!Array.isArray(data) || !/^\d+$/.test(totalHeader))) throw new Error('待审数量读取失败');
                 const preparedItems = items.map(prepareCard);
                 const responseTotal = totalHeader === null ? items.length : Number(totalHeader);
                 const total = Number.isFinite(responseTotal) ? responseTotal : items.length;
@@ -2628,22 +2744,24 @@ const app = createApp({
                 }
                 const pageItems = preparedItems.slice(0, pageSize);
                 const edition = [];
-                cacheCatalogPage(cardPageCache, queryKey, requestedPage, { items: pageItems, total, edition });
+                if (!review) cacheCatalogPage(cardPageCache, queryKey, requestedPage, { items: pageItems, total, edition });
+                if (recordCount) recordCount(totalHeader);
                 editionRanked.value = edition;
                 cards.value = pageItems;
                 cardCatalogTotal.value = total;
                 currentPage.value = requestedPage;
                 pendingCardPage.value = null;
-                if (databaseTags.value.length === 0 && !tagLibraryLoading.value) {
+                if (!review && databaseTags.value.length === 0 && !tagLibraryLoading.value) {
                     setTimeout(() => {
-                        if (databaseTags.value.length === 0 && !tagLibraryLoading.value) fetchCardTags({ reset: true });
+                        if (!isReviewQueue.value && databaseTags.value.length === 0 && !tagLibraryLoading.value) fetchCardTags({ reset: true });
                     }, 0);
                 }
             } catch (err) {
                 if (requestId !== cardsRequestId || (err.name === 'AbortError' && !timedOut)) return;
                 console.error('Fetch error:', err);
                 pendingCardPage.value = null;
-                showToast(timedOut ? '加载超时，请重试' : '这一页加载失败，请重试', 'error');
+                if (review) reviewListError.value = timedOut ? '角色卡队列加载超时' : '角色卡队列加载失败';
+                else showToast(timedOut ? '加载超时，请重试' : '这一页加载失败，请重试', 'error');
                 return;
             } finally {
                 clearTimeout(timeout);
@@ -2655,14 +2773,15 @@ const app = createApp({
         };
 
         const fetchUiTemplates = async (options = {}) => {
+            if (cupOpen.value || contentSection.value !== 'uitemplates') return;
             const pageSize = catalogPageSize.value;
             const { page = 1 } = options;
             const force = options.force ?? Object.keys(options).length === 0;
-            if (page === 1 || force) fetchCardSectionCounts();
+            const review = isReviewQueue.value;
+            if (!review && (page === 1 || force)) fetchCardSectionCounts();
             cardRequestController?.abort();
             cardRequestController = null;
             cardsRequestId += 1;
-            const requestId = ++uiTemplatesRequestId;
             const requestedSort = cardSort.value;
             const requestedQuery = String(searchQuery.value || '').trim();
             const requestedMine = currentTab.value === 'mine';
@@ -2670,7 +2789,6 @@ const app = createApp({
             const requestedPage = Math.max(1, Number(page) || 1);
             const requestedMotionKey = motionKeyForPage(requestedPage);
             const requestedScope = getCatalogScope();
-            uiTemplatesRequestController?.abort();
             if (force) uiTemplatePageCache.clear();
             const params = new URLSearchParams({
                 sort: requestedSort,
@@ -2681,7 +2799,12 @@ const app = createApp({
             if (requestedMine) params.set('mine', '1');
             if (requestedAuthor) params.set('author', String(requestedAuthor));
             const queryKey = JSON.stringify(['templates', pageSize, requestedScope, requestedSort, requestedQuery, requestedMine, requestedAuthor]);
-            const cached = !force ? getFreshCatalogPage(uiTemplatePageCache, queryKey, requestedPage) : null;
+            const reviewKey = review && queryKey + ':' + requestedPage;
+            if (review && !force && uiTemplatesRequestController?.reviewKey === reviewKey && !uiTemplatesRequestController.signal.aborted) return;
+            const requestId = ++uiTemplatesRequestId;
+            uiTemplatesRequestController?.abort();
+            reviewListError.value = '';
+            const cached = !review && !force ? getFreshCatalogPage(uiTemplatePageCache, queryKey, requestedPage) : null;
             if (cached) {
                 uiTemplates.value = cached.items;
                 uiTemplatesTotal.value = cached.total;
@@ -2694,6 +2817,9 @@ const app = createApp({
             }
             const controller = new AbortController();
             uiTemplatesRequestController = controller;
+            controller.reviewKey = reviewKey;
+            const recordCount = review && StudioShell.beginReviewList('templates',
+                requestedQuery || ['updated', 'featured', 'following'].includes(requestedSort), force);
             let timedOut = false;
             const timeout = setTimeout(() => {
                 timedOut = true;
@@ -2710,8 +2836,10 @@ const app = createApp({
                 });
                 if (!resp.ok) throw new Error('加载失败');
                 const items = await resp.json();
-                if (requestId !== uiTemplatesRequestId || requestedSort !== cardSort.value || contentSection.value !== 'uitemplates') return;
+                if (requestId !== uiTemplatesRequestId || requestedSort !== cardSort.value || contentSection.value !== 'uitemplates' ||
+                    review !== isReviewQueue.value || requestedScope !== getCatalogScope()) return;
                 const totalHeader = resp.headers.get('X-Total-Count');
+                if (review && (!Array.isArray(items) || !/^\d+$/.test(totalHeader))) throw new Error('待审数量读取失败');
                 const total = Number(totalHeader ?? items.length);
                 const responseTotal = Number.isFinite(total) ? total : items.length;
                 const lastPage = Math.max(1, Math.ceil(responseTotal / pageSize));
@@ -2719,7 +2847,8 @@ const app = createApp({
                     uiTemplatePageCache.delete(queryKey);
                     return fetchUiTemplates({ page: lastPage });
                 }
-                cacheCatalogPage(uiTemplatePageCache, queryKey, requestedPage, { items, total: responseTotal });
+                if (!review) cacheCatalogPage(uiTemplatePageCache, queryKey, requestedPage, { items, total: responseTotal });
+                if (recordCount) recordCount(totalHeader);
                 uiTemplates.value = items;
                 uiTemplatesTotal.value = responseTotal;
                 currentPage.value = requestedPage;
@@ -2728,7 +2857,8 @@ const app = createApp({
                 if (requestId !== uiTemplatesRequestId || (err.name === 'AbortError' && !timedOut)) return;
                 console.error('Fetch UI templates error:', err);
                 pendingCardPage.value = null;
-                showToast(timedOut ? '加载超时，请重试' : '这一页模板加载失败，请重试', 'error');
+                if (review) reviewListError.value = timedOut ? 'UI 模板队列加载超时' : 'UI 模板队列加载失败';
+                else showToast(timedOut ? '加载超时，请重试' : '这一页模板加载失败，请重试', 'error');
                 return;
             } finally {
                 clearTimeout(timeout);
@@ -3603,9 +3733,13 @@ const app = createApp({
         const previewTimeouts = ref(null);
         const archiveInbox = ref(null);
         const openReviewInbox = async (type) => {
-            if (StudioShell.studio) StudioShell.studio.modTab = type;
-            openMine(false);
+            if (!canModerate.value) return;
+            StudioShell.studio.modTab = type;
+            // 队列内看补档等记录时保留当前作品类型和页码，不在后台切换到角色卡。
+            if (!isReviewQueue.value) openMine(false);
+            else showUserMenu.value = false;
             await nextTick();
+            if (!isReviewQueue.value || StudioShell.studio.modTab !== type) return;
             const inbox = type === 'card-holds' ? cardHolds.value?.$el
                 : type === 'preview-timeouts' ? previewTimeouts.value?.$el
                 : type === 'rejections' ? rejectionHistory.value?.$el : archiveInbox.value;
@@ -3621,23 +3755,41 @@ const app = createApp({
             const stop = watch(canModerate, allowed => { if (allowed) { stop(); openReviewInbox(requestedInbox); } });
         }
         const quotaInbox = ref([]), inboxError = ref(''), inboxLoading = ref(false);
-        let inboxRequest = 0;
+        const inboxActor = computed(() => {
+            if (!isReviewQueue.value || !canModerate.value || StudioShell.studio.modTab !== 'archives') return null;
+            return isAdmin.value ? 'admin' : currentUser.value?.id;
+        });
+        let inboxRequest;
         const loadQuotaInbox = async () => {
-            const request = ++inboxRequest;
+            if (!inboxActor.value || inboxLoading.value) return;
+            const request = inboxRequest = new AbortController();
+            quotaInbox.value = [];
             inboxLoading.value = true; inboxError.value = '';
             try {
-                const resp = await fetch(API_BASE + '/api/moderation/submission-requests', { headers: moderationAuthHeaders(), cache: 'no-store' });
+                const resp = await fetch(API_BASE + '/api/moderation/submission-requests', {
+                    headers: moderationAuthHeaders(), cache: 'no-store', signal: request.signal
+                });
                 const rows = await resp.json();
                 if (!resp.ok) throw new Error(rows.error || '读取失败');
                 if (request === inboxRequest) quotaInbox.value = rows.map(row => ({ ...row, amount: row.requested, busy: false }));
             } catch (err) { if (request === inboxRequest) inboxError.value = err.message || '读取失败'; }
             finally { if (request === inboxRequest) inboxLoading.value = false; }
         };
-        watch([userToken, canModerate], () => { ++inboxRequest; quotaInbox.value = []; inboxError.value = ''; inboxLoading.value = false; });
+        const cancelQuotaInbox = () => {
+            inboxRequest?.abort();
+            inboxRequest = null;
+            quotaInbox.value = []; inboxError.value = ''; inboxLoading.value = false;
+        };
+        watch(inboxActor, actor => {
+            cancelQuotaInbox();
+            if (actor) loadQuotaInbox();
+        });
+        onUnmounted(cancelQuotaInbox);
         const reviewQuotaRequest = async (row, status) => {
-            if (row.busy) return;
+            const actor = inboxActor.value;
+            if (!actor || actor === row.user_id || row.busy || !quotaInbox.value.includes(row)) return;
             const decision = status === 'rejected' ? await askForRejection('request', row.username) : {};
-            if (!decision) return;
+            if (!decision || actor !== inboxActor.value || row.busy || !quotaInbox.value.includes(row)) return;
             row.busy = true;
             try {
                 const resp = await fetch(API_BASE + '/api/moderation/submission-requests/' + row.id, {
@@ -3648,7 +3800,14 @@ const app = createApp({
                 if (!resp.ok) throw new Error(data.error || '审核失败');
                 showToast(status === 'approved' ? '已发放补档名额' : '申请已退回', 'success');
             } catch (err) { showToast(err.message || '审核失败', 'error'); }
-            finally { row.busy = false; loadQuotaInbox(); }
+            finally {
+                row.busy = false;
+                if (actor === inboxActor.value) {
+                    // 多件操作接连完成时，先前启动的刷新可能还包含刚处理的记录。
+                    if (inboxLoading.value) cancelQuotaInbox();
+                    loadQuotaInbox();
+                }
+            }
         };
         const certificationEndpoint = API_BASE + '/api/user/author-certification';
         const closeUpload = () => { showUploadModal.value = false; };
@@ -3881,7 +4040,13 @@ const app = createApp({
                 const data = await resp.json().catch(() => ({}));
                 if (!resp.ok) throw new Error(data.error || '删除失败');
                 showToast('模板已删除', 'success');
-                fetchUiTemplates();
+                if (selectedTemplate.value?.id === template.id) closeTemplateDetail();
+                uiTemplatePageCache.clear();
+                const active = !cupOpen.value && contentSection.value === 'uitemplates';
+                if (active) fetchUiTemplates({ page: currentPage.value, force: true });
+                if ((!active || !isReviewQueue.value) && template.review_status === 'pending') {
+                    StudioShell.requestReviewCount('templates');
+                }
             } catch (err) {
                 showToast('删除失败: ' + err.message, 'error');
             }
@@ -4964,48 +5129,6 @@ const app = createApp({
             }
         };
 
-        const fetchCardImportBuffer = async (url, headers, signal) => {
-            const maxSize = 100 * 1024 * 1024;
-            const resp = await fetch(API_BASE + url, { headers, signal });
-            if (!resp.ok) {
-                const data = await resp.json().catch(() => ({}));
-                throw new Error(data.error || '下载角色卡失败');
-            }
-            const encoding = resp.headers.get('Content-Encoding');
-            const total = !encoding || encoding === 'identity' ? Number(resp.headers.get('Content-Length')) || 0 : 0;
-            if (total > maxSize) {
-                await resp.body?.cancel();
-                throw new Error('角色卡文件超过 100 MB，请下载后手动导入');
-            }
-            Object.assign(cardTransferProgress, { phase: 'downloading', loaded: 0, total });
-            let blob;
-            if (resp.body?.getReader) {
-                const reader = resp.body.getReader();
-                const chunks = [];
-                try {
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-                        cardTransferProgress.loaded += value.byteLength;
-                        if (cardTransferProgress.loaded > maxSize) {
-                            await reader.cancel();
-                            throw new Error('角色卡文件超过 100 MB，请下载后手动导入');
-                        }
-                        chunks.push(value);
-                    }
-                    blob = new Blob(chunks, { type: resp.headers.get('Content-Type') || 'image/png' });
-                } finally {
-                    reader.releaseLock();
-                }
-            } else {
-                blob = await resp.blob();
-                cardTransferProgress.loaded = blob.size;
-            }
-            if (!blob.size) throw new Error('角色卡文件为空');
-            if (blob.size > maxSize) throw new Error('角色卡文件超过 100 MB，请下载后手动导入');
-            return blob.arrayBuffer();
-        };
-
         const sendCardToRPHub = async (buffer) => {
             const requestId = crypto.randomUUID();
             let timeout;
@@ -5028,12 +5151,18 @@ const app = createApp({
             if (preparingCardIds.size) overlappingCardRequests = true;
             preparingCardIds.add(card.id);
             try {
-                const resp = await fetch(API_BASE + '/api/cards/' + card.id + '/download', {
-                    method: 'POST', headers, signal,
-                    body: importOnly ? undefined : JSON.stringify({ delivery: 'browser' })
-                });
-                const data = await resp.json().catch(() => ({}));
-                if (!resp.ok) throw new Error(data.error || '下载次数更新失败');
+                let result;
+                if (importOnly) {
+                    result = await CardImport.request(card.id, headers, signal);
+                } else {
+                    const resp = await fetch(API_BASE + '/api/cards/' + card.id + '/download', {
+                        method: 'POST', headers, signal, body: JSON.stringify({ delivery: 'browser' })
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok) throw new Error(data.error || '下载次数更新失败');
+                    result = { data };
+                }
+                const { data } = result;
                 if (accountId !== currentUser.value?.id || adminSession !== isAdmin.value) {
                     throw new Error('登录状态已更改，请重试');
                 }
@@ -5054,8 +5183,8 @@ const app = createApp({
                     card.already_downloaded = true;
                     if (selectedCard.value?.id === card.id) selectedCard.value.already_downloaded = true;
                 }
-                if (!data.download_url) throw new Error('下载链接生成失败');
-                return data;
+                if (!result.file && !data.download_url) throw new Error('下载链接生成失败');
+                return result;
             } finally {
                 preparingCardIds.delete(card.id);
                 if (!preparingCardIds.size && overlappingCardRequests) {
@@ -5066,6 +5195,8 @@ const app = createApp({
             }
         };
 
+        // 切换身份后，前一个账号尚未收完的文件不能继续写进角色库。
+        watch([userToken, isAdmin, () => currentUser.value?.id], () => cardImportController?.abort(), { flush: 'sync' });
         const downloadCard = async (card, importOnly = false) => {
             if (!card || preparingCardIds.has(card.id) || (importOnly && cardTransferProgress.cardId)) return;
             if (importOnly && rphubImportOrigin.value === null) {
@@ -5087,32 +5218,40 @@ const app = createApp({
 
             const controller = importOnly ? new AbortController() : null;
             if (importOnly) {
+                clearTimeout(cardDoneTimer);
                 cardImportController = controller;
                 Object.assign(cardTransferProgress, { cardId: card.id, phase: 'preparing', loaded: 0, total: 0 });
             }
             try {
                 const headers = isAdmin.value ? adminAuthHeaders() : userAuthHeaders();
-                const data = await prepareCardDownload(card, headers, importOnly, controller?.signal);
                 if (!importOnly) {
+                    const { data } = await prepareCardDownload(card, headers, false);
                     triggerDirectDownload(data.download_url, `${card.name || 'character-card'}.png`);
                     showToast(data.previously_downloaded ? '已发起下载，请查看浏览器下载列表；本次不消耗下载次数' : '已发起下载，请查看浏览器下载列表', 'success');
                     return;
                 }
-                if (controller.signal.aborted) return;
-                const buffer = await fetchCardImportBuffer(data.download_url, headers, controller.signal);
+                const { buffer } = await CardImport.receive({
+                    id: card.id, headers, controller,
+                    prepare: signal => prepareCardDownload(card, headers, true, signal),
+                    progress: state => Object.assign(cardTransferProgress, state),
+                });
                 if (controller.signal.aborted) return;
                 cardTransferProgress.phase = 'saving';
                 const name = await sendCardToRPHub(buffer);
+                if (controller.signal.aborted) return;
+                cardTransferProgress.phase = 'done';
                 showToast(`已将“${name || card.name}”导入角色库`, 'success');
             } catch (err) {
-                if (err.name === 'AbortError') return;
+                if (err.code === 'RPH_IMPORT_TIMEOUT') void refreshUserCredits();
+                else if (controller?.signal.aborted || err.name === 'AbortError') return;
                 console.error('Download error:', err);
                 showToast(err.message || (importOnly ? '导入失败' : '下载失败'), 'error', 4000);
             } finally {
                 if (controller) {
                     cardImportController = null;
-                    cardTransferProgress.cardId = '';
-                    cardTransferProgress.phase = '';
+                    const reset = () => Object.assign(cardTransferProgress, { cardId: '', phase: '' });
+                    if (cardTransferProgress.phase === 'done') cardDoneTimer = setTimeout(reset, 1100);
+                    else reset();
                 }
             }
         };
@@ -5321,11 +5460,17 @@ const app = createApp({
         };
         // The comment section appears once the detail has loaded, so wait for it (about five seconds at most).
         const scrollToComments = async () => {
+            const cardId = selectedCard.value?.id;
+            const templateId = selectedTemplate.value?.id;
+            if (!cardId && !templateId) return;
             for (let attempt = 0; attempt < 50; attempt++) {
                 await nextTick();
-                const section = [...document.querySelectorAll('.comment-section')].find(element => element.getClientRects().length);
+                if (selectedCard.value?.id !== cardId || selectedTemplate.value?.id !== templateId) return;
+                const section = cardId ? cardReader.value?.querySelector('.comment-section')
+                    : [...document.querySelectorAll('.comment-section')].find(element => element.getClientRects().length);
                 if (section && !selectedCardDetailLoading.value && !selectedTemplateLoading.value) {
-                    section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+                    section.scrollIntoView({ behavior, block: 'start' });
                     return;
                 }
                 await new Promise(resolve => setTimeout(resolve, 100));
@@ -5341,6 +5486,7 @@ const app = createApp({
             }
             if (item.card_id) await openCardFromLink(item.card_id);
             else await openTemplateDetail({ id: item.template_id });
+            if (item.card_id && selectedCard.value?.id !== item.card_id) return;
             scrollToComments();
         };
         watch([canBrowseR18, () => currentUser.value?.id], ([allowed, id], [, oldId]) => {
@@ -5769,7 +5915,7 @@ const app = createApp({
             if (section === 'uitemplates') fetchUiTemplates({ page: 1 });
             else {
                 fetchCards({ page: 1 });
-                fetchCardTags({ reset: true });
+                if (!isReviewQueue.value) fetchCardTags({ reset: true });
             }
         });
         watch(cupOpen, (open) => {
@@ -5839,7 +5985,7 @@ const app = createApp({
             } catch {}
         };
 
-        watch(isAdmin, enabled => {
+        watch(() => isAdmin.value && viewingOwnCards.value, enabled => {
             if (enabled) fetchVisits();
             else totalVisits.value = 0;
         });
@@ -5874,7 +6020,10 @@ const app = createApp({
 
         onMounted(() => {
             // A shared address opens once the session is known, so permissions and the R18 choice are the visitor's own.
-            Promise.allSettled([checkAdminToken(), checkUserToken(), loadPublicSettings()]).then(async () => {
+            // 公共公告和上传设置不参与审核授权，网络慢时也不阻塞队列首屏。
+            const settings = loadPublicSettings();
+            const reviewEntry = StudioShell.studio.intent === 'reviews';
+            Promise.allSettled([checkAdminToken(), checkUserToken(), ...(reviewEntry ? [] : [settings])]).then(async () => {
                 firstSession = null;
                 restoringUser.value = false;
                 await applyLocationRoute();
@@ -5886,7 +6035,7 @@ const app = createApp({
             window.addEventListener('resize', handleWindowResize);
             authorMotionPreference.addEventListener?.('change', syncAuthorMotion);
             window.addEventListener('focus', handleWindowFocus);
-            document.addEventListener('visibilitychange', handleVisibilityChange);
+            document.addEventListener('visibilitychange', handleWindowFocus);
             document.addEventListener('pointerdown', dismissSortOutside, true);
             document.addEventListener('focusin', dismissSortOutside);
             document.addEventListener('click', () => { showUserMenu.value = false; showNotifications.value = false; });
@@ -5901,6 +6050,7 @@ const app = createApp({
             document.removeEventListener('pointerdown', dismissSortOutside, true);
             document.removeEventListener('focusin', dismissSortOutside);
             detailRequest?.abort();
+            clearTimeout(cardDoneTimer);
             cardImportController?.abort();
             pendingCardImport?.reject(new Error('导入已取消'));
             turnstileRenderVersion += 1;
@@ -5910,7 +6060,7 @@ const app = createApp({
             window.removeEventListener('resize', handleWindowResize);
             authorMotionPreference.removeEventListener?.('change', syncAuthorMotion);
             window.removeEventListener('focus', handleWindowFocus);
-            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            document.removeEventListener('visibilitychange', handleWindowFocus);
             window.removeEventListener('message', handleWindowMessage);
             window.removeEventListener('popstate', applyLocationRoute);
             clearInterval(notificationTimer);
@@ -5934,6 +6084,7 @@ const app = createApp({
 
         provide('cardDetail', {
             studio: StudioShell.studio, reviewCard, closeSelectedCard, previewCard,
+            isAdmin, shelfHeat, openHeatEdit,
             favoriteActive, favoriteBusy, toggleFavorite, ownerReviewCard, approvalNotes, approvalNotesFailed,
             canModerate, currentUser, startEditCard, isPublishedCard, isPrivateCard, holdLabel, openVisibility,
             approvalNotesRetry, showEarlierNotes, formatDate,
@@ -5959,6 +6110,7 @@ const app = createApp({
 
         return {
             studio: StudioShell.studio, loadCatalog: () => fetchCards({ page: 1 }), scrollToComments, isDark, themeFollowsParent, toggleTheme,
+            reviewListError, retryReviewList,
             isDiscoveryList, discoveryGenres, discoveryGenre, shuffleDiscovery, blockRules, blockedTags, blockedAuthors, blockCount, isBlockedAuthor, toggleAuthorBlock, titleDraft, titleWords, addTitleWord, removeTitleWord,
             authorQuery, blockAuthorResults: blockAuthorLookup.result, resetAuthorResults, searchBlockAuthors, blockDialog, openBlockSettings,
             customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
@@ -5980,7 +6132,7 @@ const app = createApp({
             isPublishedCard, isPrivateCard, holdLabel, formatDate, openVisibility, confirmVisibility,
             visibilityDialog, visibilityTarget, visibilityBusy, visibilityReason, visibilityReasonLength, visibilityError,
             selectedCard, previewCard, downloadCard, deleteCard, deleteDialog, deleteTarget, deleteBusy, deleteError, confirmDeleteCard, toggleFeatured, reviewCard, markCardThumbnailLoaded, markCardThumbnailError,
-            rphubImportOrigin, preparingCardIds, isSelectedCardImporting, cardTransferPercent, cardTransferLabel,
+            rphubImportOrigin, preparingCardIds, isSelectedCardImporting, cardTransferProgress,
             previewOpening, previewCancel, cancelPreviewLoad, closeSelectedCard,
             toasts, currentTab, contentSection, myUploadedIds, popularTags, visiblePopularTags, showPopularTagsToggle, searchTagPool, modalPopularTags, refreshSearchTags, searchTag,
             isUiTemplateCard, uiTemplateCardsCount, emptyStateTitle, emptyStateDescription, emptyStateActionLabel, showEmptyStateAction, uploadButtonLabel,
@@ -6183,6 +6335,7 @@ document.addEventListener('click', (event) => {
     if (event.target !== pressTarget && event.target.matches?.('.fixed.inset-0')) event.stopPropagation();
 }, true);
 app.component('st-icon', StudioShell.icon);
+app.component('work-metrics', WorkMetrics);
 app.component('card-review-actions', {
     setup() { return inject('cardDetail'); },
     template: '#card-review-actions'

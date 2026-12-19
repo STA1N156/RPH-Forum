@@ -26,10 +26,8 @@
     </script>
     <script src="/theme.js?v=20261011-dark"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <!-- Disable HTML caching so clients always receive the latest UI logic. -->
-    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-    <meta http-equiv="Pragma" content="no-cache">
-    <meta http-equiv="Expires" content="0">
+    <!-- Load the large controller in parallel while keeping execution after the templates. -->
+    <link rel="preload" as="script" href="/studio-core.js?v=20261219.7" fetchpriority="high">
     <title>创作中心 · 万相广场</title>
     <link rel="icon" href="/wanxiang.svg?v=3">
     <meta name="description" content="发现、分享与收藏角色卡和 UI 模板。">
@@ -37,7 +35,7 @@
     <link rel="stylesheet" href="/rejection-dialog.css?v=20261203-approval">
     <script src="/rejection-dialog.js?v=20261219-r7"></script>
     <script src="/vue.global.js"></script>
-    <script src="/events/typhon.js?v=20261219-v12b"></script>
+    <script src="/events/typhon.js?v=20261219-v12c"></script>
     <script src="/events/page-motion.js?v=abda34a70e" defer></script>
     <link rel="stylesheet" href="/events/typhon.css?v=20261219-v12">
     <script src="/ui-template-preview.js"></script>
@@ -259,10 +257,11 @@
             display: block;
         }
     </style>
+    <link rel="stylesheet" href="/card-import.css?v=1">
     <link rel="stylesheet" href="/modern.css?v=20261219-plain">
     <link rel="stylesheet" href="/plaza-refresh.css?v=20261219-plain">
     <link rel="stylesheet" href="/plaza-discovery.css?v=20261219-plain">
-    <script src="/lucide.min.js"></script>
+    <script src="/lucide-plaza.js"></script>
     <script src="/studio-shell.js?v=20261219.6"></script>
     <link rel="stylesheet" href="/studio.css?v=20261219.8">
     <link rel="stylesheet" href="/square-onboard.css?v=15">
@@ -490,7 +489,15 @@
               <div>
                 <h1>{{isReviewQueue?'审核队列':viewingOwnCards?(contentSection==='uitemplates'?'我的 UI 模板':contentSection==='unreviewed'?'无收益区':'我的角色卡'):'UI 模板'}}</h1>
                 <p v-if="isReviewQueue">点卡面看详情，在卡面或详情里都能直接通过、留言通过或退回。补档、下架复核和超时记录在下方分页查看。</p>
-                <p v-if="isReviewQueue" class="mod-today"><st-icon name="ListChecks"></st-icon><span v-if="studio.reviewedToday">今天你已经审了 <b>{{ studio.reviewedToday }}</b> 件{{ studio.reviewTotal ? '，队列里还有 ' + studio.reviewTotal + ' 件' : '，队列清空啦' }}。谢谢你！</span><span v-else>{{ studio.reviewTotal ? '队列里有 ' + studio.reviewTotal + ' 件等你，慢慢来，不着急。' : '队列是空的，今天可以歇一歇。' }}</span></p>
+                <p v-if="isReviewQueue" class="mod-today" role="status">
+                  <st-icon name="ListChecks"></st-icon>
+                  <span v-if="loading">正在加载待审作品…</span>
+                  <span v-else-if="reviewListError">暂时无法读取待审作品。</span>
+                  <span v-else-if="studio.reviewCountFailed.cards || studio.reviewCountFailed.templates">部分待审数量未能获取。<button type="button" class="mod-ghost" @click="studio.retryReviewCounts()">重试</button></span>
+                  <span v-else-if="studio.reviewTotal === null">正在统计待审数量…</span>
+                  <span v-else-if="studio.reviewedToday">今天你已经审了 <b>{{ studio.reviewedToday }}</b> 件{{ studio.reviewTotal ? '，队列里还有 ' + studio.reviewTotal + ' 件' : '，队列清空啦' }}。谢谢你！</span>
+                  <span v-else>{{ studio.reviewTotal ? '队列里有 ' + studio.reviewTotal + ' 件等你，慢慢来，不着急。' : '队列是空的，今天可以歇一歇。' }}</span>
+                </p>
                 <p v-else-if="viewingOwnCards">点击作品查看详情，修改内容或管理发布状态。</p>
                 <p v-else>查看模板的预览效果与可用变量，下载到 RP-Hub 使用。</p>
               </div>
@@ -500,8 +507,8 @@
               <button v-for="[key, label, icon] in studio.modTabs" :key="key" type="button" role="tab" :aria-selected="studio.modTab === key" @click="studio.modShow(key)"><st-icon :name="icon"></st-icon>{{ label }}<b v-if="key === 'queue' && studio.reviewTotal" class="st-count">{{ studio.reviewTotal }}</b></button>
               <button type="button" class="xr-help" @click="guide('review')" title="小R 讲解审核台"><st-icon name="BookOpen"></st-icon>小R 讲解</button>
             </nav>
-            <details ref="archiveInbox" id="archive-inbox" v-if="isReviewQueue && contentSection === 'all'" v-show="studio.modTab === 'archives'" class="quota-inbox mod-panel" @toggle="$event.currentTarget.open && loadQuotaInbox()">
-                <summary>补档申请</summary>
+            <details ref="archiveInbox" id="archive-inbox" v-if="isReviewQueue && studio.modTab === 'archives'" open class="quota-inbox mod-panel">
+                <summary @click.prevent>补档申请</summary>
                 <div class="mod-panel-head">
                     <p>作者的每周投稿名额用完后可以申请补档，批准张数可以少于申请。</p>
                     <button type="button" class="mod-ghost" @click="loadQuotaInbox" :disabled="inboxLoading"><st-icon name="RefreshCw"></st-icon>刷新</button>
@@ -509,25 +516,28 @@
                 <p v-if="inboxLoading" class="mod-message" role="status">正在读取…</p>
                 <p v-else-if="inboxError" class="mod-message" role="alert">{{ inboxError }}</p>
                 <div v-else-if="!quotaInbox.length" class="mod-empty"><st-icon name="Inbox"></st-icon><b>本周没有待处理的补档申请</b></div>
-                <article v-for="row in quotaInbox" :key="row.id" class="mod-row">
-                    <div class="mod-row-main">
-                        <strong>{{ row.username }}</strong><span class="mod-chip">申请 {{ row.requested }} 张</span>
-                        <p>{{ row.reason }}</p>
-                    </div>
-                    <form class="mod-row-actions" @submit.prevent="reviewQuotaRequest(row, 'approved')">
-                        <label>批准<input type="number" v-model.number="row.amount" min="1" :max="row.requested" required>张</label>
-                        <button type="button" class="mod-reject" @click="reviewQuotaRequest(row, 'rejected')" :disabled="row.busy">退回</button>
-                        <button type="submit" class="mod-approve" :disabled="row.busy">批准</button>
-                    </form>
-                </article>
+                <template v-else>
+                    <article v-for="row in quotaInbox" :key="row.id" class="mod-row">
+                        <div class="mod-row-main">
+                            <strong>{{ row.username }}</strong><span class="mod-chip">申请 {{ row.requested }} 张</span>
+                            <p>{{ row.reason }}</p>
+                        </div>
+                        <span v-if="!isAdmin && isSelf(row.user_id)" class="mod-chip">自己的申请请交由其他审核员处理</span>
+                        <form v-else class="mod-row-actions" @submit.prevent="reviewQuotaRequest(row, 'approved')">
+                            <label>批准<input type="number" v-model.number="row.amount" min="1" :max="row.requested" required>张</label>
+                            <button type="button" class="mod-reject" @click="reviewQuotaRequest(row, 'rejected')" :disabled="row.busy">退回</button>
+                            <button type="submit" class="mod-approve" :disabled="row.busy">批准</button>
+                        </form>
+                    </article>
+                </template>
             </details>
-            <card-holds v-if="isReviewQueue && contentSection === 'all'" v-show="studio.modTab === 'card-holds'" class="mod-panel"
+            <card-holds v-if="isReviewQueue && studio.modTab === 'card-holds'" class="mod-panel"
                 id="card-holds" ref="cardHolds" :key="isAdmin ? 'admin-holds' : 'holds-' + currentUser.id"
                 :auth-headers="moderationAuthHeaders" :format-date="formatDate" @open-card="openCardFromLink"></card-holds>
-            <rejection-history v-if="isReviewQueue && contentSection === 'all'" v-show="studio.modTab === 'rejections'" class="mod-panel"
+            <rejection-history v-if="isReviewQueue && studio.modTab === 'rejections'" class="mod-panel"
                 id="rejection-inbox" ref="rejectionHistory" :key="isAdmin ? 'admin' : currentUser.id" :auth-headers="moderationAuthHeaders"
                 @open-card="openCardFromLink"></rejection-history>
-            <preview-timeouts v-if="isReviewQueue && contentSection === 'all'" v-show="studio.modTab === 'preview-timeouts'" class="mod-panel"
+            <preview-timeouts v-if="isReviewQueue && studio.modTab === 'preview-timeouts'" class="mod-panel"
                 id="preview-timeouts" ref="previewTimeouts" :key="isAdmin ? 'admin-previews' : 'previews-' + currentUser.id"
                 :auth-headers="moderationAuthHeaders" @open-card="openCardFromLink"></preview-timeouts>
             <section v-if="currentTab==='mine' && !isReviewQueue" class="st-credits" aria-label="下载额度">
@@ -612,7 +622,7 @@
                         <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h7"/></svg>
                         角色卡
                         <span v-if="isReviewQueue && studio.reviewCounts.cards != null" class="st-count" :class="{ quiet: !studio.reviewCounts.cards }">{{ studio.reviewCounts.cards }}</span>
-                        <span v-else-if="currentTab !== 'mine' || (contentSection === 'all' && !loading)" class="text-[10px] opacity-70">{{ currentTab === 'mine' ? currentListLength : cardSectionCounts.reviewed }}</span>
+                        <span v-else-if="currentTab !== 'mine' || (viewingOwnCards && contentSection === 'all' && !loading)" class="text-[10px] opacity-70">{{ currentTab === 'mine' ? currentListLength : cardSectionCounts.reviewed }}</span>
                     </button>
                     <button v-if="!viewingOwnCards || !canModerate" @click="contentSection = 'uitemplates'" :aria-pressed="contentSection === 'uitemplates'"
                             class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 flex-shrink-0"
@@ -622,7 +632,7 @@
                         <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 5a2 2 0 012-2h12a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V5zm4 3h8M8 12h8M8 16h5"/></svg>
                         UI 模板
                         <span v-if="isReviewQueue && studio.reviewCounts.templates != null" class="st-count" :class="{ quiet: !studio.reviewCounts.templates }">{{ studio.reviewCounts.templates }}</span>
-                        <span v-else-if="currentTab !== 'mine' || (contentSection === 'uitemplates' && !loading)" class="text-[10px] opacity-80">{{ currentTab === 'mine' ? currentListLength : uiTemplateCardsCount }}</span>
+                        <span v-else-if="currentTab !== 'mine' || (viewingOwnCards && contentSection === 'uitemplates' && !loading)" class="text-[10px] opacity-80">{{ currentTab === 'mine' ? currentListLength : uiTemplateCardsCount }}</span>
                     </button>
                     <button v-if="(currentTab === 'author' && isSelf(viewingAuthor.id) && cardSectionCounts.unreviewed > 0) || viewingOwnCards" @click="contentSection = 'unreviewed'" :aria-pressed="contentSection === 'unreviewed'"
                             class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 flex-shrink-0"
@@ -755,6 +765,24 @@
             </div>
 
             <!-- Empty State -->
+            <section v-else-if="isReviewQueue && reviewListError" v-show="studio.modTab === 'queue'" role="alert" class="st-empty">
+              <st-icon name="RefreshCw"></st-icon>
+              <h3>{{ reviewListError }}</h3>
+              <button type="button" class="st-sign" @click="retryReviewList">重新加载</button>
+            </section>
+            <section v-else-if="isReviewQueue && currentListLength === 0" v-show="studio.modTab === 'queue'" class="st-empty">
+              <template v-if="searchQuery || selectedTag || ['featured', 'updated', 'following'].includes(cardSort)">
+                <st-icon name="SearchX"></st-icon>
+                <h3>没有符合条件的待审作品</h3>
+                <button type="button" class="st-sign" @click="clearCardFilters(); cardSort='latest'">清除筛选</button>
+              </template>
+              <template v-else>
+                <st-icon name="ClipboardCheck"></st-icon>
+                <h3>{{ contentSection==='uitemplates' ? '没有待审核的 UI 模板' : '没有待审核的角色卡' }}</h3>
+                <button v-if="contentSection==='all' && studio.reviewCounts.templates" type="button" class="st-sign" @click="contentSection='uitemplates'">查看待审模板</button>
+                <button v-else-if="contentSection==='uitemplates' && studio.reviewCounts.cards" type="button" class="st-sign" @click="studio.showCards()">查看待审角色卡</button>
+              </template>
+            </section>
             <section v-else-if="currentListLength===0" v-show="!isReviewQueue || studio.modTab === 'queue'" class="st-empty" data-byline-shelf="catalog">
               <st-icon :name="searchQuery||selectedTag?'SearchX':isReviewQueue?'ClipboardCheck':contentSection==='uitemplates'?'PanelsTopLeft':'FolderOpen'"></st-icon>
               <h3>{{emptyStateTitle}}</h3>
@@ -996,7 +1024,7 @@
             </div>
 
             <!-- Pagination -->
-            <div v-if="(!loading || turningCatalogPage) && totalPages > 0" v-show="!isReviewQueue || studio.modTab === 'queue'" class="pager flex flex-col items-center">
+            <div v-if="(!loading || turningCatalogPage) && totalPages > 0 && !(isReviewQueue && reviewListError)" v-show="!isReviewQueue || studio.modTab === 'queue'" class="pager flex flex-col items-center">
                 <nav class="pager-pages" aria-label="作品列表分页" :aria-busy="turningCatalogPage">
                     <button type="button" class="pager-arrow" aria-label="上一页" :disabled="currentPage === 1" @click="goToPage(currentPage - 1, $event)">‹</button>
                     <template v-for="(p, index) in pageNumbers" :key="p === '...' ? 'gap-' + index : p">
@@ -1234,7 +1262,7 @@
                         <span class="font-bold text-gray-800">标签库</span>
                         <span class="text-xs font-bold text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full">{{ tagLibraryLoading && tagLibraryDisplayTotal === 0 ? '加载中' : tagLibraryDisplayTotal + ' 个' }}</span>
                     </div>
-                    <button @click="showTagLibrary = false" class="modal-close">
+                    <button @click="showTagLibrary = false" class="modal-close" aria-label="关闭标签库">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
                 </div>
@@ -1342,7 +1370,7 @@
                     <button v-if="isTemplateOwnedByCurrentUser(selectedTemplate) || isAdmin" @click="startEditTemplate(selectedTemplate)" class="w-14 bg-blue-50 hover:bg-blue-100 text-blue-500 rounded-2xl flex items-center justify-center transition-colors" title="编辑">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
                     </button>
-                    <button v-if="isTemplateOwnedByCurrentUser(selectedTemplate) || canModerate" @click="deleteTemplate(selectedTemplate); closeTemplateDetail()" class="w-14 bg-red-50 hover:bg-red-100 text-red-500 rounded-2xl flex items-center justify-center transition-colors" title="删除">
+                    <button v-if="isTemplateOwnedByCurrentUser(selectedTemplate) || canModerate" @click="deleteTemplate(selectedTemplate)" class="w-14 bg-red-50 hover:bg-red-100 text-red-500 rounded-2xl flex items-center justify-center transition-colors" title="删除">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                     </button>
                 </div>
@@ -1504,7 +1532,7 @@
                         <div v-if="false" class="flex flex-col items-center gap-4 p-4 bg-gray-50 rounded-3xl border border-gray-100 shadow-inner mb-4 flex-1 justify-center min-h-0">
                             <!-- Image -->
                             <div class="relative w-40 sm:w-48 flex-shrink-0 aspect-[3/4] rounded-2xl overflow-hidden shadow-lg ring-4 ring-white">
-                                <img :src="uploadingCard.avatar_url" class="w-full h-full object-cover">
+                                <img :src="uploadingCard.avatar_url" class="w-full h-full object-cover" alt="投稿封面预览">
                                 <div class="absolute top-2 right-2 bg-green-500 text-white p-1.5 rounded-full shadow-md animate-scale-in">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path></svg>
                                 </div>
@@ -1652,7 +1680,7 @@
 
         <!-- Character card detail -->
         <transition name="card-reader">
-        <div v-if="selectedCard" ref="cardReader" :inert="showEditModal" class="character-detail-overlay fixed inset-0 z-50 flex md:items-center justify-center bg-black/60 md:p-4 md:backdrop-blur-sm"
+        <div v-if="selectedCard" ref="cardReader" :inert="showEditModal || showHeatEditModal" class="character-detail-overlay fixed inset-0 z-50 flex md:items-center justify-center bg-black/60 md:p-4 md:backdrop-blur-sm"
              role="dialog" :aria-label="selectedCard.name" aria-modal="true" @keydown.esc.stop="closeSelectedCard()">
             <div v-if="windowWidth < 768" class="card-mobile-reader">
                 <button type="button" class="reader-back" aria-label="关闭角色卡详情" @click="closeSelectedCard()">
@@ -1666,19 +1694,19 @@
 
             <!-- Fixed Footer Actions (Mobile) -->
                 <div v-if="windowWidth < 768" class="detail-footer reader-actions md:hidden p-4 backdrop-blur-md border-t z-[60] flex gap-3 safe-area-pb card-transfer-actions">
-                <card-transfer-progress v-if="isSelectedCardImporting" :label="cardTransferLabel" :percent="cardTransferPercent"></card-transfer-progress>
+                <card-transfer-progress v-if="isSelectedCardImporting" :state="cardTransferProgress" :name="selectedCard.name"></card-transfer-progress>
                  <favorite-action></favorite-action>
                  <button data-transfer="download" @click="downloadCard(selectedCard)" :disabled="!canDownloadSelectedCard"
                          class="flex-1 py-3.5 rounded-2xl font-bold shadow-lg flex items-center justify-center gap-2 transition-all"
                          :class="canDownloadSelectedCard ? 'bg-gray-900 hover:bg-black text-white active:scale-[0.98]' : 'bg-gray-200 text-gray-500 cursor-not-allowed'">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                    {{ preparingCardIds.has(selectedCard.id) ? '准备中…' : (rphubImportOrigin !== null ? '下载' : downloadButtonLabel) }}
+                    {{ !isSelectedCardImporting && preparingCardIds.has(selectedCard.id) ? '准备中…' : (rphubImportOrigin !== null ? '下载' : downloadButtonLabel) }}
                 </button>
                 <button v-if="rphubImportOrigin !== null" data-transfer="import" @click="downloadCard(selectedCard, true)" :disabled="!canImportSelectedCard"
                         class="flex-1 py-3.5 rounded-2xl font-bold shadow-lg flex items-center justify-center gap-2 transition-all"
                         :class="canImportSelectedCard ? 'bg-gray-900 hover:bg-black text-white active:scale-[0.98]' : 'bg-gray-200 text-gray-500 cursor-not-allowed'" title="导入到 RP-Hub 角色库">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 3v12m-4-4 4 4 4-4M5 14v5a2 2 0 002 2h10a2 2 0 002-2v-5"></path></svg>
-                    {{ isSelectedCardImporting ? '导入中…' : '导入' }}
+                    {{ isSelectedCardImporting ? (cardTransferProgress.phase === 'done' ? '已导入' : '导入中…') : '导入' }}
                 </button>
                     <button v-if="isAdmin && !isPrivateCard(selectedCard) && selectedCard.review_status !== 'unreviewed'" @click.stop="toggleFeatured(selectedCard)" class="w-14 rounded-2xl flex items-center justify-center transition-colors" :class="selectedCard.is_featured ? 'bg-amber-50 text-amber-500' : 'bg-gray-50 text-gray-400'" :title="selectedCard.is_featured ? '取消精选' : '设为精选'">
                     <svg class="w-6 h-6" viewBox="0 0 24 24" :fill="selectedCard.is_featured ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
@@ -1709,7 +1737,7 @@
                     </button>
 
                     <!-- Scrollable Content -->
-                    <div class="flex-1 overflow-y-auto custom-scrollbar pr-4">
+                    <div :key="selectedCard.id" class="st-reader-scroll flex-1 overflow-y-auto custom-scrollbar pr-4">
 
                         <card-detail-body class="pb-4"></card-detail-body>
                     </div>
@@ -1717,19 +1745,19 @@
                     <!-- Footer Actions -->
                     <div class="pt-6 mt-4 border-t border-gray-100 md:pt-4 md:mt-0 flex gap-4 p-6 md:p-0 bg-white md:static sticky bottom-0 z-20 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] md:shadow-none pb-8 md:pb-0 safe-area-pb flex-shrink-0 card-transfer-actions">
                         <card-review-actions></card-review-actions>
-                        <card-transfer-progress v-if="isSelectedCardImporting" :label="cardTransferLabel" :percent="cardTransferPercent"></card-transfer-progress>
+                        <card-transfer-progress v-if="isSelectedCardImporting" :state="cardTransferProgress" :name="selectedCard.name"></card-transfer-progress>
                         <favorite-action></favorite-action>
                         <button data-transfer="download" @click="downloadCard(selectedCard)" :disabled="!canDownloadSelectedCard"
                                 class="flex-1 py-4 md:py-5 rounded-2xl font-bold transition-all shadow-xl flex items-center justify-center gap-3 group"
                                 :class="canDownloadSelectedCard ? 'bg-gray-900 hover:bg-black text-white shadow-gray-200 active:scale-[0.98]' : 'bg-gray-200 text-gray-500 shadow-transparent cursor-not-allowed'">
                             <svg class="w-5 h-5 md:w-6 md:h-6 transform transition-transform group-hover:translate-y-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-                            {{ preparingCardIds.has(selectedCard.id) ? '准备中…' : (rphubImportOrigin !== null ? '下载' : downloadButtonLabel) }}
+                            {{ !isSelectedCardImporting && preparingCardIds.has(selectedCard.id) ? '准备中…' : (rphubImportOrigin !== null ? '下载' : downloadButtonLabel) }}
                         </button>
                         <button v-if="rphubImportOrigin !== null" data-transfer="import" @click="downloadCard(selectedCard, true)" :disabled="!canImportSelectedCard"
                                 class="flex-1 py-4 md:py-5 rounded-2xl font-bold transition-all shadow-xl flex items-center justify-center gap-3 group"
                                 :class="canImportSelectedCard ? 'bg-gray-900 hover:bg-black text-white shadow-gray-200 active:scale-[0.98]' : 'bg-gray-200 text-gray-500 shadow-transparent cursor-not-allowed'" title="导入到 RP-Hub 角色库">
                             <svg class="w-5 h-5 md:w-6 md:h-6 transform transition-transform group-hover:translate-y-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 3v12m-4-4 4 4 4-4M5 14v5a2 2 0 002 2h10a2 2 0 002-2v-5"></path></svg>
-                            {{ isSelectedCardImporting ? '导入中…' : '导入' }}
+                            {{ isSelectedCardImporting ? (cardTransferProgress.phase === 'done' ? '已导入' : '导入中…') : '导入' }}
                         </button>
                     <button v-if="isAdmin && !isPrivateCard(selectedCard) && selectedCard.review_status !== 'unreviewed'" @click.stop="toggleFeatured(selectedCard)" class="w-14 rounded-2xl flex items-center justify-center transition-colors" :class="selectedCard.is_featured ? 'bg-amber-50 hover:bg-amber-100 text-amber-500' : 'bg-gray-50 hover:bg-gray-100 text-gray-400'" :title="selectedCard.is_featured ? '取消精选' : '设为精选'">
                             <svg class="w-6 h-6" viewBox="0 0 24 24" :fill="selectedCard.is_featured ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
@@ -1755,7 +1783,7 @@
                         <svg class="w-5 h-5 text-orange-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.656 7.343A7.975 7.975 0 0120 13a7.975 7.975 0 01-2.343 5.657z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9.879 16.121A3 3 0 1012.015 11L11 14H9c0 .768.293 1.536.879 2.121z"/></svg>
                         调整热度
                     </h3>
-                    <button @click="showHeatEditModal = false" class="modal-close">
+                    <button @click="showHeatEditModal = false" class="modal-close" aria-label="关闭热度调整">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
                 </div>
@@ -2132,6 +2160,7 @@
             <span v-else class="mod-detail-hint">这一页的待审作品都处理完了。</span>
         </div>
     </template>
+    <script src="/card-import.js?v=1"></script>
     <script src="/studio-core.js?v=20261219.7"></script>
 </body>
 </html>

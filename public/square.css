@@ -269,22 +269,139 @@ footer .theme {
   --side: 76px;
 }
 @media (min-width: 821px) {
-  .mini:not(.drawer) aside :is(span, small, .brand button:first-child) {
+  /* 侧栏中间仅由导航占用剩余高度。头像和工具栏不参与均分。 */
+  #app .wx-sidebar {
+    --rail-row: clamp(36px, 5dvh, 42px);
+    --rail-break: 0px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    min-width: 0;
+    min-height: 0;
+    padding-inline: 12px;
+    overflow: hidden;
+  }
+  .wx-sidebar .brand {
+    height: clamp(52px, 10dvh, var(--head));
+    padding-inline-start: 4px;
+  }
+  .wx-sidebar .brand .icon {
+    width: 36px;
+    height: 36px;
+  }
+  #app .wx-sidebar nav {
+    align-self: start;
+    height: 100%;
+    /* 上下翻动时，账号上方始终给最后一个图标留足一整行。 */
+    height: calc(round(down, 100% - var(--rail-break), var(--rail-row)) + var(--rail-break));
+    min-height: 0;
+    padding: 0;
+    overscroll-behavior: contain;
+    scroll-snap-type: y proximity;
+  }
+  #app .wx-sidebar nav button {
+    height: calc(var(--rail-row) - 2px);
+    margin: 0 0 2px;
+    scroll-snap-align: start;
+  }
+  #app .wx-sidebar nav .sectionTitle {
+    height: var(--rail-row);
+    margin: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+    scroll-snap-align: start;
+  }
+  .wx-sidebar .wx-account {
+    gap: 8px;
+    padding-inline: 7px;
+  }
+  .wx-sidebar .wx-account small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #app:not(.mini) .wx-sidebar footer button {
+    padding-inline: 4px;
+    gap: 7px;
+    font-size: 14px;
+  }
+  #app:not(.mini) .wx-sidebar footer :is(.about, .theme) {
+    flex: 0 0 36px;
+  }
+  #app.mini .wx-sidebar {
+    --rail-row: clamp(38px, 6.7dvh, 48px);
+    --rail-break: 20px;
+    padding-inline: 16px;
+  }
+  #app.mini .wx-sidebar :is(span, button small, .brand button:first-child) {
     display: none;
   }
-  .mini:not(.drawer) aside button {
+  #app.mini .wx-sidebar button {
     justify-content: center;
-    flex: 1;
+    flex: none;
+    width: 44px;
+    height: calc(var(--rail-row) - 4px);
+    padding: 0;
+    border-radius: 13px;
   }
-  .mini:not(.drawer) footer {
-    flex-direction: column;
-  }
-  .mini:not(.drawer) .brand {
+  #app.mini .wx-sidebar .brand {
+    justify-content: center;
     padding: 0;
   }
-  .mini:not(.drawer) footer button {
-    min-height: 44px;
+  #app.mini .wx-sidebar nav > button {
+    margin: 0 0 4px;
   }
+  #app.mini .wx-sidebar nav .sectionTitle {
+    width: 26px;
+    height: var(--rail-break);
+    margin: 0 auto;
+    padding: 0;
+    background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+    scroll-snap-align: none;
+    font-size: 0;
+  }
+  #app.mini .wx-sidebar .wx-account {
+    margin: 8px 0;
+    border-radius: 50%;
+    height: 44px;
+  }
+  #app.mini .wx-sidebar footer {
+    flex-direction: column;
+    gap: 2px;
+    padding-block: 8px;
+  }
+}
+@media (min-width: 821px) and (max-height: 580px) {
+  #app.mini .wx-sidebar { --rail-break: 0px; }
+  #app.mini .wx-sidebar .wx-account { margin-block: 3px; }
+  #app.mini .wx-sidebar footer { padding-block: 4px; }
+}
+@media (min-width: 821px) and (max-width: 1200px) {
+  #app:not(.mini) .wx-sidebar .wx-account {
+    gap: 6px;
+    padding-inline: 6px;
+  }
+  #app:not(.mini) .wx-sidebar .wx-account i {
+    width: 32px;
+    height: 32px;
+  }
+  #app:not(.mini) .wx-sidebar .wx-account small {
+    font-size: 11px;
+  }
+}
+@media (min-width: 821px) and (max-height: 330px) {
+  #app .wx-sidebar {
+    display: flex;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  #app .wx-sidebar nav {
+    height: auto;
+    flex: none;
+    overflow: visible;
+  }
+  .wx-sidebar footer { flex: none; }
 }
 /* 侧栏收起、展开：宽度平滑过渡，文字被侧栏边缘裁住，展开后淡入，不会挤成两行。 */
 @property --side {

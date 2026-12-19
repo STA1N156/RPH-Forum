@@ -546,7 +546,7 @@ const app = createApp({
     heroSlides() {
       return [
         { id: "typhon", art: "events/typhon/key-v3.webp", icon: "Trophy", kicker: "第一届角色卡创作赛", title: "提丰杯", text: "心动纯爱　·　万象沙盒　·　脑洞大开", cta: "查看赛事", href: "events/typhon.html" },
-        { id: "xiaor", icon: "Compass", kicker: "新手指南", title: "第一次来万相广场？", text: "我叫小R！走，挑张卡，试试开场。" },
+        { id: "guide", art: "/mascot/r3/welcome-bg.webp?v=1", icon: "Compass", kicker: "新手指南", title: "第一次来广场？", text: "挑一张角色卡，试试开场，再带回 RP-Hub。" },
         { id: "pure-love", art: "events/pure-love/key-v3.webp", icon: "Trophy", kicker: "往届赛事", title: "纯爱杯", text: "33 部参赛作品 · 25 部已关联广场", cta: "查看成绩册", href: "events/pure-love.html" },
       ];
     },

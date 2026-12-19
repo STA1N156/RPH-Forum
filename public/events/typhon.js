@@ -231,7 +231,7 @@ const TyphonCup = {
                         <p><small>京东 E 卡</small><b>2,100 元</b></p>
                         <p class="cup-prize-note">另设五项全场单人奖，发放 KFC 礼品卡。排名奖与一项全场单人奖可以兼得。</p>
                     </div>
-                    <img :src="art('cup')" width="630" height="788" alt="小R 捧着奖杯" loading="lazy">
+                    <img :src="art('trophy')" width="630" height="786" alt="" loading="lazy">
                 </div>
                 <details open><summary>各赛区排名奖 <span>每个赛区各取前十</span></summary><table class="cup-award-table"><thead><tr><th>名次</th><th>饼干 / 人</th><th>京东 E 卡 / 人</th></tr></thead><tbody>
                     <tr v-for="row in awards" :key="row[0]"><th scope="row">{{ row[0] }}</th><td>{{ row[1] }}</td><td>{{ row[2] }}</td></tr>

@@ -354,6 +354,7 @@ app.use(readJsonBody, readFormBody);
 const htmlAssetCache = new Map();
 const publicAssetCache = new Map();
 const CACHED_PUBLIC_ASSETS = new Set([
+    'card-import.js', 'card-import.css',
     'square-polish.css', 'square-remote.css', 'square-onboard.css', 'square-onboard.js',
     'square-remote.js', 'square-notice.js', 'square-motion.js', 'square-mate.js',
     'square-catalog.js', 'square-collections.js', 'square-discovery.js', 'square-draw.css', 'square-draw.js', 'square-frame.css', 'square-frame.js', 'square-hub.css', 'square-hub.js', 'square-reader.css', 'square-reader.js', 'square-reading.js', 'square-sections.css', 'square-sections.js', 'square-tools.css', 'square.css', 'square.js', 'studio-core.js', 'studio-shell.js', 'studio.css', 'admin-modern.css', 'lucide.min.js', 'lucide-plaza.js',
@@ -430,7 +431,9 @@ function sendCachedHtml(req, res, fileName) {
     try {
         const asset = getCachedHtmlAsset(fileName);
         res.set('Content-Type', 'text/html; charset=utf-8');
-        res.set('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+        // Only these two HTML shells are shared across accounts. Data still comes from live APIs.
+        const shell = IS_PRODUCTION && (fileName === 'index.html' || fileName === 'studio.html');
+        res.set('Cache-Control', shell ? 'private, max-age=30, must-revalidate' : 'no-cache, max-age=0, must-revalidate');
         res.set('ETag', asset.etag);
         res.set('Last-Modified', asset.lastModified);
         res.set('Vary', 'Accept-Encoding');
@@ -6966,7 +6969,7 @@ function authenticateCardFile(req, res, next) {
     next();
 }
 
-app.post('/api/cards/:id/download', requireUserOrAdmin, requireVisibleCard, (req, res) => {
+app.post('/api/cards/:id/download', requireUserOrAdmin, requireVisibleCard, (req, res, next) => {
     try {
         const { id } = req.params;
         const card = db.prepare(
@@ -7021,20 +7024,25 @@ app.post('/api/cards/:id/download', requireUserOrAdmin, requireVisibleCard, (req
         }
         logOperation({ userType: req.user ? 'user' : 'admin', userId: req.user?.id || req.admin?.id, username: req.user?.username || req.admin?.username, action: 'download', targetType: 'card', targetId: id, ip: getRequestIp(req) });
 
-        let downloadUrl = `/api/cards/${encodeURIComponent(id)}/download/file?v=${CARD_DOWNLOAD_CACHE_VERSION}&revision=${encodeURIComponent(card.updated_at || '')}`;
-        if (req.body?.delivery === 'browser') {
-            res.set('Cache-Control', 'private, no-store');
-            downloadUrl += '&ticket=' + createCardDownloadTicket(req, id);
-        }
-        res.json({
+        const receipt = {
             success: true,
             new_credits: newCredits,
             download_counted: downloadCounted,
             downloads_count: latestDownloads,
             free_download: isFreeDownload,
-            previously_downloaded: previouslyDownloaded,
-            download_url: downloadUrl
-        });
+            previously_downloaded: previouslyDownloaded
+        };
+        if (req.body?.delivery === 'import' && req.body.inline === true) {
+            // 记账后直接返回 PNG。即使生成文件失败，客户端也能从回执同步次数。
+            res.set('X-RPH-Receipt', JSON.stringify(receipt));
+            res.locals.cardMediaCacheControl = 'private, no-store';
+            return next();
+        }
+        let downloadUrl = `/api/cards/${encodeURIComponent(id)}/download/file?v=${CARD_DOWNLOAD_CACHE_VERSION}&revision=${encodeURIComponent(card.updated_at || '')}`;
+        if (req.body?.delivery === 'browser') {
+            downloadUrl += '&ticket=' + createCardDownloadTicket(req, id);
+        }
+        res.json({ ...receipt, download_url: downloadUrl });
     } catch (err) {
         if (err.statusCode) {
             return res.status(err.statusCode).json({ error: err.message });
@@ -7042,9 +7050,11 @@ app.post('/api/cards/:id/download', requireUserOrAdmin, requireVisibleCard, (req
         console.error('Download count error:', err);
         res.status(500).json({ error: '更新下载次数失败' });
     }
-});
+}, requireVisibleCardAsset, sendCardDownloadFile);
 
-app.get('/api/cards/:id/download/file', authenticateCardFile, requireVisibleCardAsset, async (req, res) => {
+app.get('/api/cards/:id/download/file', authenticateCardFile, requireVisibleCardAsset, sendCardDownloadFile);
+
+async function sendCardDownloadFile(req, res) {
     try {
         const card = db.prepare('SELECT id, name, avatar_url, data, review_status, uploader_user_id FROM character_cards WHERE id = ?').get(req.params.id);
         if (!card) {
@@ -7072,7 +7082,7 @@ app.get('/api/cards/:id/download/file', authenticateCardFile, requireVisibleCard
         console.error('Download file error:', err);
         res.status(500).json({ error: '生成下载文件失败' });
     }
-});
+}
 
 // ============== Card Like Routes ==============
 app.post('/api/cards/:id/like', authenticateUser, (req, res) => {

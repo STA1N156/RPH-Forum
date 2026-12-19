@@ -70,7 +70,8 @@ test("详情没有普通标签也能显示精选，详情响应可以纠正旧�
   ]) {
     const metrics = reader.computed.metrics.call({ card: work, data });
     const featured = reader.computed.featured.call({ metrics });
-    assert.deepEqual(keywords({ card: work, featured, expanded: false }), expected);
+    for (const desktop of [true, false])
+      assert.deepEqual(keywords({ card: work, featured, expanded: false, desktop }), expected);
   }
 });
 

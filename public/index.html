@@ -10,7 +10,9 @@
     <link rel="stylesheet" href="/square-draw.css?v=11" />
     <link rel="preload" href="fonts/ma-shan-zheng-cup.ttf" as="font" type="font/ttf" crossorigin />
     <script defer src="/square-motion.js?v=20261219.2"></script>
-    <script defer src="/vue.global.js"></script>
+    <script defer fetchpriority="high" src="/vue.global.js"></script>
+    <script defer fetchpriority="high" src="/square-discovery.js?v=8"></script>
+    <script defer fetchpriority="high" data-preload-newest src="/square-hub.js?v=20261219.1"></script>
     <script defer src="/lucide-plaza.js"></script>
     <script defer src="/square-catalog.js?v=7"></script>
     <script defer src="/square-reading.js?v=8"></script>
@@ -23,9 +25,8 @@
     <script defer src="/ui-template-preview.js"></script>
     <script defer src="/preview-frame.js"></script>
     <script defer src="/square-frame.js?v=7"></script>
-    <script defer src="/square-discovery.js?v=8"></script>
     <script defer src="/square-collections.js?v=8"></script>
-    <script defer src="/square-hub.js?v=20261219.1"></script>
+    <script defer src="/card-import.js?v=1"></script>
     <script defer src="/discovery-history.js?v=20261219"></script>
     <script defer src="/square-remote.js?v=20261219.3"></script>
     <script defer src="/square-notice.js?v=20261219.2"></script>
@@ -38,6 +39,7 @@
     <script defer src="/square-onboard.js?v=21"></script>
     <script defer src="/square-reader.js?v=20261219.1"></script>
     <script defer src="/square.js?v=20261219.1"></script>
+    <link rel="stylesheet" href="/card-import.css?v=1">
   </head>
   <body>
     <div id="root">
@@ -49,24 +51,24 @@
         @pointerdown="!$event.target.closest('.search')&&(suggest=false)"
       >
         <div class="shade" @click="drawer=false" aria-hidden="true"></div>
-        <aside>
+        <aside class="wx-sidebar" aria-label="广场侧栏">
           <div class="brand">
             <button @click="go('广场')" aria-label="万相广场">
               <img width="38" height="38" src="wanxiang.svg?v=3" alt="" />
               <strong>万相广场</strong>
             </button>
-            <button class="icon" @click="collapse" :aria-label="drawer?'关闭导航':mini?'展开侧栏':'收起侧栏'">
+            <button class="icon" @click="collapse" :aria-label="drawer?'关闭导航':mini?'展开侧栏':'收起侧栏'" :aria-expanded="drawer||!mini">
               <ico :n="drawer?'X':mini?'PanelLeftOpen':'PanelLeftClose'"></ico>
             </button>
           </div>
-          <nav>
-            <button v-for="(icon,name) in nav" @click="go(name)" :class="{on:tab===name&&!genre}" :title="name">
+          <nav aria-label="广场导航">
+            <button v-for="(icon,name) in nav" @click="go(name)" :class="{on:tab===name&&!genre}" :aria-current="tab===name&&!genre?'page':null" :aria-label="name">
               <ico :n="icon"></ico>
               <span>{{name}}</span>
             </button>
-            <button @click="studio('templates')" title="UI 模板"><ico n="PanelsTopLeft"></ico><span>UI 模板</span></button>
+            <button @click="studio('templates')" aria-label="UI 模板"><ico n="PanelsTopLeft"></ico><span>UI 模板</span></button>
             <small class="sectionTitle">我的空间</small>
-            <button v-for="(icon,name) in mine" @click="go(name)" :class="{on:tab===name}" :title="headings[name]">
+            <button v-for="(icon,name) in mine" @click="go(name)" :class="{on:tab===name}" :aria-current="tab===name?'page':null" :aria-label="headings[name]" :title="headings[name]">
               <ico :n="icon"></ico>
               <span>{{headings[name]}}</span>
               <small v-if="name==='收藏'&&savedIds.length">{{savedIds.length}}</small>
@@ -80,19 +82,19 @@
               </button>
             </section>
           </nav>
-          <button class="wx-account" @click="open('我的空间')" :title="user?.username||(admin?'管理员':'登录与工作台')">
+          <button class="wx-account" @click="open('我的空间')" :aria-label="user?user.username+' · 我的空间':admin?'管理员 · 我的空间':'登录与工作台'" :title="mini&&width>820?null:user?.username||(admin?'管理员':'登录与工作台')">
               <i><b v-if="user" aria-hidden="true">{{Array.from(user.username||'我')[0]}}</b><ico v-else :n="admin?'ShieldCheck':'UserRound'"></ico></i><span>{{user?.username||(admin?'管理员':'登录 / 注册')}}<small>{{user?(roleName?roleName+' · 我的空间':'我的空间'):admin?'审核与管理':'访问工作台'}}</small></span>
               <ico n="ChevronRight"></ico>
           </button>
           <footer>
-            <button @click="open('显示设置')" title="显示设置">
+            <button @click="open('显示设置')" aria-label="显示设置">
               <ico n="Settings"></ico>
               <span>显示设置</span>
             </button>
             <button class="about" @click="open('关于万相广场')" title="关于万相广场" aria-label="关于万相广场">
               <ico n="Info"></ico>
             </button>
-            <button class="theme" @click="changeSetting('light',!p.light)" :title="p.light?'切换深色':'切换浅色'">
+            <button class="theme" @click="changeSetting('light',!p.light)" :aria-label="p.light?'切换深色':'切换浅色'" :title="mini&&width>820?null:p.light?'切换深色':'切换浅色'">
               <ico :n="p.light?'Moon':'Sun'"></ico>
             </button>
           </footer>
@@ -208,11 +210,7 @@
               @touchend="swipe($event);heroHold=false"
             >
               <div v-for="(b,i) in heroSlides" :key="b.id" class="hero-slide" :class="[b.id,{now:i===slide}]" :aria-hidden="i!==slide" :inert="i!==slide">
-                <template v-if="b.id==='xiaor'">
-                  <img class="hero-bg" src="/mascot/r3/welcome-bg.webp?v=1" fetchpriority="low" alt="" />
-                  <img class="hero-fg" src="/mascot/r3/hi.webp?v=1" fetchpriority="low" alt="" />
-                </template>
-                <img v-else :src="b.art" alt="" :fetchpriority="i===0?'high':'low'" />
+                <img :src="b.art" alt="" :fetchpriority="i===0?'high':'low'" />
                 <div class="heroText">
                   <span>
                     <ico :n="b.icon"></ico>
@@ -220,7 +218,7 @@
                   </span>
                   <h1>{{b.title}}</h1>
                   <p>{{b.text}}</p>
-                  <button v-if="b.id==='xiaor'" type="button" class="hero-cta" @click="startGuide('welcome')">
+                  <button v-if="b.id==='guide'" type="button" class="hero-cta" @click="startGuide('welcome')">
                     跟小R逛一圈
                     <ico n="ArrowRight"></ico>
                   </button>
@@ -293,7 +291,7 @@
                     <div v-for="c in highlights[k]" :key="c.id" class="arrival" :data-id="c.id">
                       <button class="front-link" @click="readGroup(c,highlights[k],k)" :title="c.name">
                         <span v-if="c.featured" class="wx-featured" :class="{'on-cover':p.images}">精选</span>
-                        <span v-if="p.images" class="tile-art"><img decoding="async" :src="coverAt(c.cover,width<=700?352:480)" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
+                        <span v-if="p.images" class="tile-art"><img decoding="async" fetchpriority="high" :src="coverAt(c.cover,width<=700?352:480)" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
                         <b>{{c.name}}</b>
                       </button>
                       <div class="line-meta">
@@ -806,6 +804,7 @@
             @save="save"
             @notify="notify"
             @credits="setCredits"
+            :transfer-credits="setCredits" :transfer-notice="notify"
             @example="previewExample&&readGroup(previewExample,[previewExample],'本地体验')"
           ></square-reader>
           <div v-else class="sheet">

@@ -910,152 +910,125 @@ dialog.rd-window {
   margin-top: 14px;
 }
 
-/* 电脑：封面和标题并排压在模糊放大的封面上，像手机一样一整页往下读，不再左右分栏。 */
+/* 电脑沿用工作台双栏尺寸。封面与切卡键锚定在 .rd-layout，右栏的 .rd-flow 单独滚动。 */
+.rd-by-name { min-width: 0; text-align: left; }
+.rd-by-name b { display: block; }
 @media (min-width: 821px) {
   dialog.rd-window {
-    width: min(1080px, 94vw);
-    height: min(880px, 92dvh);
+    width: min(1130px, 94vw);
+    height: min(920px, 92dvh);
+    --space: clamp(20px, 2.45vw, 34px);
   }
-  .rd-layout,
-  #app .rd:not(.plain) .rd-layout,
-  #app .rd:not(.plain):is([data-view="开场白"], [data-view="模板"]) .rd-layout {
-    grid-template-columns: minmax(0, 1fr);
+  .rd-layout {
+    --rail: 35%;
+    --ruler: clamp(76px, 12dvh, 96px);
+    grid-template-columns: var(--rail) minmax(0,1fr);
+    grid-template-rows: minmax(0,1fr) var(--ruler);
   }
-  #app .rd .rd-layout::after {
-    display: none;
-  }
-  .rd-layout > * {
-    grid-column: 1;
-  }
-  .rd-hero {
-    --cover-w: 172px;
-    position: relative;
-    isolation: isolate;
-    display: flex;
-    align-items: flex-end;
-    min-height: calc(var(--cover-w) * 4 / 3 + 60px);
-    padding: 30px var(--space) 28px calc(var(--space) + var(--cover-w) + 32px);
-    overflow: hidden;
-    background: #0e0f16;
-    color: #fff;
-  }
-  .rd .rd-hero .rd-visual,
-  #app .rd:not(.plain) .rd-hero .rd-visual {
-    position: absolute;
-    inset: 0;
-    width: auto;
-    height: auto;
-    z-index: -1;
-    background: none;
-  }
-  .rd-hero .rd-art {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-  }
-  .rd-hero .rd-wash {
-    inset: -40px;
-    width: calc(100% + 80px);
-    height: calc(100% + 80px);
-    filter: blur(28px) brightness(0.42) saturate(1.15);
-    transform: none;
-  }
-  .rd-hero .rd-print {
-    position: absolute;
-    left: var(--space);
-    top: 30px;
-    width: var(--cover-w);
-    height: calc(var(--cover-w) * 4 / 3);
-    object-fit: cover;
-    border-radius: 14px;
-    box-shadow: 0 18px 40px -18px #000d, 0 0 0 1px #ffffff1c;
-    transition: transform 0.3s var(--ease, ease);
-  }
-  .rd-hero .rd-art:hover .rd-print {
-    transform: translateY(-2px);
-  }
-  .rd-hero .rd-full {
-    top: calc(30px + var(--cover-w) * 4 / 3 - 46px);
-    left: calc(var(--space) + var(--cover-w) - 46px);
-    right: auto;
-    opacity: 0;
-    transition: opacity 0.2s;
-  }
-  .rd-hero .rd-art:hover .rd-full,
-  .rd-hero .rd-art:focus-visible .rd-full {
-    opacity: 1;
-  }
-  .rd-hero .rd-count {
-    top: 18px;
-    left: calc(var(--space) + var(--cover-w) + 32px);
-    height: 28px;
-    padding: 0 12px;
-    font-size: 12px;
-  }
-  .rd .rd-hero .rd-strip,
-  #app .rd:not(.plain) .rd-hero .rd-strip {
+  .rd-top { display: contents; }
+  .rd-top .rd-icon {
     position: absolute;
     top: 14px;
-    right: calc(var(--space) - 10px);
-    left: auto;
-    bottom: auto;
-    width: auto;
-    height: 40px;
-    gap: 2px;
+    z-index: 6;
+    width: 39px;
+    height: 39px;
+    border-radius: 12px;
+    background: var(--field);
+  }
+  .rd-top .rd-close { right: 17px; }
+  .rd-top .rd-return { left: 14px; }
+  .rd-top .rd-copy { left: calc(var(--rail) - 103px); }
+  .rd:not(.plain) .rd-top :is(.rd-return,.rd-copy),
+  .rd-full, .rd-strip .rd-icon {
+    color: white;
+    background: #090b1d85;
+    backdrop-filter: blur(10px);
+  }
+  .rd-visual { width: var(--rail); bottom: 0; }
+  .rd-art .rd-print { object-fit: cover; object-position: 50% 24%; }
+  .rd-wash, .rd-count, .rd-thumbs { display: none; }
+  .rd-full { top: 14px; right: 15px; border-radius: 12px; width: 39px; height: 39px; }
+  .rd-cover-facts {
+    position: absolute;
+    inset: auto 0 0;
+    display: flex;
+    align-items: flex-end;
+    gap: 14px;
+    padding: 60px 20px 19px;
+    pointer-events: none;
+    background: linear-gradient(transparent, #050713d9);
+    color: white;
+    font-size: 12px;
+  }
+  .rd-cover-facts b { font-size: 15px; font-variant-numeric: tabular-nums; }
+  .rd:not(.plain) .rd-strip {
+    top: calc(50% - 24px);
+    height: 48px;
+    width: var(--rail);
+    background: none;
+    padding-inline: 12px;
+    justify-content: space-between;
+    pointer-events: none;
+  }
+  .rd-strip .rd-icon { pointer-events: auto; }
+  .rd:not(.plain) .rd-strip .rd-icon:disabled { visibility: hidden; }
+  .rd:not(.plain) .rd-strip .rd-pos {
+    display: block;
+    position: absolute;
+    left: 65px;
+    top: calc(24px - min(460px,46dvh) + 26px);
+    color: white;
+    text-shadow: 0 1px 4px #000;
+  }
+  .rd-info { padding-block: 25px 12px; }
+  .rd-info h2 { padding-right: 48px; font-size: clamp(21px,2.1vw,30px); }
+  .rd-metrics { font-size: 13px; gap: 5px 15px; margin-top: 8px; }
+  .rd-keywords { margin-top: 13px; gap: 5px; }
+  .rd-keywords button { font-size: 12px; min-height: 25px; padding: 3px 7px; max-width: 100%; }
+  .rd-byline {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    margin-top: 16px;
+    padding: 12px 14px;
+  }
+  .rd-byline .rd-author { margin-right: auto; }
+  .rd-author img { width: 43px; height: 43px; border-radius: 50%; object-fit: cover; flex: none; }
+  .rd-by-name small { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; }
+  .rd-byline .rd-edit { margin-left: 0; }
+  .rd-byline .rd-follow { height: 36px; padding: 0 16px; }
+  .rd-flow .rd-moderation {
+    margin: 0 var(--space) 14px;
     padding: 0;
     background: none;
-    z-index: 1;
   }
-  .rd-hero .rd-strip .rd-icon {
-    width: 38px;
-    height: 38px;
-    background: #0b0c1480;
-  }
-  .rd-hero .rd-strip .rd-icon:disabled {
-    opacity: 0.35;
-  }
-  .rd-hero .rd-thumbs {
-    display: none;
-  }
-  .rd-hero .rd-pos {
-    display: none;
-  }
-  .rd-hero .rd-info {
-    position: relative;
-    max-width: 680px;
-    padding: 0;
-  }
-  .rd:not(.plain) .rd-hero .rd-info h2 {
-    color: #fff;
-    font-size: clamp(1.6em, 2vw, 2.05em);
-  }
-  .rd:not(.plain) .rd-hero .rd-metrics {
-    color: #ffffffbd;
-  }
-  .rd:not(.plain) .rd-hero .rd-keywords button {
-    background: #ffffff1f;
-    color: #ffffffe6;
-  }
-  .rd:not(.plain) .rd-hero .rd-keywords button:first-child {
-    background: #ffffff2e;
-    color: #fff;
-  }
-  .rd.plain .rd-hero {
-    min-height: 0;
-    padding: 24px var(--space) 10px;
-    background: none;
-    color: inherit;
-  }
-  .rd.plain .rd-hero .rd-strip {
-    position: static;
-  }
-  .rd-sec {
-    padding-inline: max(var(--space), calc((100% - 860px) / 2));
-  }
+  .rd-flow .rd-moderation button { background: var(--hover); border-color: transparent; }
+  .rd-flow .rd-moderation button:hover { border-color: var(--ac); }
   .rd-tabs {
-    padding-inline: max(var(--space), calc((100% - 860px) / 2));
+    border-top: 1px solid var(--line);
+    padding-right: 65px;
+    gap: clamp(12px, 1.95vw, 30px);
   }
+  .rd-tabs button { font-size: 14px; white-space: nowrap; height: 53px; }
+  .rd-intro .rd-prose { padding: 14px 16px; border-left: 3px solid var(--ac); background: var(--hover); border-radius: 0 12px 12px 0; }
+  #app .rd-window .rd-bottom .rd-get { flex: 1; border-radius: 13px; height: 52px; }
+  #app .rd-window .rd-bottom .rd-save, #app .rd-window .rd-bottom .rd-quiet { height: 52px; margin: 0; background: var(--hover); border-radius: 13px; }
+  #app .rd-window .rd-bottom .rd-save.chosen { color: var(--ac); background: var(--sel); }
+  .rd-window .wx-transfer { left: auto; right: var(--space); width: calc(100% - var(--rail) - 2 * var(--space)); }
+  .rd.plain .rd-layout { --rail: 0%; }
+  .rd.plain .rd-top .rd-copy { left: auto; right: 64px; }
+  .rd.plain .rd-info h2 { padding: 0 82px 0 38px; }
+  .rd.plain .rd-strip { padding-inline: 58px 106px; height: 66px; }
+  .rd.plain .rd-strip .rd-icon { background: var(--hover); color: var(--dim); }
+  .rd.plain .rd-tabs { padding-inline: 65px 112px; }
+}
+@media (min-width: 821px) and (max-width: 1020px) {
+  .rd-byline .rd-edit span { display: none; }
+  .rd-byline .rd-edit { padding: 0 10px; }
+  .rd-tabs { gap: 14px; }
+  .rd-metrics { gap: 5px 10px; }
 }
 /* 开场白一节已经有标题，预览条上不再重复写「开场白」，只留文字版、重载、展开。 */
 .rd-open-sec .wx-frame-bar > strong {

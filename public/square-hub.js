@@ -42,6 +42,7 @@ const SquareAPI = (() => {
     method = body === undefined ? "GET" : "POST",
     signal,
     asAdmin = false,
+    priority = "auto",
   ) {
     if (asAdmin) checkAccount();
     const url = new URL(path, location.origin);
@@ -51,6 +52,7 @@ const SquareAPI = (() => {
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(url, {
       method,
+      priority,
       signal,
       cache: "no-store",
       headers,
@@ -112,6 +114,9 @@ const SquareAPI = (() => {
   };
   const isolated = () => labData;
   const rules = SquareDiscovery.rules();
+  // 与后续脚本和页面编译并行。和正常加载共用同一条请求，保留账号与屏蔽条件。
+  let firstShelf = !lab && globalThis.document?.currentScript?.hasAttribute("data-preload-newest")
+    ? shelf("newest").catch(() => null) : null;
   async function catalog(onShelf) {
     const limits = rules.params.size ? "&" + rules.params : "";
     // 访客不看 R18；登录后照原广场按账号显示，封面要先确认年龄才露出。
@@ -145,11 +150,14 @@ const SquareAPI = (() => {
     const failed = [];
     if (!labData) {
       const keys = Object.keys(sectionNames);
+      const newest = firstShelf;
+      firstShelf = null;
       await Promise.all(
         keys.map(async (key) => {
           let list;
           try {
-            list = await shelf(key);
+            list = await (key === "newest" && newest ? newest : shelf(key));
+            if (!Array.isArray(list)) throw Error("作品加载失败");
           } catch {
             failed.push(key);
             onShelf?.(key, null);
@@ -184,7 +192,8 @@ const SquareAPI = (() => {
   function shelf(key) {
     const limits = rules.params.size ? "&" + rules.params : "";
     const r18 = token() ? "" : "&exclude_r18=1";
-    return api("/api/cards?view=list&limit=42" + r18 + "&sort=" + key + limits);
+    const path = "/api/cards?view=list&limit=42" + r18 + "&sort=" + key + limits;
+    return api(path, undefined, "GET", undefined, false, key === "newest" ? "high" : "auto");
   }
   // 单独重取一栏：按原顺序给出这一栏的作品。
   async function reloadShelf(key) {
@@ -233,56 +242,60 @@ const SquareAPI = (() => {
   if (window.parent !== window)
     window.parent.postMessage({ type: "RPH_FORUM_READY" }, "*");
   // charged(receipt)：服务端一记账就回报新的下载次数，之后取文件或导入失败也不会让页面上的次数过期。
-  async function transfer(c, importing, charged, asAdmin = false) {
+  let importingCard = false;
+  async function transfer(c, importing, charged, asAdmin = false, progress = () => {}) {
     if (importing && host.origin === null) throw Error("请从 RP-Hub 打开广场");
-    if (pending) throw Error("上一张卡仍在导入");
-    const receipt = await (asAdmin ? adminApi : api)("/api/cards/" + c.id + "/download", {
-      delivery: importing ? "import" : "browser",
-    });
-    charged?.(receipt);
-    const url = new URL(receipt.download_url, location.origin);
-    if (
-      url.origin !== location.origin ||
-      url.pathname !== "/api/cards/" + c.id + "/download/file"
-    )
-      throw Error("下载地址无效");
+    if (importingCard) throw Error("上一张卡仍在导入");
     if (!importing) {
+      const receipt = await (asAdmin ? adminApi : api)("/api/cards/" + c.id + "/download", { delivery: "browser" });
+      charged?.(receipt);
+      const url = new URL(receipt.download_url, location.origin);
+      if (url.origin !== location.origin || url.pathname !== "/api/cards/" + c.id + "/download/file")
+        throw Error("下载地址无效");
       const a = document.createElement("a");
       a.href = url.href;
       a.download = c.name + ".png";
       document.body.appendChild(a);
       a.click();
       a.remove();
-    } else {
-      const res = await fetch(url, { headers: asAdmin ? {} : accountHeaders() });
-      if (!res.ok) throw Error("读取卡片文件失败");
-      if (Number(res.headers.get("content-length")) > 104857600)
-        throw Error("文件超过 100 MB");
-      const buffer = await res.arrayBuffer();
-      checkAccount();
-      if (!buffer.byteLength || buffer.byteLength > 104857600)
-        throw Error("卡片为空或超过 100 MB");
-      let timer;
-      try {
-        receipt.imported_name = await new Promise((resolve, reject) => {
-          const id = crypto.randomUUID();
-          pending = { id, resolve, reject };
-          timer = setTimeout(
-            () => reject(Error("导入结果确认超时，请先查看角色库，避免重复导入")),
-            60000,
-          );
-          window.parent.postMessage(
-            { type: "RPH_FORUM_IMPORT_CARD", requestId: id, buffer },
-            host.origin === "null" ? "*" : host.origin,
-            [buffer],
-          );
-        });
-      } finally {
-        pending = null;
-        clearTimeout(timer);
-      }
+      return receipt;
     }
-    return receipt;
+    // 从确认起锁住本次导入，切换作品再点也不会为另一张卡扣次数。
+    importingCard = true;
+    let timer;
+    try {
+      checkAccount();
+      const headers = asAdmin ? {} : accountHeaders();
+      const { receipt, buffer } = await CardImport.receive({
+        id: c.id, headers, progress,
+        prepare: async signal => {
+          const result = await CardImport.request(c.id, headers, signal);
+          checkAccount();
+          charged?.(result.data);
+          return result;
+        },
+      });
+      checkAccount();
+      progress({ phase: "saving", loaded: buffer.byteLength });
+      receipt.imported_name = await new Promise((resolve, reject) => {
+        const id = crypto.randomUUID();
+        pending = { id, resolve, reject };
+        timer = setTimeout(
+          () => reject(Error("导入结果确认超时，请先查看角色库，避免重复导入")),
+          60000,
+        );
+        window.parent.postMessage(
+          { type: "RPH_FORUM_IMPORT_CARD", requestId: id, buffer },
+          host.origin === "null" ? "*" : host.origin,
+          [buffer],
+        );
+      });
+      return receipt;
+    } finally {
+      importingCard = false;
+      pending = null;
+      clearTimeout(timer);
+    }
   }
   return {
     rules,
@@ -452,7 +465,14 @@ const hubMixin = {
           );
         }
         if (saving && this.user) this.applyFavorite(id, result);
-        else this.toggle(ids, id);
+        else if (!saving && typeof result?.following === "boolean") {
+          if (ids.includes(id) !== result.following) this.toggle(ids, id);
+          if (Number.isInteger(result.follower_count)) {
+            for (const work of this.cards || []) {
+              if (work.uploader_user_id === id) work.currentFollowerCount = result.follower_count;
+            }
+          }
+        } else this.toggle(ids, id);
         this.notify(
           (this.user ? "" : "本机 · ") +
             (saving

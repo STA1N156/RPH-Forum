@@ -68,7 +68,18 @@ function fetchDetail(id) {
     },
   };
 }
+// 同一组作者操作。电脑放在标签下，手机留在原顶栏。
+const readerByline = `<button class="rd-author" :disabled="!card.uploader_user_id&&!data?.uploader_user_id" title="进入作者主页" @click="$emit('author',card.uploader_user_id?card:{...card,uploader_user_id:data?.uploader_user_id})">
+        <img v-if="desktop&&prefs.images&&authorAvatar" :src="authorAvatar" alt="" @error="avatarFailed=true">
+        <i v-else :style="{background:card.color}">{{Array.from(card.user)[0]}}</i><span class="rd-by-name"><b>{{card.user}}</b><small v-if="desktop&&Number.isInteger(followerCount)">{{followerCount}} 位关注者</small></span><ico n="ChevronRight"/>
+      </button>
+      <button v-if="(card.uploader_user_id||data?.uploader_user_id)&&!(user&&user.id===(card.uploader_user_id||data?.uploader_user_id))" class="rd-follow" :title="user?'关注作者':'本机关注'" :class="{chosen:following}" @click="$emit('follow',card.uploader_user_id||data?.uploader_user_id)">
+        <ico :n="following?'Check':'Plus'"/>{{following?'已关注':'关注'}}
+      </button>
+      <button v-if="(admin||(mine&&!user?.is_moderator))&&!card.sample" class="rd-edit" title="编辑作品或更新文件" aria-label="编辑作品" @click="$emit('studio','card',card.id,'edit')"><ico n="PenLine"/><span>编辑作品</span></button>
+      <button v-else-if="user?.is_moderator&&!card.sample" class="rd-edit" :title="mine?'管理自己的作品':'在工作台审核作品'" :aria-label="mine?'管理自己的作品':'在工作台审核作品'" @click="$emit('studio','card',card.id,'review')"><ico n="ShieldCheck"/><span>{{mine?'管理作品':'审核作品'}}</span></button>`;
 const SquareReader = {
+  components: { CardTransferProgress: globalThis.CardImport?.meter },
   props: [
     "user",
     "admin",
@@ -77,6 +88,8 @@ const SquareReader = {
     "cards",
     "source",
     "prefs",
+    "transferCredits",
+    "transferNotice",
     "restore",
     "depth",
   ],
@@ -98,6 +111,8 @@ const SquareReader = {
     "example",
   ],
   data: () => ({
+    desktop: window.innerWidth > 820,
+    avatarFailed: false,
     view: "简介",
     expanded: false,
     zoom: false,
@@ -109,6 +124,7 @@ const SquareReader = {
     detached: false,
     used: {},
     transferMode: "",
+    importProgress: null,
     action: "",
     modBusy: false,
     modError: "",
@@ -191,6 +207,14 @@ const SquareReader = {
     saved() {
       return this.prefs.saved.includes(this.card.id);
     },
+    authorAvatar() {
+      const id = this.card.uploader_user_id || this.data?.uploader_user_id;
+      const at = this.data?.uploader_avatar_at;
+      return id && at && !this.avatarFailed ? "/api/users/" + id + "/avatar?v=" + encodeURIComponent(at) : "";
+    },
+    followerCount() {
+      return this.card.currentFollowerCount ?? this.data?.uploader_follower_count;
+    },
     following() {
       return this.prefs.follows.includes(
         this.card.uploader_user_id || this.data?.uploader_user_id,
@@ -265,7 +289,10 @@ const SquareReader = {
     },
   },
   mounted() {
-    this.onResize = () => this.measureInk(false);
+    this.onResize = () => {
+      this.desktop = window.innerWidth > 820;
+      this.$nextTick(() => this.measureInk(false));
+    };
     addEventListener("resize", this.onResize);
     this.$nextTick(() => {
       this.measureInk(false);
@@ -296,6 +323,8 @@ const SquareReader = {
   },
   beforeUnmount() {
     clearTimeout(this.delay);
+    clearTimeout(this.jumpTimer);
+    clearTimeout(this.doneTimer);
     this.detailRequest?.release();
     removeEventListener("resize", this.onResize);
     this.nearby?.disconnect();
@@ -419,6 +448,8 @@ const SquareReader = {
     // 底栏只打开提示。连点或改点另一个入口都不能代替弹窗中的确认。
     transfer(mode, trigger) {
       if (this.transferMode || this.sending) return;
+      clearTimeout(this.doneTimer);
+      this.importProgress = null;
       this.transferTrigger = trigger;
       if (!this.user && !this.admin) this.transferMode = "login";
       else if (this.card.sample) this.transferMode = "sample";
@@ -439,16 +470,32 @@ const SquareReader = {
       this.sending = true;
       let empty = false;
       const importing = mode === "import";
+      // 换卡、关窗后 Vue 不再派发这个阅读器的事件，传输回执仍要更新广场。
+      const setCredits = this.transferCredits;
+      const notify = this.transferNotice;
+      let confirmed = false;
+      if (importing) {
+        this.importProgress = { phase: "preparing", loaded: 0, total: 0 };
+        this.$nextTick(() => this.$refs.transferPanel?.focus({ preventScroll: true }));
+      }
       try {
         // 记账成功就允许免扣重试，即使最后一次额度用完后文件读取或导入失败。
         const receipt = await SquareAPI.transfer(this.card, importing, (r) => {
-          if (Number.isInteger(r.new_credits)) this.$emit("credits", r.new_credits);
+          confirmed = true;
+          if (Number.isInteger(r.new_credits)) setCredits(r.new_credits);
           this.card.already_downloaded = true;
           if (this.data) this.data.already_downloaded = true;
           this.syncMetrics(r);
-        }, this.admin);
-        this.$emit(
-          "notify",
+        }, this.admin, state => {
+          if (!this.disposed) Object.assign(this.importProgress, state);
+        });
+        if (importing && !this.disposed) {
+          this.importProgress.phase = "done";
+          this.importProgress.name = receipt.imported_name;
+          this.doneTimer = setTimeout(() => { this.importProgress = null; }, 1400);
+          if (this.$refs?.transferPanel) return;
+        }
+        notify(
           importing
             ? "已将「" + (receipt.imported_name || this.card.name) + "」导入角色库"
             : receipt.previously_downloaded
@@ -457,10 +504,20 @@ const SquareReader = {
         );
       } catch (e) {
         // 服务端说次数不足时（别的页面刚用掉了），把显示的次数归零，并说明怎么再拿次数。
+        this.importProgress = null;
         if (/下载次数不足/.test(e.message)) {
-          this.$emit("credits", 0);
+          setCredits(0);
           empty = true;
-        } else this.$emit("notify", e.message);
+          if (this.disposed) notify(e.message);
+        } else if (!confirmed && e.code === "RPH_IMPORT_TIMEOUT" && this.user && !this.admin) {
+          notify(e.message + "，请重新打开作品确认获取状态");
+          // 只核对余额，避免后台重开作品或重复申请下载。
+          const previous = this.user.download_credits;
+          SquareAPI.api("/api/user/me").then(({ user }) => {
+            if (user?.id === this.user.id && this.user.download_credits === previous && Number.isInteger(user.download_credits))
+              setCredits(user.download_credits);
+          }).catch(() => {});
+        } else notify(e.message);
       } finally {
         this.transferMode = empty ? "empty" : "";
         this.sending = false;
@@ -472,6 +529,7 @@ const SquareReader = {
       this.failed = false;
       try {
         const priorFavorites = this.card.favorite_count;
+        const priorFollowers = this.card.currentFollowerCount;
         const prior = readerCountKeys.map(key => this.card[key]);
         this.detailRequest = fetchDetail(this.card.id);
         const detail = await this.detailRequest.promise;
@@ -479,6 +537,8 @@ const SquareReader = {
         // 列表和详情读同一个收藏数。请求期间刚点过收藏时，增删回执比详情更新。
         if (this.card.favorite_count === priorFavorites && Number.isInteger(detail.favorite_count))
           this.card.favorite_count = detail.favorite_count;
+        if (this.card.currentFollowerCount === priorFollowers && Number.isInteger(detail.uploader_follower_count))
+          this.card.currentFollowerCount = detail.uploader_follower_count;
         // 加载较慢时，评论和下载的回执可能先到，不能被旧详情覆盖。
         const recent = {};
         readerCountKeys.forEach((key, i) => {
@@ -634,14 +694,7 @@ const SquareReader = {
   <div class="rd-layout" :inert="zoom">
     <div class="rd-top">
       <button class="rd-icon rd-return" @click="depth?$emit('previous'):$emit('dismiss')" :title="depth?'返回上一部作品':'返回上一级'" :aria-label="depth?'返回上一部作品':'返回上一级'"><ico n="ArrowLeft"/></button>
-      <button class="rd-author" :disabled="!card.uploader_user_id&&!data?.uploader_user_id" title="进入作者主页" @click="$emit('author',card.uploader_user_id?card:{...card,uploader_user_id:data?.uploader_user_id})">
-        <i :style="{background:card.color}">{{Array.from(card.user)[0]}}</i><b>{{card.user}}</b><ico n="ChevronRight"/>
-      </button>
-      <button v-if="(card.uploader_user_id||data?.uploader_user_id)&&!(user&&user.id===(card.uploader_user_id||data?.uploader_user_id))" class="rd-follow" :title="user?'关注作者':'本机关注'" :class="{chosen:following}" @click="$emit('follow',card.uploader_user_id||data?.uploader_user_id)">
-        <ico :n="following?'Check':'Plus'"/>{{following?'已关注':'关注'}}
-      </button>
-      <button v-if="(admin||(mine&&!user?.is_moderator))&&!card.sample" class="rd-edit" title="编辑作品或更新文件" aria-label="编辑作品" @click="$emit('studio','card',card.id,'edit')"><ico n="PenLine"/><span>编辑作品</span></button>
-      <button v-else-if="user?.is_moderator&&!card.sample" class="rd-edit" :title="mine?'管理自己的作品':'在工作台审核作品'" :aria-label="mine?'管理自己的作品':'在工作台审核作品'" @click="$emit('studio','card',card.id,'review')"><ico n="ShieldCheck"/><span>{{mine?'管理作品':'审核作品'}}</span></button>
+      <template v-if="!desktop">${readerByline}</template>
       <button class="rd-icon rd-copy" aria-label="复制作品链接" title="复制作品链接" @click="copy"><ico n="Link2"/></button>
       <button class="rd-icon rd-close" :class="{nested:depth}" aria-label="关闭作品详情" title="关闭作品详情" @click="$emit('dismiss')"><ico n="X"/></button>
     </div>
@@ -653,6 +706,10 @@ const SquareReader = {
             <img :src="card.cover" class="rd-print" :alt="card.name" @load="tint">
             <span class="rd-full"><ico n="Maximize2"/></span>
           </button>
+          <span v-if="desktop&&(card.worldbook_entry_count||card.ui_template_variable_count)" class="rd-cover-facts">
+            <span v-if="card.worldbook_entry_count"><b>{{card.worldbook_entry_count}}</b> 世界书</span>
+            <span v-if="card.ui_template_variable_count"><b>{{card.ui_template_variable_count}}</b> 变量</span>
+          </span>
           <span class="rd-count">{{source}}<template v-if="rows.length>1">　{{position+1}} / {{rows.length}}</template></span>
         </div>
         <div v-if="rows.length>1" class="rd-strip">
@@ -672,9 +729,10 @@ const SquareReader = {
           </div>
           <div v-if="card.labels.length || featured" class="rd-keywords">
             <span v-if="featured" class="wx-featured">精选</span>
-            <button v-for="tag in (expanded?card.labels:card.labels.slice(0,4))" @click="$emit(tag===card.g?'channel':'tag',tag)">{{tag}}</button>
-            <button v-if="card.labels.length>4" class="rd-expand" @click="expanded=!expanded" :aria-expanded="expanded">{{expanded?'收起':'+'+(card.labels.length-4)}}<ico :n="expanded?'ChevronUp':'ChevronDown'"/></button>
+            <button v-for="tag in (expanded?card.labels:card.labels.slice(0,desktop?12:4))" @click="$emit(tag===card.g?'channel':'tag',tag)">{{tag}}</button>
+            <button v-if="card.labels.length>(desktop?12:4)" class="rd-expand" @click="expanded=!expanded" :aria-expanded="expanded">{{expanded?'收起':'+'+(card.labels.length-(desktop?12:4))}}<ico :n="expanded?'ChevronUp':'ChevronDown'"/></button>
           </div>
+          <div v-if="desktop" class="rd-byline">${readerByline}</div>
         </div>
       </div>
       <div v-if="moderationActions.delete" class="rd-moderation" role="group" aria-label="作品管理">
@@ -685,7 +743,7 @@ const SquareReader = {
       </div>
       <div class="rd-tabs" role="navigation" aria-label="详情目录" ref="tabs">
         <button v-for="name in sections" :aria-current="name===view?'true':null" @click="select(name)">
-          {{name}}<small v-if="name==='评论'&&metrics.comment_count">{{metrics.comment_count}}</small>
+          {{desktop&&name==='模板'?'UI 模板':name}}<small v-if="name==='评论'&&metrics.comment_count">{{metrics.comment_count}}</small>
         </button>
         <i class="rd-ink" aria-hidden="true"></i>
       </div>
@@ -753,13 +811,16 @@ const SquareReader = {
       </div>
     </div>
     <div class="rd-bottom">
-      <button class="rd-save" :title="user?'账号收藏':'本机收藏'" :class="{chosen:saved}" @click="$emit('save',card)"><ico :n="saved?'BookmarkCheck':'Bookmark'"/><span>{{saved?'已收藏':'收藏'}}</span></button>
+      <button class="rd-save" :title="user?'账号收藏':'本机收藏'" :class="{chosen:saved}" @click="$emit('save',card)"><ico :n="saved?'BookmarkCheck':'Bookmark'"/><span>{{saved?'已收藏':'收藏'}}</span><span v-if="desktop&&card.favorite_count">{{metricLabel(card.favorite_count)}}</span></button>
       <template v-if="host.origin!==null">
         <button @click="transfer('download',$event.currentTarget)" :disabled="!!transferMode" class="wx-download rd-quiet" title="下载 PNG" aria-label="下载 PNG"><ico n="Download"/></button>
         <button class="wx-import rd-get" @click="transfer('import',$event.currentTarget)" :disabled="!!transferMode"><ico n="Import"/>导入 RP-Hub</button>
       </template>
       <button v-else @click="transfer('download',$event.currentTarget)" :disabled="!!transferMode" class="wx-download rd-get"><ico n="Download"/>下载角色卡</button>
-      <div class="wx-transfer" v-if="transferMode" ref="transferPanel" tabindex="-1" role="alertdialog" aria-label="确认获取角色卡">
+      <div v-if="importProgress" class="wx-transfer wx-import-progress" ref="transferPanel" tabindex="-1">
+        <card-transfer-progress :state="importProgress" :name="importProgress.name||card.name" :cover="prefs.images?card.cover:null"/>
+      </div>
+      <div class="wx-transfer" v-else-if="transferMode" ref="transferPanel" tabindex="-1" role="alertdialog" aria-label="确认获取角色卡">
         <b>{{transferMode==='login'?'登录后下载':transferMode==='empty'?'下载次数不足':transferMode==='sample'?'预览里没有这张卡的文件':transferMode==='download'?'下载角色卡':'导入 RP-Hub'}}</b>
         <p>{{card.name}}</p>
         <small v-if="transferMode==='login'">下载和导入都要先登录。注册送 2 次下载机会；登录后每条 5 字以上的评论可换 2 次，每天最多 3 次。</small>

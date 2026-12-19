@@ -25,7 +25,7 @@ function plaza(saved = {}) {
     SquareDraw: {}, SquareDiscussion: {}, SquareReader: {},
   };
   vm.runInNewContext(read("square-mate.js") + "\n;" + read("square.js"), ctx);
-  return { app: { ...config.data(), ...config.methods }, calls, art: ctx.window.SquareMate };
+  return { app: { ...config.data(), ...config.methods }, calls, art: ctx.window.SquareMate, slides: config.computed.heroSlides() };
 }
 
 test("旧版显示偏好不再启用浮动角色，其他偏好照常保留", () => {
@@ -40,15 +40,34 @@ test("旧版显示偏好不再启用浮动角色，其他偏好照常保留", ()
   assert.doesNotMatch(index, /xr-corner|mateScroll|matePoke/);
 });
 
-test("个人空间、空列表和工作台没有小R立绘，海报与功能入口保留", () => {
-  assert.match(index, /class="hero-fg" src="\/mascot\//);
-  assert.doesNotMatch(index.slice(index.indexOf("</main>")), /\/mascot\//);
-  assert.doesNotMatch(index, /xr-empty|mateSrc/);
+test("广场横幅只用夜景，个人空间、空列表和工作台只保留导览入口", () => {
+  const { slides } = plaza();
+  assert.equal(slides.find(slide => slide.id === "guide").art, "/mascot/r3/welcome-bg.webp?v=1");
+  assert.match(index, /v-if="b\.id==='guide'"[^>]*@click="startGuide\('welcome'\)"/);
+  assert.doesNotMatch(index, /hero-fg|xr-empty|mateSrc|\/mascot\//);
   assert.match(index, /aria-label="继续浏览"/);
   const studio = read("studio.html");
   assert.doesNotMatch(studio, /\/mascot\//);
   assert.match(studio, /guide\('review'\)/);
   assert.match(studio, /guide\('upload'\)/);
+});
+
+test("往届赛事和提丰杯显示档案盒与奖杯，独立页和工作台共用同一版赛事组件", () => {
+  const archive = read("events/archive.html");
+  assert.doesNotMatch(archive, /archive\/hall/);
+  assert.match(archive, /archive\/collection-small\.webp/);
+  assert.match(archive, /archive\/collection\.webp/);
+  const cup = read("events/typhon.js");
+  assert.doesNotMatch(cup, /art\('cup'\)|小R/);
+  assert.match(cup, /art\('trophy'\)/);
+  const source = html => html.match(/src="(\/events\/typhon\.js\?v=[^"]+)"/)?.[1];
+  const script = source(read("events/typhon.html"));
+  assert.ok(script);
+  assert.equal(source(read("studio.html")), script);
+  for (const file of ["archive/collection.webp", "archive/collection-small.webp", "typhon/trophy.webp"]) {
+    const image = readFileSync(join(__dirname, "../public/events", file));
+    assert.equal(image.toString("ascii", 8, 12), "WEBP");
+  }
 });
 
 test("我的空间仍可从头或按章节开始导览，配套表情和头像保留", () => {

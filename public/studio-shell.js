@@ -137,6 +137,11 @@ const StudioShell = (() => {
     modTab: "queue",
     // 待审角色卡、UI 模板各几件：侧栏、分页签和类型切换上都显示，模板队列也不会被漏看。
     reviewCounts: { cards: null, templates: null },
+    reviewCountFailed: { cards: false, templates: false },
+    retryReviewCounts() {
+      for (const kind of ["cards", "templates"])
+        if (studio.reviewCountFailed[kind]) requestReviewCount(kind);
+    },
     // 在作品详情里刚审完的那一件：详情底部换成「回到队列 / 审下一件」，不用自己关窗口再找。
     lastReviewed: null,
     // 审核员今天在这台设备上审了几件（北京时间算一天），审完一件提示里带上，队列顶上也写着。
@@ -147,6 +152,10 @@ const StudioShell = (() => {
         localStorage.setItem(reviewKey(), JSON.stringify({ day: reviewDay(), n }));
       } catch {}
       studio.reviewedToday = n;
+      // 详情直达或审核过程中切换队列时，没有对应的列表请求可以更新计数。
+      const bucket = kind === "template" ? "templates" : "cards";
+      if (!vm?.isReviewQueue || (vm.contentSection === "uitemplates") !== (bucket === "templates"))
+        requestReviewCount(bucket);
       const what = kind === "template" ? "这个模板" : "这部作品";
       const head = status === "approved" ? "已通过，" + what + "和大家见面了" : "已退回，作者会看到你写的原因";
       return [10, 20, 30, 50, 80, 100].includes(n)
@@ -177,7 +186,7 @@ const StudioShell = (() => {
     },
     get reviewTotal() {
       const { cards, templates } = this.reviewCounts;
-      return (cards || 0) + (templates || 0);
+      return cards == null || templates == null ? null : cards + templates;
     },
     modTabs: [
       ["queue", "待审作品", "ClipboardCheck"],
@@ -186,12 +195,10 @@ const StudioShell = (() => {
       ["rejections", "今日退回", "History"],
       ["preview-timeouts", "开场白超时", "Timer"],
     ],
-    async modShow(name) {
-      studio.modTab = name;
-      if (name === "queue") return;
-      if (vm.contentSection !== "all") vm.contentSection = "all";
-      await Vue.nextTick();
-      vm.openReviewInbox(name);
+    modShow(name) {
+      if (!vm?.isReviewQueue) return;
+      if (name === "queue") studio.modTab = name;
+      else return vm.openReviewInbox(name);
     },
     tools: [
       ["upload", "上传角色卡", "FileUp", "阅读须知、作者认证与投稿"],
@@ -405,20 +412,62 @@ const StudioShell = (() => {
     }
   }
   // 审核员带 mine=1 取列表，服务端给的就是待审队列；总数在 X-Total-Count。管理员靠登录 cookie。
-  let reviewTimer = 0;
-  async function loadReviewCounts() {
+  const reviewRequests = new Map();
+  const reviewReadAt = { cards: 0, templates: 0 };
+  const needsCount = key => !reviewRequests.has(key) &&
+    (studio.reviewCounts[key] === null || Date.now() - reviewReadAt[key] > 30000);
+  function cancelReviewCount(kind) {
+    reviewRequests.get(kind)?.abort();
+    reviewRequests.delete(kind);
+  }
+  function recordReviewCount(kind, header) {
+    const count = /^\d+$/.test(header) ? Number(header) : NaN;
+    studio.reviewCounts[kind] = Number.isSafeInteger(count) ? count : null;
+    studio.reviewCountFailed[kind] = studio.reviewCounts[kind] === null;
+    reviewReadAt[kind] = Date.now();
+  }
+  async function requestReviewCount(kind) {
     if (!vm?.canModerate) return;
-    const headers = vm.isAdmin ? {} : vm.userAuthHeaders();
-    const count = (path) =>
-      fetch(path, { headers, cache: "no-store", credentials: "same-origin" })
-        .then((r) => (r.ok ? Number(r.headers.get("X-Total-Count")) : NaN))
-        .then((n) => (Number.isFinite(n) ? n : null))
-        .catch(() => null);
-    const [cards, templates] = await Promise.all([
-      count("/api/cards?mine=1&zone=reviewed&limit=1"),
-      count("/api/ui-templates?mine=1&limit=1"),
-    ]);
-    studio.reviewCounts = { cards, templates };
+    cancelReviewCount(kind);
+    const controller = new AbortController();
+    reviewRequests.set(kind, controller);
+    studio.reviewCounts[kind] = null;
+    studio.reviewCountFailed[kind] = false;
+    const path = kind === "cards"
+      ? "/api/cards?mine=1&zone=reviewed&view=list&limit=1"
+      : "/api/ui-templates?mine=1&limit=1";
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    let total = null;
+    try {
+      const response = await fetch(path, {
+        headers: vm.isAdmin ? {} : vm.userAuthHeaders(), cache: "no-store",
+        credentials: "same-origin", signal: controller.signal,
+      });
+      if (response.ok) total = response.headers.get("X-Total-Count");
+    } catch {
+      // 未收到总数时保留未知状态，允许单独重试。
+    } finally {
+      clearTimeout(timeout);
+      if (reviewRequests.get(kind) === controller) {
+        reviewRequests.delete(kind);
+        if (vm.canModerate) recordReviewCount(kind, total);
+      }
+    }
+  }
+  // 正在读取的无筛选队列直接复用总数，另一栏只补一次。搜索结果数不能当作待审总数。
+  function beginReviewList(kind, filtered, force) {
+    if (!vm?.isReviewQueue) return;
+    if (!filtered) {
+      cancelReviewCount(kind);
+      studio.reviewCounts[kind] = null;
+      studio.reviewCountFailed[kind] = false;
+    }
+    for (const key of ["cards", "templates"]) {
+      if (key === kind && !filtered) continue;
+      if ((key === kind && force) || needsCount(key))
+        requestReviewCount(key);
+    }
+    if (!filtered) return header => recordReviewCount(kind, header);
   }
   function bind(instance) {
     vm = instance;
@@ -443,15 +492,23 @@ const StudioShell = (() => {
       () => (studio.reviewedToday = readReviewed()),
       { immediate: true },
     );
-    // 进审核队列、审完一件（列表长度变了）、换身份时都重新数一遍。
+    // 换身份立即作废旧请求。列表翻页和搜索不需要重复取两个总数。
     vm.$watch(
-      () => [vm.canModerate, studio.page, vm.currentListLength, vm.isReviewQueue],
-      ([can]) => {
-        if (!can) return (studio.reviewCounts = { cards: null, templates: null });
-        clearTimeout(reviewTimer);
-        reviewTimer = setTimeout(loadReviewCounts, 250);
+      () => [vm.canModerate, vm.isAdmin, vm.currentUser?.id],
+      () => {
+        for (const kind of ["cards", "templates"]) cancelReviewCount(kind);
+        studio.reviewCounts = { cards: null, templates: null };
+        studio.reviewCountFailed = { cards: false, templates: false };
       },
-      { immediate: true },
+      { flush: "sync" },
+    );
+    vm.$watch(
+      () => [studio.ready, vm.canModerate, vm.isAdmin, vm.currentUser?.id, vm.isReviewQueue],
+      () => {
+        if (!studio.ready || !vm.canModerate || vm.isReviewQueue) return;
+        for (const kind of ["cards", "templates"])
+          if (needsCount(kind)) requestReviewCount(kind);
+      },
     );
     vm.$watch(
       () => [vm.showUserAuthModal, vm.showEmailBindModal, vm.isLoggedIn],
@@ -698,5 +755,5 @@ const StudioShell = (() => {
       button?.focus({ preventScroll: true });
     }
   }
-  return { studio, icon, bind, start, path, url };
+  return { studio, icon, bind, start, path, url, beginReviewList, requestReviewCount };
 })();

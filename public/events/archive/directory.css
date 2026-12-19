@@ -1,15 +1,14 @@
-/* 往届赛事（V12）：横幅换成小R 在档案室的画面，和纯爱杯成绩册同一种做法；上方加「正在进行」的入口。 */
+/* 档案盒在画面右半边，左边留给标题。 */
 .collection-hero {
     position: relative; isolation: isolate; display: flex; align-items: center; overflow: hidden;
-    margin-top: 26px; min-height: clamp(220px, 25vw, 300px); background: #201a17; color: #fff; border-radius: 18px;
+    margin-top: 26px; min-height: clamp(220px, 25vw, 300px); background: #e5eaf6; color: #152456; border-radius: 18px;
 }
-.collection-hero picture { position: absolute; z-index: -2; inset: 0; }
-.collection-hero img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 62% 40%; }
-.collection-hero::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, #100c0bcc, #100c0b00 62%); }
-.collection-heading { padding: 28px clamp(24px, 5vw, 60px); max-width: 560px; text-shadow: 0 1px 6px #0008; }
-.collection-kicker { font-size: 13.5px; font-weight: 600; letter-spacing: .08em; color: #ffffffcc; }
+.collection-hero picture { position: absolute; z-index: -1; inset: 0; }
+.collection-hero img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: right center; }
+.collection-heading { padding: 28px 0 28px clamp(24px, 5vw, 60px); max-width: 49%; }
+.collection-kicker { font-size: 13.5px; font-weight: 600; letter-spacing: .08em; color: #405285; }
 .collection-heading h1 { font-size: clamp(34px, 4.6vw, 54px); line-height: 1.2; letter-spacing: .04em; margin-top: 6px; }
-.collection-heading p:last-child { color: #ffffffd9; margin-top: 12px; font-size: clamp(14px, 1.3vw, 16px); }
+.collection-heading p:last-child { color: #394662; margin-top: 12px; font-size: clamp(14px, 1.3vw, 16px); }
 .current-event {
     display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; align-items: center; gap: 16px; margin-top: 14px;
     padding: 12px 18px 12px 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line);
@@ -50,9 +49,8 @@
     .edition-card:has(.edition-link:hover) .view-results span { transform: translateX(5px); }
 }
 @media (max-width: 740px) {
-    .collection-hero { margin-top: 16px; border-radius: 14px; min-height: 300px; align-items: flex-end; }
-    .collection-hero::before { background: linear-gradient(0deg, #100c0bd9, #100c0b00 75%); }
-    .collection-heading { padding: 20px; }
+    .collection-hero { margin-top: 16px; border-radius: 14px; min-height: 168px; }
+    .collection-heading { padding: 20px 0 20px 20px; }
     .collection-heading p:last-child { font-size: 13.5px; margin-top: 6px; }
     .current-event { grid-template-columns: 56px minmax(0, 1fr); padding-right: 14px; }
     .current-event img { width: 56px; height: 56px; }
@@ -66,8 +64,9 @@
     .first-place { margin-top: 15px; padding-top: 9px; gap: 0 10px; }
 }
 @media (max-width: 410px) {
-    .collection-heading { padding: 16px; }
-    .collection-heading h1 { font-size: 30px; }
+    .collection-heading { padding: 16px 0 16px 16px; }
+    .collection-kicker { font-size: 12px; letter-spacing: 0; }
+    .collection-heading h1 { font-size: 28px; }
     .first-place { display: grid; grid-template-columns: auto 1fr; padding-bottom: 16px; }
     .first-place span:last-child { grid-column: 2; }
 }
