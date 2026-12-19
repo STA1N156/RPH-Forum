@@ -4,7 +4,7 @@ dialog.tools-panel {
   --gutter: 24px;
   --input: color-mix(in srgb, var(--field) 70%, var(--bg));
   width: min(540px, 94vw);
-  max-height: min(92dvh, 880px);
+  max-height: min(92 * var(--wx-vh), 880px);
 
 }
 .tools-panel .sheet {
@@ -308,8 +308,10 @@ dialog.tools-panel {
   flex: 1;
   max-width: 232px;
 }
-dialog.tools-panel:has(.wx-jump) {
-  width: min(380px,94vw);
+@media (min-width: 821px) {
+  dialog.tools-panel:has(.wx-jump) {
+    width: min(380px, 94vw);
+  }
 }
 .tools-panel .sheet .wx-jump {
   padding: 16px 0 calc(20px + env(safe-area-inset-bottom));
@@ -342,10 +344,10 @@ dialog.tools-panel:has(.wx-jump) {
   }
 }
 @media (max-width: 820px) {
-  dialog.tools-panel, dialog.tools-panel:has(.wx-jump) {
+  dialog.tools-panel {
     --gutter: 16px;
     width: 100%;
-    max-height: calc(96dvh - env(safe-area-inset-top));
+    max-height: calc(96 * var(--wx-vh) - env(safe-area-inset-top));
   }
   .tools-panel .wx-layout-options {
     gap: 8px;

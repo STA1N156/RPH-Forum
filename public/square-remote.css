@@ -517,7 +517,7 @@
   font-weight: 600;
 }
 #app .wx-notice-text {
-  max-height: 56dvh;
+  max-height: calc(56 * var(--wx-vh));
   overflow-y: auto;
   padding-right: 4px;
   color: var(--dim);

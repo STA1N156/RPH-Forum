@@ -14,6 +14,16 @@ body {
   margin: 0;
   background: #101119;
 }
+/* 旧 WebView 不认识 dvh。先用 vh 固定可视区，让 main 而非外层文档滚动。
+   自定义属性会保留未知单位，必须在支持时才切换。 */
+:root {
+  --wx-vh: 1vh;
+}
+@supports (height: 1dvh) {
+  :root {
+    --wx-vh: 1dvh;
+  }
+}
 #app {
   --bg: #151516;
   --bar: #1c1c1e;
@@ -34,7 +44,7 @@ body {
   --veil: #1a1a1cee;
   --shadow: #0000004d;
   --blue: #7263de;
-  height: 100dvh;
+  height: calc(100 * var(--wx-vh));
   display: grid;
   grid-template-columns: var(--side) minmax(0, 1fr);
   grid-template-rows: var(--head) minmax(0, 1fr);
@@ -210,6 +220,7 @@ aside {
   color: var(--muted);
 }
 nav {
+  min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
   flex: 1;
@@ -271,7 +282,7 @@ footer .theme {
 @media (min-width: 821px) {
   /* 侧栏中间仅由导航占用剩余高度。头像和工具栏不参与均分。 */
   #app .wx-sidebar {
-    --rail-row: clamp(36px, 5dvh, 42px);
+    --rail-row: clamp(36px, 5 * var(--wx-vh), 42px);
     --rail-break: 0px;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -282,7 +293,7 @@ footer .theme {
     overflow: hidden;
   }
   .wx-sidebar .brand {
-    height: clamp(52px, 10dvh, var(--head));
+    height: clamp(52px, 10 * var(--wx-vh), var(--head));
     padding-inline-start: 4px;
   }
   .wx-sidebar .brand .icon {
@@ -329,7 +340,7 @@ footer .theme {
     flex: 0 0 36px;
   }
   #app.mini .wx-sidebar {
-    --rail-row: clamp(38px, 6.7dvh, 48px);
+    --rail-row: clamp(38px, 6.7 * var(--wx-vh), 48px);
     --rail-break: 20px;
     padding-inline: 16px;
   }
@@ -530,7 +541,7 @@ kbd {
   padding: 16px;
   box-shadow: 0 18px 50px var(--shadow);
   border: 1px solid var(--line);
-  max-height: 60dvh;
+  max-height: calc(60 * var(--wx-vh));
   overflow: auto;
 }
 .tags,
@@ -596,6 +607,8 @@ kbd {
   overflow-wrap: anywhere;
 }
 main {
+  min-width: 0;
+  min-height: 0;
   overflow: auto;
   overflow-anchor: none;
   scrollbar-width: thin;
@@ -1173,7 +1186,7 @@ dialog {
   border: 1px solid var(--line);
   border-radius: 23px;
   padding: 0;
-  max-height: 86dvh;
+  max-height: calc(86 * var(--wx-vh));
   overscroll-behavior: contain;
   background: var(--bar);
   color: var(--fg);
@@ -1640,7 +1653,7 @@ dialog::backdrop,
     max-width: none;
     border: 0;
     border-radius: 23px 23px 0 0;
-    max-height: 89dvh;
+    max-height: calc(89 * var(--wx-vh));
     margin: auto 0 0;
   }
   .sheet {
