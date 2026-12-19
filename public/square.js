@@ -1201,6 +1201,14 @@ const app = createApp({
       if (this.width > 820) this.drawer = false;
     });
     window.addEventListener("keydown", this.shortcut);
+    // 普通探索和标签结果有独立的分页请求。冷返回时列表一到就定位，
+    // 不必再等首页六栏和账号同步。作者、相关作者与个人列表仍需额外资料。
+    const earlyList = restoring && prior.anchor && this.tab === "探索" && !this.writer && !this.query;
+    const restoreList = () => {
+      this.reading.views.set(this.tab, prior.anchor);
+      this.restoreView();
+    };
+    if (earlyList) restoreList();
     try {
       // 作品目录和账号分开：目录取不到时照样登录、显示消息和次数。
       // 读取账号与榜单并行，封面不必等到收藏、关注全部翻页完毕才开始加载。
@@ -1235,10 +1243,7 @@ const app = createApp({
       // 首次加载期间可能已经切到别处，此时不再恢复先前的阅读位置或弹窗。
       const untouched = initialVersion === this.navigationVersion;
       if (untouched && restoring) {
-        if (prior.anchor) {
-          this.reading.views.set(this.tab, prior.anchor);
-          this.restoreView();
-        }
+        if (prior.anchor && !earlyList) restoreList();
         if (prior.detail) this.restoreDetail(prior.detail);
       } else if (untouched) await this.routeFromLink();
       // 首次来广场只在首页问一次是否导览，老用户可以接着上次的进度浏览。

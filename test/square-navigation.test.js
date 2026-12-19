@@ -7,7 +7,7 @@ const { join } = require("node:path");
 // 运行实际入口和路由，模拟浏览器历史及工作台往返，不需要线上账号。
 const source = ["square-sections", "square-remote", "square-hub", "square"]
   .map(name => readFileSync(join(__dirname, "../public", name + ".js"), "utf8")).join("\n;");
-function page(path, previous = null, request = async () => ({}), storage = new Map()) {
+function page(path, previous = null, request = async () => ({}), storage = new Map(), catalog = async () => []) {
   const location = new URL(path, "https://example.invalid");
   const events = {}, entries = [{ href: location.href, state: previous }];
   let index = 0, root;
@@ -51,7 +51,7 @@ function page(path, previous = null, request = async () => ({}), storage = new M
   ctx.window = ctx.parent = ctx;
   vm.runInContext(source, ctx);
   const api = vm.runInContext("SquareAPI", ctx);
-  api.catalog = async () => [];
+  api.catalog = catalog;
   api.api = request;
   const panel = {
     open: false, showModal() { this.open = true; }, close() { this.open = false; },
@@ -62,7 +62,7 @@ function page(path, previous = null, request = async () => ({}), storage = new M
     $refs: { main: {}, panel }, reading: { views: new Map() },
     byId: new Map(), needsR18: () => false, async syncAccount() {},
     loadSiteFacts() {}, loadRecHome() {}, startNotices() {}, offerResume() {},
-    reset() {}, restoreView() {}, rememberView() {},
+    reset() {}, restored: [], restoreView() { this.restored.push(this.reading.views.get(this.tab)); }, rememberView() {},
     adopt(cards) { for (const c of cards) this.byId.set(c.id, c); },
   };
   for (const [key, get] of Object.entries({ detailOpen: root.computed.detailOpen, home: root.computed.home,
@@ -303,4 +303,20 @@ test("重载深页详情后，列表晚到的下一张仍能翻到", async () =>
   app.index = 0;
   app.step(1);
   assert.equal(app.item.id, next.id);
+});
+
+test("探索和标签返回先恢复列表，慢首页加载完成后不二次抢走滚动", async () => {
+  for (const path of ["/?v=5&sort=hot#explore", "/?v=5&tag=海#explore", "/?v=5#saved"]) {
+    const original = page(path);
+    await original.mounted;
+    const prior = original.app.pageState();
+    prior.anchor = { y: 1252, id: "rain" };
+    const wait = Promise.withResolvers();
+    const { app, mounted } = page(path, prior, undefined, undefined, () => wait.promise);
+    assert.equal(app.restored.length, path.endsWith("#saved") ? 0 : 1);
+    wait.resolve([]);
+    await mounted;
+    assert.equal(app.restored.length, 1);
+    assert.equal(app.restored[0].y, 1252);
+  }
 });
