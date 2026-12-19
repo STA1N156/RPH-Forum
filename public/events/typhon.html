@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN" data-event-page="cup" data-app-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="dark light">
+    <title>提丰杯 · 万相广场</title>
+    <link rel="icon" href="/wanxiang.svg?v=3">
+    <script src="/theme.js"></script>
+    <script src="/events/event-shell.js?v=20261219-r8"></script>
+    <script src="/events/page-motion.js?v=20261219-r8"></script>
+    <link rel="stylesheet" href="/events/archive/base.css">
+    <link rel="stylesheet" href="/events/typhon.css">
+</head>
+<body class="typhon" id="top">
+    <header class="masthead">
+        <nav class="wrap masthead-inner" aria-label="赛事导航">
+            <a class="masthead-back" href="/?v=5#events" data-up="/" aria-label="返回赛事" title="返回赛事"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg><span>赛事</span></a>
+            <a class="brand" href="/?v=5" aria-label="返回广场" title="返回广场">
+                <img src="/wanxiang.svg?v=3" alt="" width="38" height="38"><span>万相广场</span>
+            </a>
+            <a class="tab" href="/events/typhon.html" aria-current="page">提丰杯</a>
+            <a class="tab" href="/events/archive.html">往届赛事</a>
+            <button id="event-theme" type="button" aria-label="切换主题">
+                <svg class="sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+                <svg class="moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 14a9 9 0 0 1-10.7-11A9.2 9.2 0 1 0 20.8 14Z"/></svg>
+            </button>
+            <button id="event-share" type="button" title="复制分享链接" aria-label="复制分享链接">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M5 11H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>
+            </button>
+        </nav>
+    </header>
+    <div id="event-feedback" role="status"></div>
+    <dialog id="event-copy" aria-labelledby="copy-title">
+        <form method="dialog">
+            <label id="copy-title" for="event-url">选中链接后复制</label>
+            <input id="event-url" type="text" readonly autofocus>
+            <button>关闭</button>
+        </form>
+    </dialog>
+    <div id="event"></div>
+    <script src="/vue.global.js"></script>
+    <script src="/events/typhon.js?v=20261219-v12b"></script>
+    <script>
+        Vue.createApp(TyphonCup, { onLeave: () => location.assign('/') }).mount('#event');
+    </script>
+</body>
+</html>

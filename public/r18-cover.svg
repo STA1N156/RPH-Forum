@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="300" height="400" preserveAspectRatio="xMidYMid slice">
+  <rect width="300" height="400" fill="#38373c"/>
+  <rect x="104" y="160" width="92" height="44" rx="10" fill="none" stroke="#a9a6a0" stroke-width="2.5"/>
+  <text x="150" y="191" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="24" font-weight="700" fill="#e4e2dd" letter-spacing="1">R18</text>
+  <text x="150" y="236" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="15" fill="#a9a6a0">确认年龄后显示</text>
+</svg>

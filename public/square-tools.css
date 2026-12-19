@@ -1,0 +1,332 @@
+/* Settings, filters and pagination share one native dialog. */
+dialog.tools-panel {
+  scroll-padding-block:72px 96px;
+  --gutter: 24px;
+  --input: color-mix(in srgb, var(--field) 70%, var(--bg));
+  width: min(540px, 94vw);
+  max-height: min(92dvh, 880px);
+
+}
+.tools-panel .sheet {
+  padding: 0 var(--gutter);
+}
+.tools-panel .sheet > .bar {
+  z-index: 2;
+  min-height: 64px;
+  border-bottom: 1px solid var(--line);
+}
+.tools-panel .bar .icon {
+  height: 44px;
+  width: 44px;
+}
+.tools-panel .sheet form {
+  display: block;
+  padding: 0;
+}
+.tools-panel h4 {
+  margin: 12px 0 8px;
+  color: var(--muted);
+  font-weight: 550;
+  font-size: .93em;
+}
+.tools-panel h4:not(:first-child) {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.tools-panel .wx-layout-options {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.tools-panel .wx-layout-options button {
+  position: relative;
+  flex-direction: column;
+  color: var(--dim);
+  background: var(--hover);
+  border: 1px solid transparent;
+  border-radius: 16px;
+  padding: 12px 0 8px;
+}
+.tools-panel .wx-layout-options button[aria-pressed="true"] {
+  border-color: var(--ac);
+  font-weight: 600;
+}
+.tools-panel .wx-layout-options svg:first-child {
+  width: 56px;
+  height: 36px;
+  fill: currentColor;
+  opacity: .54;
+}
+.tools-panel .wx-layout-options [aria-pressed="true"] svg:first-child {
+  opacity: .95;
+}
+.tools-panel .wx-layout-options svg + svg {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  top: 8px;
+  right: 8px;
+  stroke-width: 2.5;
+}
+.tools-panel .wx-tool-row,
+.tools-panel label.wx-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  margin: 0;
+  gap: 8px;
+}
+.tools-panel .wx-tool-row > span,
+.tools-panel .wx-exclude > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.tools-panel :is(.wx-tool-row,.wx-exclude,.wx-tools-footer,.wx-input-icon) svg {
+  width: 17px;
+  height: 17px;
+}
+.tools-panel :is(.wx-tool-row,.wx-exclude) > span svg {
+  color: var(--muted);
+}
+.tools-panel .wx-toggle {
+  display: flex;
+  align-items: stretch;
+  border-radius: 12px;
+  padding: 3px;
+  gap: 2px;
+  background: var(--input);
+}
+.tools-panel .wx-toggle button {
+  gap: 6px;
+  white-space: nowrap;
+  min-width: 52px;
+  padding: 0 14px;
+  min-height: 38px;
+  color: var(--dim);
+  border-radius: 9px;
+}
+.tools-panel .wx-toggle button[aria-pressed="true"] {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ac) 22%, transparent);
+}
+.tools-panel .wx-refine {
+  margin-top: 8px;
+}
+.tools-panel .sheet input:not([type="checkbox"]),
+.tools-panel .sheet select {
+  background: var(--input);
+  min-height: 44px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.tools-panel .sheet input:not([type="checkbox"]):focus {
+  border-color: var(--ac);
+  outline: none;
+}
+.tools-panel .sheet select {
+  max-width: 60%;
+}
+.tools-panel .sheet .wx-tool-row input[type="number"] {
+  width: 104px;
+}
+.tools-panel .sheet .wx-input-icon {
+  position: relative;
+  margin: 8px 0 12px;
+}
+.tools-panel .wx-input-icon svg {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.tools-panel .sheet .wx-input-icon input {
+  padding-left: 40px;
+}
+.tools-panel .wx-tag-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+.tools-panel .wx-tag-options button {
+  gap: 4px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  min-height: 36px;
+  padding: 6px 12px;
+  background: var(--hover);
+  color: var(--dim);
+  border-radius: 12px;
+}
+.tools-panel .wx-tag-options svg {
+  width: 15px;
+  height: 15px;
+}
+.tools-panel .wx-tag-options small {
+  width: 100%;
+}
+.tools-panel .sheet .wx-exclude {
+  margin: 12px 0 8px;
+}
+.tools-panel .wx-exclude > span {
+  margin-bottom: 8px;
+}
+/* Keep the switch inside a full-row native checkbox label. */
+.tools-panel .sheet .wx-switch[type="checkbox"] {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  width: 46px;
+  height: 28px;
+  padding: 4px;
+  margin: 0;
+  background: color-mix(in srgb, var(--muted) 45%, var(--bar));
+  border-radius: 16px;
+  cursor: pointer;
+  transition: background .18s;
+}
+.tools-panel .wx-switch::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 4px var(--shadow);
+  transition: transform .18s;
+}
+.tools-panel .sheet .wx-switch[type="checkbox"]:checked {
+  background: var(--blue);
+}
+.tools-panel .wx-switch:checked::before {
+  transform: translateX(18px);
+}
+.tools-panel .wx-tools-footer {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 8px;
+  background: var(--bar);
+  border-top: 1px solid var(--line);
+  padding: 16px 0 calc(16px + env(safe-area-inset-bottom));
+}
+.tools-panel .wx-tools-footer small {
+  max-width: 24em;
+}
+.tools-panel .wx-tools-footer button,
+.tools-panel .wx-jump button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 12px;
+}
+.tools-panel .wx-tools-footer button:not(.primary),
+.tools-panel .wx-jump button:not(.primary) {
+  color: var(--dim);
+  background: var(--hover);
+}
+.tools-panel .wx-tools-footer .primary {
+  min-width: 96px;
+}
+.tools-panel .wx-refine .wx-tools-footer .primary {
+  flex: 1;
+  max-width: 232px;
+}
+dialog.tools-panel:has(.wx-jump) {
+  width: min(380px,94vw);
+}
+.tools-panel .sheet .wx-jump {
+  padding: 16px 0 calc(20px + env(safe-area-inset-bottom));
+  text-align: center;
+  color: var(--dim);
+}
+.tools-panel .wx-page-picker {
+  display: grid;
+  grid-template-columns: 48px minmax(0,1fr) 48px;
+  gap: 12px;
+  margin: 16px 0 24px;
+}
+.tools-panel .sheet .wx-page-picker input {
+  text-align: center;
+  font-size: 1.25em;
+  font-weight: 600;
+  appearance: textfield;
+}
+.tools-panel .wx-page-picker input::-webkit-inner-spin-button,
+.tools-panel .wx-page-picker input::-webkit-outer-spin-button {
+  appearance: none;
+}
+.tools-panel .wx-jump .primary {
+  width: 100%;
+}
+@media (hover: hover) {
+  .tools-panel button:not(:disabled,.primary,[aria-pressed="true"]):hover {
+    color: var(--fg);
+    background: var(--sel);
+  }
+}
+@media (max-width: 820px) {
+  dialog.tools-panel, dialog.tools-panel:has(.wx-jump) {
+    --gutter: 16px;
+    width: 100%;
+    max-height: calc(96dvh - env(safe-area-inset-top));
+  }
+  .tools-panel .wx-layout-options {
+    gap: 8px;
+  }
+  .tools-panel .wx-layout-options svg:first-child {
+    width: 48px;
+  }
+  .tools-panel .wx-layout-options svg + svg {
+    top: 6px;
+    right: 5px;
+    width: 14px;
+    height: 14px;
+  }
+  .tools-panel .wx-toggle button {
+    min-height: 44px;
+    padding: 0 12px;
+  }
+  .tools-panel .wx-tag-options button {
+    min-height: 44px;
+    padding: 4px 10px;
+  }
+  .tools-panel .sheet input:not([type="checkbox"]),
+  .tools-panel .sheet select {
+    font-size: 16px;
+  }
+  .tools-panel .wx-tools-footer {
+    gap: 12px;
+    padding-top: 12px;
+  }
+}
+@media (max-width: 374px) {
+  dialog.tools-panel {
+    --gutter: 12px;
+  }
+  .tools-panel .wx-toggle button {
+    padding: 0 8px;
+    min-width: 44px;
+    gap: 4px;
+  }
+  .tools-panel .wx-tool-row > span,
+  .tools-panel .wx-exclude > span {
+    gap: 6px;
+  }
+  .tools-panel .wx-layout-options svg:first-child {
+    width: 42px;
+  }
+  .tools-panel .wx-tools-footer button {
+    padding-inline: 10px;
+  }
+}

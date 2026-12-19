@@ -1,0 +1,339 @@
+// The server has already applied RP-Hub's opening regexes to _display.first_mes.
+// Card markup must never enter Vue's template compiler or the plaza's document.
+(() => {
+  const documentStart = /<!doctype\s+html\b[^>]*>|<html\b[^>]*>/i;
+  const blockStart =
+    /^\s*<(?:!doctype|html|body|head|div|section|article|aside|header|footer|span|style|script|table|img|svg|canvas|main|form|button|details)\b/i;
+  const fence = /^ {0,3}(?:`{3,}|~{3,})/m;
+
+  function openingBlocks(source) {
+    const output = [];
+    function prose(text) {
+      const value = text.trim();
+      if (!value) return;
+      // A complete document can have author's notes on either side.
+      const start = value.search(documentStart);
+      if (start >= 0 && !fence.test(value.slice(0, start))) {
+        const end = value.toLowerCase().lastIndexOf("</html>");
+        const tail = end < start ? value.length : end + 7;
+        prose(value.slice(0, start));
+        output.push({ html: value.slice(start, tail) });
+        prose(value.slice(tail));
+      } else if (blockStart.test(value)) {
+        output.push({ html: value });
+      } else {
+        output.push({
+          html: marked.parse(value, { breaks: true }),
+          markdown: true,
+        });
+      }
+    }
+    const raw = String(source || "").trim();
+    if (!fence.test(raw)) {
+      prose(raw);
+      return output;
+    }
+    // Use the bundled Markdown lexer so nested backticks and explicit code
+    // languages survive. Only HTML/XML and unlabelled HTML are live previews.
+    let text = "";
+    for (const token of marked.lexer(raw)) {
+      const lang = token.lang?.trim().split(/\s+/)[0];
+      if (
+        token.type === "code" &&
+        (/^(?:html|xml)$/i.test(lang) || (!lang && blockStart.test(token.text)))
+      ) {
+        prose(text);
+        text = "";
+        if (token.text.trim()) output.push({ html: token.text });
+      } else {
+        text += token.raw;
+      }
+    }
+    prose(text);
+    return output;
+  }
+
+  function templates(display) {
+    return UiTemplatePreview.extractItems(display?.uiTemplates || []);
+  }
+
+  function renderTemplate(item) {
+    if (!item) return "";
+    return UiTemplatePreview.render(
+      UiTemplatePreview.stripCodeFence(item.htmlTemplate),
+      UiTemplatePreview.initialState(item),
+    );
+  }
+
+  // This runs inside the child, before any authored code. The parent does
+  // not have to read the child DOM, even for a keyboard-initiated dismissal.
+  function escapeBridge(frameId) {
+    window.addEventListener("keydown", (event) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !document.fullscreenElement
+      )
+        window.parent.postMessage({ type: "preview_escape", frameId }, "*");
+    });
+  }
+
+  const documentStyle = `<style>
+    html { color-scheme: light; }
+    body { background: #fff; color: #202236; }
+  </style>`;
+  const markdownStyle = `<style>
+    :root { color-scheme:light dark; }
+    body { font: 15px/1.95 "Helvetica Neue","PingFang SC",sans-serif; color:#222438; overflow-wrap:anywhere; }
+    a { color:#624ac6; }
+    @media(prefers-color-scheme:dark) { body { color:#e4e3f0 } a { color:#b2a6ff } }
+    p,ul,ol,blockquote,h1,h2,h3,h4 { margin-block:0 .9em; }
+    blockquote { border-inline-start:3px solid #9185db; padding-inline-start:1em; margin-inline:0; }
+    pre { padding:.75em; background:#8883bd18; border-radius:8px; }
+    summary { cursor:pointer; }
+    body > :last-child { margin-bottom:0; }
+  </style>`;
+
+  function frameDocument({ html, markdown }, frameId) {
+    const script = (fn) =>
+      `<script>(${fn.toString()})(${JSON.stringify(frameId)})<\/script>`;
+    // Match the forum's pinned optional dependency without making plain prose
+    // or cards written in native JavaScript wait on a remote resource.
+    const jquery = /\bjQuery\b|\$\s*[.(]/.test(html)
+      ? '<script src="/jquery-3.7.1.min.js"><\/script>'
+      : "";
+    const injection =
+      '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+      '<meta name="referrer" content="no-referrer">' +
+      PreviewFrame.gestureStyle +
+      UiTemplatePreview.frameStyle +
+      (markdown ? markdownStyle : documentStyle) +
+      script(PreviewFrame.installBridge) +
+      script(escapeBridge) +
+      jquery;
+    if (/^\s*(?:<!doctype|<html)\b/i.test(html)) {
+      if (/<head\b[^>]*>/i.test(html))
+        return html.replace(/<head\b[^>]*>/i, (tag) => tag + injection);
+      if (/<html\b[^>]*>/i.test(html))
+        return html.replace(
+          /<html\b[^>]*>/i,
+          (tag) => tag + "<head>" + injection + "</head>",
+        );
+      return html.replace(/<!doctype[^>]*>/i, (tag) => tag + injection);
+    }
+    return `<!doctype html><html><head>${injection}</head><body>${html}</body></html>`;
+  }
+
+  function readText(blocks) {
+    return blocks
+      .map((block) => {
+        const fragment = DOMPurify.sanitize(
+          block.html.replace(
+            /<\/?(?:p|br|div|li|section|tr|h[1-6])\b[^>]*>/gi,
+            "\n",
+          ),
+          { RETURN_DOM_FRAGMENT: true, ALLOWED_TAGS: [], ALLOWED_ATTR: [] },
+        );
+        return fragment.textContent.replace(/\n\s*\n/g, "\n").trim();
+      })
+      .filter(Boolean)
+      .join("\n\n");
+  }
+
+  function sourceFrame(event, root) {
+    if (
+      !root ||
+      event.origin !== "null" ||
+      !event.source ||
+      typeof event.data?.frameId !== "string"
+    )
+      return null;
+    return Array.from(root.querySelectorAll("iframe[data-rph-frame-id]")).find(
+      (frame) =>
+        frame.contentWindow === event.source &&
+        frame.dataset.rphFrameId === event.data.frameId,
+    );
+  }
+
+  const component = {
+    name: "SquareFrame",
+    emits: ["escape"],
+    props: {
+      display: Object,
+      mode: { type: String, default: "opening" },
+      fallback: { type: String, default: "" },
+    },
+    data: () => ({
+      active: 0,
+      expanded: false,
+      textOnly: false,
+      generation: 0,
+      command: "",
+      clearCommand: null,
+    }),
+    computed: {
+      isTemplate() {
+        return this.mode === "templates";
+      },
+      items() {
+        return this.isTemplate ? templates(this.display) : [];
+      },
+      label() {
+        return this.isTemplate
+          ? this.items[this.active]?.name || "UI 模板"
+          : "开场白";
+      },
+      blocks() {
+        try {
+          if (!this.isTemplate) return openingBlocks(this.display?.first_mes);
+          const html = renderTemplate(this.items[this.active]);
+          return html ? [{ html }] : [];
+        } catch {
+          return [];
+        }
+      },
+      frames() {
+        return this.blocks.map((block, index) => {
+          const id =
+            this.generation +
+            "-" +
+            index +
+            "-" +
+            (crypto.randomUUID?.() || Math.random().toString(36).slice(2));
+          return {
+            id,
+            markdown: block.markdown,
+            srcdoc: frameDocument(block, id),
+          };
+        });
+      },
+      transcript() {
+        return (
+          this.fallback ||
+          readText(this.blocks) ||
+          (this.blocks.length
+            ? "当前前端没有可单独阅读的文字。"
+            : this.isTemplate
+              ? "暂无可预览的模板。"
+              : "这张卡没有提供开场白。")
+        );
+      },
+    },
+    watch: {
+      mode() {
+        this.reset();
+      },
+      display() {
+        this.reset();
+      },
+      active() {
+        this.reload();
+      },
+    },
+    mounted() {
+      window.addEventListener("message", this.receive);
+    },
+    beforeUnmount() {
+      window.removeEventListener("message", this.receive);
+      clearTimeout(this.clearCommand);
+    },
+    methods: {
+      receive(event) {
+        const frame = sourceFrame(event, this.$refs.stage);
+        if (!frame) return;
+        const data = event.data;
+        if (data.type === "rph_iframe_resize" && Number.isFinite(data.height)) {
+          const height = Math.max(1, Math.min(50000, Math.ceil(data.height)));
+          if (height !== parseInt(frame.style.height))
+            frame.style.height = height + "px";
+        } else if (
+          data.type === "slash_command" &&
+          typeof data.content === "string"
+        ) {
+          // A preview can announce an intent. It never executes player commands.
+          this.command = data.content.slice(0, 240);
+          clearTimeout(this.clearCommand);
+          this.clearCommand = setTimeout(() => {
+            this.command = "";
+          }, 4200);
+        } else if (data.type === "preview_escape") {
+          // Inside the frame, Esc first leaves the wide view, then the work.
+          // Closing the work needs the reader's own focus in that frame, so
+          // a script cannot dismiss the reader on its own.
+          if (this.expanded) this.toggle();
+          else if (
+            typeof document !== "undefined" &&
+            document.activeElement === frame
+          )
+            this.$emit?.("escape");
+        }
+      },
+      reset() {
+        this.active = 0;
+        this.reload();
+      },
+      reload() {
+        this.command = "";
+        this.textOnly = false;
+        this.generation++;
+        if (this.expanded) this.$refs.body.scrollTop = 0;
+      },
+      toggle() {
+        const stage = this.$refs.stage;
+        const offset = this.$refs.body.scrollTop;
+        stage.close();
+        this.expanded = !this.expanded;
+        if (this.expanded) stage.showModal();
+        else stage.show();
+        this.$nextTick(() => {
+          this.$refs.expand?.focus({ preventScroll: true });
+          if (this.$refs.body) this.$refs.body.scrollTop = offset;
+        });
+      },
+    },
+    template: `
+      <dialog open ref="stage" class="wx-frame" :class="{'wx-frame-wide':expanded}" :aria-label="label"
+        @cancel.prevent.stop="expanded&&toggle()" @touchstart.stop @touchend.stop
+        @keydown.left.stop @keydown.right.stop>
+        <div class="wx-frame-bar">
+          <select v-if="items.length>1" v-model.number="active" class="wx-frame-select" aria-label="切换 UI 模板">
+            <option v-for="(item,i) in items" :key="item.id" :value="i">{{i+1}} · {{item.name}}</option>
+          </select>
+          <strong v-else :title="label">{{label}}</strong>
+          <button type="button" class="wx-frame-text" v-if="blocks.length" @click="textOnly=!textOnly">
+            {{textOnly?'查看前端':'文字版'}}
+          </button>
+          <button type="button" class="wx-frame-reset" v-if="blocks.length&&!textOnly" title="重新载入" aria-label="重新载入" @click="reload">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+          </button>
+          <button ref="expand" type="button" class="wx-frame-expand" :title="expanded?'收起预览':'展开预览'"
+            :aria-label="expanded?'收起预览':'展开预览'" @click="toggle">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="expanded?'M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5':'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'"/></svg>
+          </button>
+        </div>
+        <div class="wx-frame-body" ref="body">
+          <p v-if="textOnly||!blocks.length" class="wx-frame-copy">{{transcript}}</p>
+          <div v-show="!textOnly" v-for="(frame,index) in frames" :key="frame.id" class="wx-frame-block">
+            <iframe class="executable-html-frame" :class="{'wx-frame-prose':frame.markdown}" :title="label+(frames.length>1?' '+(index+1):'')"
+              sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-presentation allow-popups"
+              referrerpolicy="no-referrer" credentialless allow="fullscreen; autoplay; encrypted-media; picture-in-picture"
+              :data-rph-frame-id="frame.id" :srcdoc="frame.srcdoc"></iframe>
+          </div>
+        </div>
+        <output v-if="command" class="wx-frame-command" role="status">预览指令 · {{command}}</output>
+      </dialog>`,
+  };
+  if (typeof module === "object" && module.exports) {
+    module.exports = {
+      component,
+      openingBlocks,
+      renderTemplate,
+      frameDocument,
+      sourceFrame,
+      templates,
+    };
+  } else {
+    window.SquareFrame = component;
+  }
+})();

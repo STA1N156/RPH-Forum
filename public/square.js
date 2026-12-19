@@ -1,0 +1,1222 @@
+const { createApp, h, nextTick } = Vue;
+const key = "wanxiang-preview-1";
+function preferences() {
+  let stored = {};
+  try {
+    stored = JSON.parse(localStorage.getItem(key)) || {};
+  } catch {}
+  return {
+    mode: "网格",
+    cols: 4,
+    phone: 2,
+    images: true,
+    size: 14,
+    flow: true,
+    light: false,
+    saved: [],
+    history: [],
+    recent: [],
+    follows: [],
+    presets: [],
+    banner: true,
+    summary: true,
+    mate: true,
+    ...stored,
+  };
+}
+const keys = {
+  收藏最多: "favorite_count",
+  浏览最多: "views_count",
+  评论最多: "comment_count",
+  下载最多: "downloads_count",
+};
+const setting = (id, values) => ({ id, values });
+// Temporary filters for one view. Long-term blocks live in the studio's block settings.
+const blank = () => ({
+  tags: [],
+  exclude: "",
+  ui: false,
+  min: 0,
+  any: false,
+  hideAuthors: [],
+  hideTags: [],
+  unseen: false,
+});
+const copyFilters = (f) => ({
+  ...blank(),
+  ...f,
+  tags: [...(f.tags || [])],
+  hideAuthors: [...(f.hideAuthors || [])],
+  hideTags: [...(f.hideTags || [])],
+});
+const defaultView = () => ({
+  feed: "",
+  query: "",
+  genre: "",
+  writer: null,
+  // 无收益区：只有作者本人在自己的作品页能切过去，和原广场一致。
+  zone: "",
+  filters: blank(),
+  sort: "综合排序",
+});
+const paths = {
+  广场: "home",
+  探索: "explore",
+  排行榜: "charts",
+  赛事: "events",
+  抽卡: "draw",
+  收藏: "saved",
+  关注: "following",
+  足迹: "history",
+};
+const plainState = (value) => JSON.parse(JSON.stringify(value));
+const app = createApp({
+  mixins: [readingMixin, sectionsMixin, hubMixin, remoteMixin, noticeMixin],
+  data: () => ({
+    p: preferences(),
+    cards: [],
+    ready: false,
+    error: "",
+    externalCard: "",
+    // 面板里一层层点进去的来处，用来返回上一级。
+    panelTrail: [],
+    activity: null,
+    main: null,
+    panel: null,
+    nav: {
+      广场: "Compass",
+      探索: "Telescope",
+      排行榜: "ChartNoAxesColumn",
+      抽卡: "Dices",
+      赛事: "Trophy",
+    },
+    mine: { 关注: "Users", 收藏: "Bookmark", 足迹: "History" },
+    dock: {
+      广场: "Compass",
+      探索: "Telescope",
+      抽卡: "Dices",
+      榜单: "ChartNoAxesColumn",
+      我的: "UserRound",
+    },
+    lastMine: "收藏",
+    genreIcons: {
+      现代: "Building2",
+      古代: "Landmark",
+      西幻: "Castle",
+      东幻: "Mountain",
+      未来: "Orbit",
+      其他: "Boxes",
+    },
+    modes: { 网格: "LayoutGrid", 瀑布: "Columns3", 列表: "List" },
+    // 探索默认是服务端按推荐规则排的随机推荐；另外三个是榜单。
+    catalogFeeds: {
+      "": "随机推荐",
+      newest: "最新上架",
+      releases: "最近更新",
+      featured: "精选",
+    },
+    ranking: "daily",
+    keys,
+    options: {
+      浏览布局: setting("mode", { 网格: "网格", 瀑布: "瀑布", 列表: "列表" }),
+      电脑每行: setting("cols", { "3 张": 3, "4 张": 4, "5 张": 5 }),
+      手机每行: setting("phone", { "1 张": 1, "2 张": 2 }),
+      字号: setting("size", { 小: 13, 中: 14, 大: 16 }),
+      卡片内容: setting("summary", { 完整: true, 精简: false }),
+      封面: setting("images", { 显示: true, 隐藏: false }),
+      赛事横幅: setting("banner", { 显示: true, 隐藏: false }),
+      加载方式: setting("flow", { 连续滚动: true, 分页: false }),
+      小R: setting("mate", { 显示: true, 隐藏: false }),
+      外观: setting("light", { 深色: false, 浅色: true }),
+    },
+    tab: "广场",
+
+    slide: 0,
+    touch: null,
+    drawer: false,
+    mini: false,
+    scrolled: false,
+    modal: "",
+    item: null,
+    readerMark: null,
+    depth: 0,
+    sequence: [],
+    origin: "",
+
+    message: "",
+    timer: null,
+    term: "",
+    suggest: false,
+    ...defaultView(),
+    draft: blank(),
+    findTag: "",
+    findAuthor: "",
+    findHideTag: "",
+    resumeOffer: false,
+    guideList: [],
+    heroHold: false,
+    // 小R in the corner: her mood (a sprite name) and what she is saying.
+    mate: { mood: "hi", line: "" },
+    mateDuck: false,
+    // 赛事区: real facts from the event pages only.
+    events: [
+      {
+        id: "typhon",
+        name: "提丰杯",
+        status: "live",
+        label: "第一届角色卡创作赛",
+        org: "RP Hub 官方赛事",
+        art: "events/typhon/key-v3.webp",
+        pos: "50% 40%",
+        stats: [
+          ["赛道", "3 条", "Route"],
+          ["届次", "第一届", "Flag"],
+          ["状态", "进行中", "Activity"],
+        ],
+        href: "events/typhon.html",
+        tracks: [
+          ["心动纯爱", "纯爱、陪伴与双向奔赴"],
+          ["万象沙盒", "多角色、多势力的自由探索"],
+          ["脑洞大开", "非常规视角与特殊互动规则"],
+        ],
+        links: [
+          ["赛事详情", "events/typhon.html"],
+          ["投稿方式", "events/typhon.html#entry-title"],
+          ["奖池", "events/typhon.html#prize-title"],
+          ["赛程", "events/typhon.html#schedule-title"],
+        ],
+      },
+      {
+        id: "pure-love",
+        name: "纯爱杯",
+        status: "past",
+        label: "成绩已公布",
+        org: "往届赛事",
+        art: "events/pure-love/key-v3.webp",
+        pos: "50% 72%",
+        stats: [
+          ["参赛作品", "33 部", "BookOpen"],
+          ["已关联广场", "25 部", "Link"],
+          ["冠军得分", "91 分", "Crown"],
+        ],
+        href: "events/pure-love.html",
+        champion: { work: "第17天的长椅", author: "紫临", score: 91 },
+        links: [
+          ["成绩册", "events/pure-love.html"],
+          ["往届目录", "events/archive.html"],
+        ],
+      },
+    ],
+    evSlide: 0,
+    evFilter: "all",
+    evView: "list",
+    savedViews: {},
+    canBack: false,
+    navIndex: 0,
+    page: 1,
+    end: 1,
+    target: 1,
+    batch: 24,
+    width: innerWidth,
+  }),
+  watch: {
+    // Each page explains itself once, the first time someone opens it.
+    slide() {
+      this.heroClock = Date.now();
+    },
+    evSlide() {
+      this.heroClock = Date.now();
+    },
+    heroHold(v) {
+      if (!v) this.heroClock = Date.now();
+    },
+    tab() {
+      this.heroClock = Date.now();
+    },
+    // 搜索页已有数量和空状态。小R只回应特定关键词，不再逐次播报。
+    query(q) {
+      clearTimeout(this.mateSearch);
+      if (!q.trim()) return;
+      const hit = window.SquareMate?.keyword(q);
+      if (!hit) return;
+      this.mateSearch = setTimeout(() => {
+        if (this.query === q) this.mateSay(null, {}, hit, true);
+      }, 900);
+    },
+    ranking(k) {
+      if (!charts.includes(k)) this.ranking = charts[0];
+    },
+    "p.light"(light) {
+      if (
+        window.ForumTheme &&
+        !ForumTheme.followsParent &&
+        (document.documentElement.dataset.appTheme === "light") !== light
+      )
+        ForumTheme.toggle();
+    },
+    p: {
+      deep: true,
+      handler(v) {
+        try {
+          localStorage.setItem(key, JSON.stringify(v));
+        } catch {
+          this.notify("浏览器未允许保存，设置仅本次有效");
+        }
+      },
+    },
+  },
+  computed: {
+    genres() {
+      // 频道作品数按全站算；服务端数字到之前先用已装好的作品数。
+      let tally = this.genreCounts ? { ...this.genreCounts } : {};
+      if (!this.genreCounts)
+        for (const c of this.cards) tally[c.g] = (tally[c.g] || 0) + 1;
+      return Object.fromEntries(
+        Object.entries(tally).sort((a, b) =>
+          a[0] === "其他" ? 1 : b[0] === "其他" ? -1 : b[1] - a[1],
+        ),
+      );
+    },
+    tagIndex() {
+      const counts = Object.create(null);
+      for (const c of this.cards)
+        for (const t of c.labels) counts[t] = (counts[t] || 0) + 1;
+      return Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+    },
+    popular() {
+      return this.popularTags.slice(0, 18);
+    },
+    tagPool() {
+      return [...new Set([...this.popularTags, ...this.tagIndex])];
+    },
+    tagSuggestions() {
+      const q = this.findTag.trim().toLowerCase();
+      if (!q) return this.popular;
+      return this.tagPool
+        .filter((t) => t.toLowerCase().includes(q))
+        .sort(
+          (a, b) =>
+            Number(b.toLowerCase() === q) - Number(a.toLowerCase() === q),
+        )
+        .slice(0, 18);
+    },
+    byId() {
+      return new Map(this.cards.map((c) => [c.id, c]));
+    },
+    activeDock() {
+      return this.mine[this.tab]
+        ? "我的"
+        : this.tab === "排行榜"
+          ? "榜单"
+          : this.tab;
+    },
+    // 「综合排序」在各处实际是什么顺序。探索页跟服务端一致：搜索按相关度，
+    // 标签、作者页、无收益区按上架时间，其余按推荐规则。
+    defaultSortLabel() {
+      const explore =
+        this.tab !== "探索"
+          ? ""
+          : this.query.trim()
+            ? "相关度"
+            : this.filters.tags.length || this.writer || this.zone
+              ? "最新上架"
+              : "推荐顺序";
+      return (
+        { 收藏: "最近收藏", 足迹: "最近浏览", 关注: "最近动态" }[this.tab] ||
+        { newest: "首发时间", releases: "更新日期", featured: "精选顺序" }[
+          this.feed
+        ] ||
+        explore ||
+        "综合排序"
+      );
+    },
+    headings() {
+      return {
+        广场: "广场",
+        抽卡: "随机抽卡",
+        赛事: "赛事",
+        排行榜: "排行榜",
+        关注: "我的关注",
+        探索: "探索作品",
+        收藏: "我的收藏",
+        足迹: "浏览足迹",
+      };
+    },
+    home() {
+      return this.tab === "广场";
+    },
+    chips() {
+      const f = this.filters;
+      return [
+        ["query", this.query],
+        ["genre", this.genre],
+        ["writer", this.writer?.user],
+        ...f.tags.map((t) => ["tag", t]),
+        ["exclude", f.exclude && "排除 " + f.exclude],
+        ...(f.hideAuthors || []).map((a) => ["hideAuthor", "隐藏 " + a.user]),
+        ...(f.hideTags || []).map((t) => ["hideTag", "隐藏 #" + t]),
+        ["unseen", f.unseen && "不看已浏览"],
+        ["min", f.min && "收藏 ≥ " + f.min],
+        ["ui", f.ui && "带 UI 模板"],
+      ].filter(([, v]) => v);
+    },
+    activePreset() {
+      return this.p.presets.findIndex((x) => x.key === this.presetKey);
+    },
+    presetKey() {
+      return JSON.stringify([
+        this.tab,
+        this.feed,
+        this.chips,
+        this.filters.any,
+      ]);
+    },
+    authors() {
+      return this.followedIds
+        .map((id) => this.cards.find((c) => c.uploader_user_id === id))
+        .filter(Boolean);
+    },
+    scope() {
+      const ids = { 足迹: this.p.history, 收藏: this.savedIds }[this.tab];
+      let rows = ids
+        ? ids.map((id) => this.byId.get(id)).filter(Boolean)
+        : this.cards;
+      if (this.tab === "关注")
+        rows = rows.filter((c) =>
+          this.followedIds.includes(c.uploader_user_id),
+        );
+      const feed = this.tab === "探索" && this.feed;
+      const words = this.query.toLowerCase().split(/\s+/);
+      return rows.filter(
+        (c) =>
+          (!feed || c.feedRanks?.[feed]) &&
+          (!this.genre || c.g === this.genre) &&
+          (!this.writer || c.uploader_user_id === this.writer.id) &&
+          words.every((q) => c.hay.includes(q)),
+      );
+    },
+    // 高级筛选按钮上的件数。收藏、足迹、关注在本机数；探索按服务端总数。
+    count() {
+      return this.mine[this.tab] ? this.match(this.draft).length : this.draftTotal;
+    },
+    sorts() {
+      return this.sortChoices;
+    },
+    authorIndex() {
+      const seen = new Map();
+      for (const c of this.cards) {
+        const k = c.uploader_user_id ?? c.user;
+        if (!seen.has(k)) seen.set(k, { id: c.uploader_user_id ?? null, user: c.user, count: 0 });
+        seen.get(k).count++;
+      }
+      return [...seen.values()].sort((a, b) => b.count - a.count);
+    },
+    // 作者名先在已装好的作品里找，服务端的作者搜索结果到了就用全站的。
+    authorSuggestions() {
+      const q = this.findAuthor.trim().toLowerCase();
+      const hidden = new Set(this.draft.hideAuthors.map((a) => a.user));
+      const pool = this.foundAuthors || this.authorIndex;
+      return pool
+        .filter((a) => !hidden.has(a.user) && a.user.toLowerCase().includes(q))
+        .slice(0, 8);
+    },
+    hideTagSuggestions() {
+      const q = this.findHideTag.trim().toLowerCase();
+      return this.tagPool
+        .filter((t) => !this.draft.hideTags.includes(t) && t.toLowerCase().includes(q))
+        .slice(0, 10);
+    },
+    results() {
+      // 探索页的作品由服务端分页给出，顺序就是服务端的顺序。
+      if (this.remoteSpec) return this.remote.items;
+      const rows = this.match(this.filters);
+      if (keys[this.sort])
+        rows.sort((a, b) => b[keys[this.sort]] - a[keys[this.sort]]);
+      else if (this.sort === "最新上架" || this.sort === "最近更新") {
+        const k =
+          this.sort === "最新上架" ? "first_approved_at" : "latest_rank_at";
+        rows.sort(
+          (a, b) =>
+            Date.parse(b[k] || b.created_at) - Date.parse(a[k] || a.created_at),
+        );
+      } else if (this.tab === "关注")
+        rows.sort(
+          (a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at),
+        );
+      else if (this.tab === "探索" && this.feed)
+        rows.sort((a, b) => a.feedRanks[this.feed] - b.feedRanks[this.feed]);
+      else if (this.tab === "探索" && !this.chips.length)
+        rows.sort((a, b) => this.shuffleKey(a) - this.shuffleKey(b));
+      else if (this.tab === "探索") rows.sort((a, b) => a.order - b.order);
+      return rows;
+    },
+    matches() {
+      const q = this.term.trim().toLowerCase();
+      return q
+        ? this.cards
+            .filter((c) => c.hay.includes(q))
+            .sort(
+              (a, b) =>
+                Number(b.name.toLowerCase().includes(q)) -
+                Number(a.name.toLowerCase().includes(q)),
+            )
+            .slice(0, 4)
+        : [];
+    },
+    pages() {
+      if (this.remoteSpec) return this.remotePages;
+      return Math.max(1, Math.ceil(this.results.length / this.batch));
+    },
+    columns() {
+      const n =
+        this.p.mode !== "瀑布"
+          ? 1
+          : this.width <= 700
+            ? this.p.phone
+            : this.p.cols;
+      const cols = Array.from({ length: n }, () => []);
+      const levels = cols.map(() => 0);
+      this.results
+        .slice(
+          this.p.flow ? 0 : (this.page - 1) * this.batch,
+          (this.p.flow ? this.end : this.page) * this.batch,
+        )
+        .forEach((c) => {
+          const i = levels.indexOf(Math.min(...levels));
+          cols[i].push(c);
+          levels[i] +=
+            (this.p.images ? Math.min(1.9, 1 / c.ratio) : 0) +
+            (this.p.summary ? 0.74 : 0.47);
+        });
+      return cols;
+    },
+    detailOpen() {
+      return this.modal === "作品详情";
+    },
+    writerCards() {
+      return this.writer
+        ? this.cards.filter((c) => c.uploader_user_id === this.writer.id)
+        : [];
+    },
+    index() {
+      return this.sequence.indexOf(this.item?.id);
+    },
+    heroSlides() {
+      return [
+        { id: "typhon", art: "events/typhon/key-v3.webp", icon: "Trophy", kicker: "第一届角色卡创作赛", title: "提丰杯", text: "心动纯爱　·　万象沙盒　·　脑洞大开", cta: "查看赛事", href: "events/typhon.html" },
+        { id: "xiaor", icon: "Compass", kicker: "新手指南", title: "第一次来万相广场？", text: "我叫小R！走，挑张卡，试试开场。" },
+        { id: "pure-love", art: "events/pure-love/key-v3.webp", icon: "Trophy", kicker: "往届赛事", title: "纯爱杯", text: "33 部参赛作品 · 25 部已关联广场", cta: "查看成绩册", href: "events/pure-love.html" },
+      ];
+    },
+    shownEvents() {
+      return this.evFilter === "all" ? this.events : this.events.filter((e) => e.status === this.evFilter);
+    },
+    // Whether long-term blocks from the studio are hiding works on this page.
+    blocking() {
+      return (window.SquareAPI?.rules?.params?.size || 0) > 0;
+    },
+    resumeCard() {
+      return this.byId.get(this.resumeId);
+    },
+  },
+  methods: {
+    fmt(n) {
+      return n >= 10000 ? (n / 10000).toFixed(1) + "万" : n || 0;
+    },
+    // Stable per seed, so the random view does not reshuffle while browsing.
+    shuffleKey(c) {
+      let h = this.seed ^ 2166136261;
+      for (const ch of c.id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+      return h >>> 0;
+    },
+    pickFeed(k) {
+      // 再点一次「随机推荐」就换一批（新的种子，先记下这一批看过的）。
+      if (k === this.feed && !k && this.sort === "综合排序") {
+        this.shuffleExplore();
+        return;
+      }
+      this.feed = k;
+      this.sort = "综合排序";
+      this.reset();
+      this.pageMotion("tab");
+    },
+    notify(s) {
+      clearTimeout(this.timer);
+      this.message = s;
+      this.timer = setTimeout(() => {
+        this.message = "";
+      }, 2000);
+    },
+    match(f) {
+      const terms = (f.exclude || "")
+        .toLowerCase()
+        .split(/[，,、\s]+/)
+        .filter(Boolean);
+      const authors = f.hideAuthors || [];
+      const hiddenTags = f.hideTags || [];
+      // In the history list itself, "unseen" would hide everything.
+      const unseen = f.unseen && this.tab !== "足迹" ? new Set(this.p.history) : null;
+      return this.scope.filter(
+        (c) =>
+          (!f.ui || c.has_ui_templates) &&
+          c.favorite_count >= Number(f.min || 0) &&
+          !terms.some((t) => c.hay.includes(t)) &&
+          !authors.some((a) =>
+            a.id != null ? a.id === c.uploader_user_id : a.user === c.user,
+          ) &&
+          !hiddenTags.some((t) => c.labels.includes(t)) &&
+          !unseen?.has(c.id) &&
+          (!f.tags.length ||
+            f.tags[f.any ? "some" : "every"]((t) => c.labels.includes(t))),
+      );
+    },
+    // 小R's tour, replayed from 我的空间 or the banner: the welcome scene first, or
+    // straight into one chapter. The tour changes pages by itself.
+    startGuide(ch = "welcome") {
+      if (this.panel?.open) this.panel.close();
+      const guide = window.SquareOnboard;
+      if (!guide) return;
+      if (ch === "welcome") return guide.start(this, { force: true });
+      setTimeout(() => guide.tour(this, ch), 320);
+    },
+    // Offer to resume once per session, from 小R, on the home page.
+    offerResume() {
+      try {
+        if (sessionStorage.getItem("wanxiang-resume-offered")) return;
+        sessionStorage.setItem("wanxiang-resume-offered", "1");
+      } catch {}
+      if (!this.resumeCard || window.SquareOnboard?.seen?.() === false) return;
+      setTimeout(() => {
+        this.resumeOffer = this.home && !this.panel?.open;
+        setTimeout(() => (this.resumeOffer = false), 14000);
+      }, 1200);
+    },
+    resetDraft() {
+      this.findTag = this.findAuthor = this.findHideTag = "";
+      this.draft = blank();
+    },
+    hideAuthor(a) {
+      this.draft.hideAuthors.push({ id: a.id, user: a.user });
+      this.findAuthor = "";
+    },
+    hideTag(t) {
+      this.draft.hideTags.push(t);
+      this.findHideTag = "";
+    },
+    follow(id) {
+      return this.accountAction("follow", id);
+    },
+    savePreset() {
+      if (this.activePreset >= 0) {
+        this.p.presets.splice(this.activePreset, 1);
+        this.notify("已移出常用筛选");
+      } else {
+        const title = [
+          sectionNames[this.feed] || this.tab,
+          ...this.chips.map((pair) => pair[1]),
+        ].join(" · ");
+        this.p.presets.unshift({
+          key: this.presetKey,
+          title,
+          view: this.view(),
+        });
+        this.notify("已保存，可从搜索框打开");
+      }
+    },
+    usePreset(preset) {
+      const next = plainState(preset.view);
+      if (next.tab === "广场") next.tab = "探索";
+      next.feed =
+        legacySections[next.feed] || (sectionNames[next.feed] ? next.feed : "");
+      this.route(next.tab, next);
+    },
+    collapse() {
+      if (this.width <= 820) this.drawer = false;
+      else this.mini = !this.mini;
+    },
+    // 面板里点进另一个面板（我的空间 → 消息、推荐规则……）时记下来处，标题栏左边出现返回。
+    open(name, { returning = false } = {}) {
+      const from = this.panel?.open && !this.detailOpen ? this.modal : "";
+      if (!returning) {
+        if (from && from !== name && name !== "作品详情") this.panelTrail = [...this.panelTrail, from];
+        else if (!from) this.panelTrail = [];
+      }
+      this.drawer = this.suggest = false;
+      this.message = "";
+      if (name === "高级筛选") {
+        this.findTag = this.findAuthor = this.findHideTag = "";
+        this.draft = copyFilters(this.filters);
+      }
+      this.target = this.page;
+      this.modal = name;
+      if (!this.panel.open) this.panel.showModal();
+      this.panel.scrollTop = 0;
+      if (name === "我的空间") this.guideList = window.SquareOnboard?.chapters() || [];
+      // 往里走从右边滑进，返回从左边滑进，和换页的方向一致。
+      if (from && from !== name)
+        nextTick(() => window.SquareMotion?.enter(this.panel.querySelector(".sheet"), returning ? "back" : "forward"));
+    },
+    panelBack() {
+      const trail = this.panelTrail.slice();
+      const previous = trail.pop();
+      this.panelTrail = trail;
+      if (previous === "消息" && this.openInbox) return this.openInbox({ returning: true });
+      if (previous === "推荐规则" && this.openRules) return this.openRules({ returning: true });
+      if (previous) this.open(previous, { returning: true });
+    },
+    apply() {
+      const filters = {
+        ...this.draft,
+        min: Math.max(0, Number(this.draft.min) || 0),
+      };
+      if (!this.catalogPage) {
+        this.route("探索", { filters });
+        return;
+      }
+      this.filters = filters;
+      this.reset();
+      this.panel.close();
+    },
+    toggle(a, t) {
+      a.includes(t) ? a.splice(a.indexOf(t), 1) : a.unshift(t);
+    },
+    save(c) {
+      return this.accountAction("save", c.id);
+    },
+    detail(c, source = "") {
+      this.readGroup(
+        c,
+        source === "搜索" ? this.searchHits : this.results,
+        source || this.feed,
+      );
+    },
+    // History gets one entry per open detail. Stepping to a neighbour replaces it.
+    pageState() {
+      return plainState({
+        square: true,
+        canBack: this.canBack,
+        navIndex: this.navIndex,
+        view: this.view(),
+        anchor: this.reading.views.get(this.tab),
+      });
+    },
+    rememberDetail() {
+      if (!history.state?.detail || !this.$refs.reader) return;
+      const state = history.state;
+      state.detail.mark = this.$refs.reader.bookmark();
+      history.replaceState(state, "");
+    },
+    backToCard() {
+      history.back();
+    },
+    openRelated(card, rows, title) {
+      this.rememberDetail();
+      this.sequence = rows.map((c) => c.id);
+      this.origin = title;
+      this.read(card, true);
+    },
+    openSharedCard() {
+      if (!location.hash.startsWith("#card/")) return;
+      const c = this.byId.get(location.hash.slice(6));
+      history.replaceState(this.pageState(), "", "#" + paths[this.tab]);
+      if (!c) {
+        this.notify("本地样本没有收录这部作品");
+        return;
+      }
+      const key = ["newest", "releases", "featured"].find(
+        (k) => c.feedRanks?.[k],
+      );
+      this.readGroup(c, key ? this.ordered[key] : [c], key || "作品详情");
+    },
+    closePanel() {
+      if (this.panel.open) return;
+      this.panelTrail = [];
+      const dismiss = this.detailOpen && history.state?.detail;
+      this.modal = "";
+      if (dismiss) history.go(-1 - (dismiss.depth || 0));
+    },
+    async restoreDetail(detail) {
+      if (detail?.id && !this.byId.has(detail.id)) await this.ensureCards([detail.id]);
+      const card = this.byId.get(detail?.id);
+      if (!card) return;
+      this.sequence = detail.sequence.filter((id) => this.byId.has(id));
+      this.origin = detail.origin;
+      this.depth = detail.depth || 0;
+      this.readerMark = detail.mark || null;
+      this.item = card;
+      this.open("作品详情");
+    },
+    read(c, related = false) {
+      if (!c) return;
+      if (this.needsR18(c)) return this.askR18(c, () => this.read(c, related));
+      // 推荐规则里的「兴趣推荐」要知道点开过哪些推荐卡，和原广场共用这份记录。
+      if (typeof discoveryHistory !== "undefined") discoveryHistory.open(c);
+      const stepping = this.detailOpen && this.panel.open;
+      const apply = () => {
+        if (!stepping) {
+          this.rememberView();
+          history.replaceState(this.pageState(), "");
+        }
+        this.readerMark = null;
+        this.depth = related ? this.depth + 1 : stepping ? this.depth : 0;
+        const detail = plainState({
+          depth: this.depth,
+          id: c.id,
+          origin: this.origin,
+          sequence: this.sequence,
+        });
+        const state = { ...history.state, detail };
+        const href = "#card/" + c.id;
+        if (stepping && !related) history.replaceState(state, "", href);
+        else history.pushState(state, "", href);
+        this.item = c;
+        if (this.tab !== "足迹" || !this.p.history.includes(c.id))
+          this.p.history = [
+            c.id,
+            ...this.p.history.filter((id) => id !== c.id),
+          ].slice(0, 100);
+        this.open("作品详情");
+        return nextTick();
+      };
+      // The cover grows out of the card that was pressed; neighbours slide.
+      const motion = window.SquareMotion;
+      if (!motion) return apply();
+      if (!stepping)
+        return motion.morph(apply, {
+          from: motion.cover(c.id),
+          to: ".rd-art",
+          kind: "open",
+        });
+      const before = this.sequence.indexOf(this.item?.id);
+      const after = this.sequence.indexOf(c.id);
+      return motion.morph(apply, {
+        kind: related || after >= before ? "next" : "prev",
+      });
+    },
+    // Closing returns the cover to its card when that card is on screen.
+    closeReader() {
+      if (!this.panel?.open) return;
+      const motion = window.SquareMotion;
+      if (!this.detailOpen || !motion) return this.panel.close();
+      const id = this.item?.id;
+      motion.morph(
+        () => {
+          if (this.panel.open) this.panel.close();
+          return nextTick();
+        },
+        { from: ".rd-art", to: () => motion.cover(id), kind: "close" },
+      );
+    },
+    dismiss() {
+      if (this.detailOpen) this.closeReader();
+      else this.panel.close();
+    },
+    step(dir) {
+      this.read(this.byId.get(this.sequence[this.index + dir]));
+    },
+    clear() {
+      const sort = this.sort;
+      Object.assign(this, defaultView(), { term: "", sort });
+      this.reset();
+    },
+    remove(k, v) {
+      if (k === "tag") this.toggle(this.filters.tags, v);
+      else if (k === "hideAuthor")
+        this.filters.hideAuthors = this.filters.hideAuthors.filter(
+          (a) => "隐藏 " + a.user !== v,
+        );
+      else if (k === "hideTag")
+        this.filters.hideTags = this.filters.hideTags.filter(
+          (t) => "隐藏 #" + t !== v,
+        );
+      else if (k === "query") this.query = this.term = "";
+      else if (k === "genre") this.genre = "";
+      else if (k === "writer") this.writer = null;
+      else this.filters[k] = blank()[k];
+      this.reset();
+    },
+    view() {
+      return {
+        tab: this.tab,
+        ...(this.home
+          ? {
+              editions: { ...this.editions },
+              mobileChart: this.mobileChart,
+              slide: this.slide,
+            }
+          : {}),
+        ranking: this.ranking,
+        feed: this.feed,
+        genre: this.genre,
+        writer: this.writer,
+        zone: this.zone,
+        query: this.query,
+        sort: this.sort,
+        filters: copyFilters(this.filters),
+      };
+    },
+    route(name, changes = null, back = false) {
+      this.suggest = this.drawer = false;
+      const fromDetail = this.detailOpen && this.panel.open;
+      if (fromDetail && !back) this.rememberDetail();
+      if (this.panel.open) this.panel.close();
+      this.rememberView();
+      const previous = this.view();
+      this.savedViews[this.tab] = previous;
+      if (this.mine[this.tab]) this.lastMine = this.tab;
+      if (!back) {
+        if (!fromDetail) history.replaceState(this.pageState(), "");
+        this.canBack = true;
+      }
+      const target = changes || this.savedViews[name];
+      const { anchor, ...state } = target || {};
+      Object.assign(this, defaultView(), { tab: name }, state);
+      if (!this.sorts.includes(this.sort)) this.sort = "综合排序";
+      this.term = this.query;
+      if (!back) {
+        const state = plainState({
+          square: true,
+          canBack: true,
+          navIndex: this.navIndex + 1,
+          view: this.view(),
+        });
+        const hash = name === "探索" && this.writer?.id ? "author/" + this.writer.id : paths[name];
+        history.pushState(state, "", "#" + hash);
+        this.navIndex = state.navIndex;
+      }
+
+      if (back) this.reading.views.set(name, anchor);
+      if (changes && !back) this.reset();
+      else this.restoreView();
+      // 历史导航由 popstate 判断方向，侧栏、底栏由 go() 刷屏。
+      if (back) return;
+      if (this.swapping) this.swapping = false;
+      else this.pageMotion(changes ? "forward" : "tab");
+    },
+    pageMotion(dir) {
+      nextTick(() => window.SquareMotion?.enter(this.main?.querySelector(".wrap"), dir));
+    },
+    // 返回上一级：有浏览记录就退一步；直接打开的子页面没有记录，就回到广场。两种都按「后退」的方向刷屏。
+    back() {
+      if (this.canBack) return history.back();
+      const motion = window.SquareMotion;
+      if (!motion?.swap || document.querySelector(".ob")) return this.route("广场");
+      this.swapping = true;
+      motion.swap(
+        () => {
+          this.route("广场");
+          return nextTick();
+        },
+        { dir: "rtl", main: this.main },
+      );
+    },
+    go(name) {
+      if (name === "榜单") name = "排行榜";
+      if (name === "我的")
+        name = this.mine[this.tab] ? this.tab : this.lastMine;
+      this.drawer = this.suggest = false;
+      if (name === this.tab) {
+        if (this.catalogPage) this.clear();
+        else this.reset();
+        return;
+      }
+      // 大页面之间切换：新页面从左往右刷过旧页面（导览自己换页时不刷，免得晃眼）。
+      const motion = window.SquareMotion;
+      if (!motion?.swap || document.querySelector(".ob")) return this.route(name);
+      this.swapping = true;
+      motion.swap(
+        () => {
+          this.route(name);
+          return nextTick();
+        },
+        // 新页面的作品还在路上时稍等一下再刷开，刷出来的就是有内容的页面。
+        { dir: "ltr", main: this.main, ready: () => this.remoteBusy },
+      );
+    },
+    search() {
+      const q = this.term.trim();
+      if (q)
+        this.p.recent = [q, ...this.p.recent.filter((s) => s !== q)].slice(
+          0,
+          6,
+        );
+      this.$refs.search.blur();
+      this.route("探索", { query: q, filters: this.view().filters });
+    },
+    channel(g) {
+      this.route("探索", { genre: g });
+    },
+    author(c) {
+      this.route("探索", { writer: { id: c.uploader_user_id, user: c.user } });
+    },
+    pick(t) {
+      this.route("探索", { filters: { ...blank(), tags: [t] } });
+    },
+    swipe(e) {
+      if (!this.touch) return;
+      const x = e.changedTouches[0].clientX - this.touch.clientX,
+        y = e.changedTouches[0].clientY - this.touch.clientY;
+      this.touch = null;
+      if (Math.abs(x) < 56 || Math.abs(y) > Math.abs(x) * 0.55) return;
+      this.turnHero(x < 0 ? 1 : -1);
+    },
+    turnHero(dir) {
+      const n = this.heroSlides.length;
+      this.slide = (((this.slide + dir) % n) + n) % n;
+    },
+    // 安静待在角落。离开时打盹，回来时只换表情。
+    mateTalk() {
+      const Mate = window.SquareMate;
+      if (!Mate) return;
+      if (this.p.mate && this.width > 820) Mate.preload(["hi", "game", "sleep", "surprise"]);
+      this.mateIdleAt = Date.now();
+      const back = (e) => {
+        this.mateIdleAt = Date.now();
+        if (this.mate.mood === "sleep" && !e.target?.closest?.(".xr-corner"))
+          this.mate = { mood: "surprise", line: "" };
+      };
+      for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"])
+        addEventListener(ev, back, { passive: true });
+      setInterval(() => {
+        if (!this.p.mate || this.width <= 820 || document.hidden || this.panel?.open || document.querySelector(".ob")) return;
+        if (this.mate.mood !== "sleep" && Date.now() - this.mateIdleAt > 150000)
+          this.mate = { mood: "sleep", line: "" };
+      }, 15000);
+    },
+    mateSay(path, vars = {}, given = null, auto = false) {
+      if (!this.p.mate || this.width <= 820 || document.hidden || this.panel?.open || document.querySelector(".ob, dialog[open]")) return;
+      if (auto && (this.mate.line || Date.now() - (this.mateSaidAt || 0) < 60000)) return;
+      const said = path ? window.SquareMate?.line(path, vars, this.mateLastLine) : given;
+      if (!said) return;
+      this.mate = { mood: said.mood, line: said.text };
+      this.mateSaidAt = Date.now();
+      this.mateLastLine = said.text;
+      clearTimeout(this.mateHide);
+      this.mateHide = setTimeout(() => (this.mate.line = ""), 4500);
+    },
+    // She ducks while the page scrolls and comes back up when it stops.
+    mateScroll() {
+      if (!this.mateDuck) this.mateDuck = true;
+      clearTimeout(this.mateRise);
+      this.mateRise = setTimeout(() => (this.mateDuck = false), 1200);
+    },
+    matePoke() {
+      this.mateIdleAt = Date.now();
+      if (this.mate.mood === "sleep") return this.mateSay("wake");
+      this.mateSay(Math.random() < 0.35 ? "tips" : "idle");
+    },
+    mateSrc(mood) {
+      return window.SquareMate?.src(mood) || "";
+    },
+    cancelOverlay(e) {
+      const reader = this.$refs.reader;
+      if (reader?.transferMode) {
+        e.preventDefault();
+        if (!reader.sending) reader.transferMode = "";
+      } else if (reader?.zoom) {
+        e.preventDefault();
+        reader.unzoom();
+      }
+    },
+    shortcut(e) {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        this.$refs.reader?.zoom ||
+        this.$refs.reader?.transferMode ||
+        e.defaultPrevented ||
+        document.querySelector(".wx-frame-wide[open]")
+      )
+        return;
+      if (e.key === "Escape") {
+        // Close the reader here instead of relying on the dialog's own close
+        // request, which a nested dialog can leave unanswered.
+        if (this.drawer || this.suggest) this.drawer = this.suggest = false;
+        else if (this.detailOpen && this.panel?.open) {
+          e.preventDefault();
+          this.closeReader();
+        }
+        return;
+      }
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+      if (
+        this.modal === "作品详情" &&
+        ["ArrowLeft", "ArrowRight"].includes(e.key)
+      ) {
+        e.preventDefault();
+        this.step(e.key === "ArrowLeft" ? -1 : 1);
+      }
+      if (e.key === "/" && !this.panel.open) {
+        e.preventDefault();
+        this.$refs.search.focus();
+        this.suggest = true;
+      }
+    },
+  },
+  async mounted() {
+    this.main = this.$refs.main;
+    SquareAPI.api("/api/track/visit", { path: location.pathname }).catch(() => {});
+    SquareAPI.api("/api/showcase?activity_only=1").then(({ activity }) => {
+      if (activity?.title && /^https?:\/\//i.test(activity.url)) this.activity = activity;
+    }).catch(() => {});
+    history.scrollRestoration = "manual";
+    const link = new URLSearchParams(location.search);
+    const requested = location.pathname === "/" && !location.hash ? link.get("sort") : null;
+    const linkedSort = remoteMixin.sortFromLink(requested);
+    const start =
+      (history.state?.detail?.id && history.state.view?.tab) ||
+      Object.keys(paths).find((k) => paths[k] === location.hash.slice(1)) ||
+      (linkedSort || requested === "featured" ? "探索" : "") ||
+      "广场";
+    const prior = history.state;
+    this.tab = start;
+    if (start === "探索") {
+      if (linkedSort) this.sort = linkedSort;
+      if (requested === "featured") this.feed = requested;
+      this.query = this.term = (link.get("q") || "").slice(0, 100);
+      const tag = (link.get("tag") || "").trim().slice(0, 40);
+      if (tag) this.filters = { ...blank(), tags: [tag] };
+    }
+    if (prior?.square && prior.view?.tab === start) {
+      Object.assign(this, prior.view);
+      if (!this.sorts.includes(this.sort)) this.sort = "综合排序";
+      this.term = this.query;
+      this.canBack = prior.canBack;
+      if (Number.isSafeInteger(prior.navIndex)) this.navIndex = prior.navIndex;
+    }
+    window.addEventListener("popstate", (e) => {
+      const state = e.state;
+      const previousTab = this.tab;
+      const tab =
+        state?.view?.tab ||
+        Object.keys(paths).find((k) => paths[k] === location.hash.slice(1)) ||
+        "广场";
+      this.canBack = !!state?.canBack;
+      const go = () =>
+        this.route(
+          tab,
+          {
+            ...state?.view,
+            anchor: state?.anchor || this.reading.views.get(tab),
+          },
+          true,
+        );
+      // 详情沿用底页序号。换了大页面才刷屏：前进从左往右、后退从右往左，和点侧栏一样是新旧两层一起动；
+      // 同页内的开关、相关推荐和导览换页不刷。
+      const motion = window.SquareMotion;
+      let dir = "";
+      if (Number.isSafeInteger(state?.navIndex)) {
+        dir = state.navIndex > this.navIndex ? "ltr" : "rtl";
+        this.navIndex = state.navIndex;
+      }
+      const sweep = dir && tab !== previousTab && !document.querySelector(".ob") && motion?.swap;
+      const after = () => {
+        if (state?.detail) this.restoreDetail(state.detail);
+        else if (!state?.square) this.openSharedCard();
+      };
+      if (!sweep) {
+        go();
+        return after();
+      }
+      motion
+        .swap(
+          () => {
+            go();
+            return nextTick();
+          },
+          { dir, main: this.main, ready: () => this.remoteBusy },
+        )
+        .then(after);
+    });
+
+    this.panel = this.$refs.panel;
+    window.addEventListener("resize", () => {
+      this.width = innerWidth;
+      if (this.width > 820) this.drawer = false;
+    });
+    window.addEventListener("keydown", this.shortcut);
+    try {
+      // 作品目录和账号分开：目录取不到时照样登录、显示消息和次数。
+      let catalogOk = true;
+      try {
+        const list = await SquareAPI.catalog();
+        this.mergeCatalog(list);
+        this.failedShelves = list.failed || [];
+      } catch {
+        catalogOk = false;
+        this.error = "作品加载失败，请刷新页面重试。";
+        this.mate.mood = "sorry";
+      }
+      this.lab = SquareAPI.isolated();
+      await this.syncAccount().catch(() => {});
+      if (catalogOk) {
+        // 继续浏览的那一部、上次抽到的卡可能不在首页榜单里，按 id 补取。
+        let lastDraw = [];
+        try {
+          lastDraw = JSON.parse(localStorage.getItem("wanxiang-last-draw-1")) || [];
+        } catch {}
+        await this.ensureCards([this.resumeId, ...(Array.isArray(lastDraw) ? lastDraw : [])].filter(Boolean)).catch(() => {});
+        this.loadSiteFacts();
+        this.loadRecHome();
+      }
+    } finally {
+      this.ready = true;
+      if (prior?.square && prior.view?.tab === this.tab) {
+        if (prior.anchor) {
+          this.reading.views.set(this.tab, prior.anchor);
+          this.restoreView();
+        }
+        if (prior.detail) this.restoreDetail(prior.detail);
+      } else await this.routeFromLink();
+      // First visit: 小R's welcome. Returning visitors: an offer to pick up where they left off.
+      window.SquareOnboard?.maybeStart(this);
+      // 新公告和消息：导览开着时公告先不弹，等下一轮检查。
+      this.startNotices();
+      this.offerResume();
+      this.mateTalk();
+      // Banners turn by themselves, except while someone is looking at one,
+      // and not at all for people who asked for less motion.
+      // The clock restarts whenever a slide changes or the pointer leaves, so the
+      // progress bar under the current dot always matches the wait.
+      const still = matchMedia("(prefers-reduced-motion: reduce)");
+      this.heroClock = Date.now();
+      setInterval(() => {
+        if (still.matches || this.heroHold || document.hidden || this.panel?.open || document.querySelector(".ob")) return;
+        if (Date.now() - this.heroClock < 6500) return;
+        if (this.home && this.p.banner) this.turnHero(1);
+        else if (this.tab === "赛事") this.evSlide = (this.evSlide + 1) % this.events.length;
+        this.heroClock = Date.now();
+      }, 400);
+    }
+  },
+});
+app.component("square-draw", SquareDraw);
+// 推荐卡进入屏幕时记一次曝光，推荐规则的轮换靠它，和原广场相同。
+if (typeof discoveryHistory !== "undefined")
+  app.directive("rec", discoveryHistory.directive);
+else app.directive("rec", {});
+app.component("square-reader", SquareReader);
+app.component("square-discussion", SquareDiscussion);
+app.component("square-frame", window.SquareFrame);
+app.component("ico", {
+  props: ["n"],
+  render() {
+    return h(
+      "svg",
+      {
+        viewBox: "0 0 24 24",
+        width: 20,
+        height: 20,
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": 1.8,
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        "aria-hidden": true,
+      },
+      (lucide.icons[this.n] || lucide.icons.Circle)[2].map(([tag, attrs]) =>
+        h(tag, attrs),
+      ),
+    );
+  },
+});
+app.mount("#root");

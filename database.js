@@ -913,6 +913,36 @@ function initDatabase() {
             WHERE NOT EXISTS (SELECT 1 FROM card_visibility v WHERE v.card_id = c.id);
     `);
 
+    // 已公开作品的待审新版：作者改已公开的作品时，改动先存在这里，广场上照常显示旧版；
+    // 审核通过后写回 character_cards 并删掉这一行，退回则留着（status = 'rejected'）给作者看原因。
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS card_revisions (
+            card_id TEXT PRIMARY KEY REFERENCES character_cards(id) ON DELETE CASCADE,
+            revision_version TEXT,
+            author_id INTEGER,
+            name TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            avatar_url TEXT,
+            data TEXT,
+            data_hash TEXT,
+            detail_preview TEXT,
+            creator_notes TEXT,
+            audience TEXT,
+            file_changed INTEGER NOT NULL DEFAULT 0 CHECK (file_changed IN (0, 1)),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'rejected')),
+            rejection_reason TEXT,
+            submitted_at TEXT NOT NULL,
+            reviewed_at TEXT
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS idx_card_revisions_queue ON card_revisions(status, submitted_at);
+    `);
+    // Older previews already have drafts. Give each one a stable identity without
+    // changing its submission timestamp or sorting position.
+    if (!db.pragma('table_info(card_revisions)').some(column => column.name === 'revision_version')) {
+        db.exec('ALTER TABLE card_revisions ADD COLUMN revision_version TEXT');
+    }
+    db.exec('UPDATE card_revisions SET revision_version = lower(hex(randomblob(16))) WHERE revision_version IS NULL');
+
     db.exec(`
         CREATE TABLE IF NOT EXISTS submission_pauses (
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

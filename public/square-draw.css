@@ -1,0 +1,604 @@
+.wx-draw {
+  width: min(100%, 1130px);
+  margin-inline: auto;
+  padding-top: 12px;
+}
+.wx-draw-stage {
+  display: flex;
+  gap: clamp(44px, 8vw, 110px);
+  align-items: center;
+  justify-content: center;
+  margin: 32px auto;
+}
+.wx-draw-fan {
+  width: clamp(244px, 23vw, 320px);
+  height: clamp(220px, 19vw, 270px);
+  position: relative;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  pointer-events: none;
+}
+.wx-draw-hand {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.wx-draw-hand span {
+  position: absolute;
+  inset: 7% 25%;
+  border: 2px solid #ffffff59;
+  border-radius: 15px;
+  overflow: hidden;
+  background: #2b2a33;
+  color: #d9d6e4;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 8px 26px var(--shadow);
+  transform-origin: 50% 90%;
+  animation: wx-fan-in 0.34s ease-out;
+}
+.wx-draw-hand.wx-shuffled span:first-child {
+  animation: wx-shuffle-l 0.75s cubic-bezier(0.3, 0.9, 0.3, 1.1);
+}
+.wx-draw-hand.wx-shuffled span:nth-child(2) {
+  animation: wx-shuffle-r 0.75s cubic-bezier(0.3, 0.9, 0.3, 1.1);
+}
+.wx-draw-hand.wx-shuffled span:last-child {
+  animation: wx-shuffle-c 0.75s cubic-bezier(0.3, 0.9, 0.3, 1.1);
+}
+.wx-draw-hand span:first-child {
+  transform: translateX(-32%) rotate(-15deg);
+}
+.wx-draw-hand span:nth-child(2) {
+  transform: translateX(32%) rotate(15deg);
+}
+.wx-draw-hand span:last-child {
+  transform: translateY(-6%);
+  border-color: #f7eeff;
+}
+.wx-draw-hand img {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  object-fit: cover;
+  object-position: center 20%;
+}
+.wx-draw-hand svg {
+  width: 28%;
+  height: auto;
+}
+.wx-draw-options {
+  max-width: 100%;
+  text-align: center;
+}
+.wx-draw-options h2 {
+  font-size: clamp(26px, 2.3vw, 34px);
+  letter-spacing: 0.04em;
+}
+.wx-draw-options p {
+  margin: 6px auto 22px;
+  font-size: 0.94em;
+  color: var(--dim);
+}
+.wx-draw-actions,
+.wx-draw-row,
+.wx-draw-group,
+.wx-draw-tagtools,
+.wx-draw-logic,
+.wx-draw-link,
+.wx-draw-tagtools label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wx-draw-actions {
+  gap: 12px;
+  width: 300px;
+  max-width: 100%;
+  margin: auto;
+}
+.wx-draw-actions button {
+  min-height: 48px;
+  flex: 1;
+  border-radius: 15px;
+  font-weight: 600;
+  color: var(--ac);
+  background: var(--sel);
+  border: 1px solid var(--line);
+}
+.wx-draw-actions .wx-draw-one {
+  color: white;
+  background: var(--primary, #7462ea);
+}
+.wx-draw-open {
+  margin-top: 8px;
+  min-height: 42px;
+  color: var(--dim);
+  font-size: 0.94em;
+}
+.wx-draw-open svg,
+.wx-draw-row svg,
+.wx-draw-link svg,
+.wx-draw-tagtools svg {
+  width: 16px;
+  height: 16px;
+}
+.wx-draw-open[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.wx-draw-row,
+.wx-draw-tagtools {
+  justify-content: space-between;
+}
+.wx-draw-row button,
+.wx-draw-group button {
+  min-height: 38px;
+  padding: 0 13px;
+  color: var(--dim);
+  font-size: 0.93em;
+  border-radius: 12px;
+}
+.wx-draw-range {
+  background: var(--bar);
+  border: 1px solid var(--line);
+  padding: 16px 24px 10px;
+  border-radius: 20px;
+  max-width: 820px;
+  margin: 0 auto 32px;
+}
+.wx-draw-group {
+  flex-wrap: wrap;
+  margin: 8px 0 14px;
+}
+.wx-draw-group button {
+  background: var(--hover);
+  overflow-wrap: anywhere;
+  gap: 4px;
+}
+.wx-draw-group svg {
+  width: 14px;
+  height: 14px;
+}
+.wx-draw-tagtools {
+  flex-wrap: wrap;
+  margin: 8px 0 12px;
+}
+.wx-draw-tagtools label {
+  border-radius: 20px;
+  background: var(--bg);
+  color: var(--muted);
+  padding: 0 12px;
+}
+.wx-draw-tagtools input {
+  width: 124px;
+  height: 36px;
+  font-size: 0.92em;
+  cursor: text;
+  color: var(--fg);
+}
+.wx-draw-tags {
+  max-height: 190px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.wx-draw-tags .wx-draw-yes {
+  background: var(--sel);
+  color: var(--ac);
+}
+.wx-draw-tags .wx-draw-no {
+  background: #da57561c;
+  color: #fba8a6;
+}
+.light .wx-draw-tags .wx-draw-no {
+  color: #aa2f32;
+}
+.wx-draw-status {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 0.94em;
+}
+.wx-draw-status button {
+  color: var(--ac);
+  flex-shrink: 0;
+}
+.wx-draw-results {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.wx-draw-results h3 {
+  font-size: 1.25em;
+}
+.wx-draw-results h3 small {
+  font-weight: 400;
+  font-size: 0.76em;
+  margin-left: 6px;
+}
+.wx-draw-grid {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 22px var(--gap);
+}
+.wx-draw-grid > button {
+  min-width: 0;
+  display: flex;
+  text-align: left;
+  align-items: stretch;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 10px;
+  perspective: 900px;
+  animation: wx-draw-in 0.3s ease-out calc(var(--slot) * 28ms) backwards;
+}
+/* A card has a face and a back; a fresh draw turns each one over in turn. */
+.wx-draw-flip {
+  position: relative;
+  display: block;
+  aspect-ratio: 4/5;
+  transform-style: preserve-3d;
+}
+.wx-draw-art,
+.wx-draw-back {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--edge);
+  backface-visibility: hidden;
+}
+.wx-draw-art {
+  background: var(--field);
+}
+.wx-draw-back {
+  display: grid;
+  place-items: center;
+  transform: rotateY(180deg);
+  border: 2px solid #ffffff40;
+  background: #2b2a33;
+  box-shadow: 0 6px 18px var(--shadow);
+}
+.wx-draw-back img {
+  width: 34%;
+  height: auto;
+  opacity: 0.9;
+  filter: drop-shadow(0 4px 14px #0007);
+}
+.wx-draw-art img {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+  transition: transform 0.3s;
+}
+.wx-draw-fresh .wx-draw-flip {
+  animation: wx-draw-turn 0.7s cubic-bezier(0.3, 0.9, 0.3, 1) calc(0.2s + var(--slot, 0) * 85ms) both;
+}
+.wx-draw-fresh > button,
+.wx-draw-fresh.wx-draw-solo {
+  animation: wx-draw-deal 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.15) calc(var(--slot, 0) * 85ms) backwards;
+}
+.wx-draw-fresh .wx-draw-info {
+  animation: wx-draw-in 0.4s ease-out calc(0.55s + var(--slot, 0) * 85ms) backwards;
+}
+.wx-draw-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.wx-draw-info strong,
+.wx-draw-copy,
+.wx-draw-info small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.wx-draw-info small {
+  -webkit-line-clamp: 1;
+}
+.wx-draw-copy {
+  color: var(--dim);
+  font-size: 0.94em;
+  line-height: 1.7;
+}
+.wx-draw-text {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.wx-draw-grid.wx-draw-text > button {
+  padding: 16px;
+  background: var(--bar);
+  border-radius: var(--edge);
+}
+.wx-draw-xr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--dim);
+  font-size: 0.94em;
+  animation: wx-draw-in 0.4s ease-out 0.3s backwards;
+}
+.wx-draw-xr img {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+}
+/* One card: a large card, as on 类脑, with “view” and “draw again”. */
+.wx-draw-solo {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: clamp(20px, 3vw, 40px);
+  width: 100%;
+  max-width: 760px;
+  margin: 18px auto 0;
+  padding: 18px;
+  border-radius: 24px;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  perspective: 1100px;
+}
+.wx-draw-solo > .wx-draw-flip {
+  flex: none;
+  width: min(34%, 230px);
+  aspect-ratio: 3/4;
+  padding: 0;
+}
+.wx-draw-solo > .wx-draw-flip .wx-draw-art,
+.wx-draw-solo > .wx-draw-flip .wx-draw-back {
+  border-radius: 16px;
+}
+.wx-draw-solo .wx-draw-info {
+  gap: 9px;
+}
+.wx-draw-solo strong {
+  font-size: 1.5em;
+  line-height: 1.3;
+}
+.wx-draw-solo .wx-draw-copy {
+  -webkit-line-clamp: 4;
+}
+.wx-draw-genre {
+  align-self: flex-start;
+  padding: 2px 9px;
+  border-radius: 8px;
+  background: var(--sel);
+  color: var(--ac);
+  font-size: 0.85em;
+}
+.wx-draw-next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+.wx-draw-next button {
+  min-height: 44px;
+  padding: 0 18px;
+  gap: 8px;
+  border-radius: 14px;
+  background: var(--hover);
+  color: var(--fg);
+  font-weight: 600;
+}
+.wx-draw-next .wx-draw-view {
+  color: white;
+  background: var(--primary, #7462ea);
+}
+.wx-draw-next svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 0.2s;
+}
+.wx-draw-next .wx-draw-view:hover svg {
+  transform: translateX(3px);
+}
+.wx-draw-next button:not(.wx-draw-view):not(:disabled):hover svg {
+  transform: rotate(90deg);
+}
+/* The range in force, as chips that can be taken off one by one. */
+.wx-draw-scope {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 340px;
+  margin: -12px auto 18px;
+}
+.wx-draw-scope button {
+  min-height: 30px;
+  padding: 0 8px 0 11px;
+  gap: 4px;
+  border-radius: 15px;
+  background: var(--hover);
+  color: var(--dim);
+  font-size: 0.86em;
+}
+.wx-draw-scope svg {
+  width: 13px;
+  height: 13px;
+  opacity: 0.7;
+}
+.wx-draw-scope .wx-draw-yes {
+  background: var(--sel);
+  color: var(--ac);
+}
+.wx-draw-scope .wx-draw-no {
+  background: #da57561c;
+  color: #fba8a6;
+}
+.light .wx-draw-scope .wx-draw-no {
+  color: #aa2f32;
+}
+.wx-draw-free {
+  margin: -14px auto 18px !important;
+  color: var(--muted) !important;
+  font-size: 0.86em !important;
+}
+@keyframes wx-draw-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@keyframes wx-fan-in {
+  from {
+    transform: scale(0.9);
+  }
+}
+@keyframes wx-draw-turn {
+  from {
+    transform: rotateY(180deg) translateY(-10px);
+  }
+  60% {
+    transform: rotateY(-8deg);
+  }
+}
+@keyframes wx-draw-deal {
+  from {
+    opacity: 0;
+    transform: translateY(-36px) scale(0.9) rotate(-3deg);
+  }
+}
+@keyframes wx-shuffle-l {
+  0% {
+    transform: none;
+  }
+  45% {
+    transform: translateX(-6%) rotate(-3deg);
+  }
+}
+@keyframes wx-shuffle-r {
+  0% {
+    transform: none;
+  }
+  45% {
+    transform: translateX(6%) rotate(3deg);
+  }
+}
+@keyframes wx-shuffle-c {
+  0% {
+    transform: none;
+  }
+  40% {
+    transform: translateY(-16%) scale(1.05);
+  }
+}
+@media (hover: hover) {
+  .wx-draw-actions button:not(:disabled):hover {
+    filter: brightness(1.09);
+  }
+  .wx-draw-open:hover,
+  .wx-draw-row button:not(:disabled):hover,
+  .wx-draw-grid > button:hover strong {
+    color: var(--ac);
+  }
+  .wx-draw-grid > button:hover .wx-draw-art img,
+  .wx-draw-solo > .wx-draw-flip:hover .wx-draw-art img {
+    transform: scale(1.04);
+  }
+  .wx-draw-group button:hover {
+    box-shadow: inset 0 0 0 1px var(--ac);
+  }
+}
+@media (max-width: 1050px) {
+  .wx-draw-stage {
+    gap: 36px;
+  }
+  .wx-draw-grid {
+    gap: 18px 12px;
+  }
+}
+@media (max-width: 820px) {
+  .wx-draw-row button,
+  .wx-draw-group button,
+  .wx-draw-open,
+  .wx-draw-tagtools input {
+    min-height: 44px;
+  }
+  .wx-draw-actions button {
+    height: 48px;
+  }
+  .wx-draw-range {
+    padding: 12px;
+  }
+  .wx-draw-stage {
+    margin: 18px auto 22px;
+  }
+}
+@media (max-width: 680px) {
+  .wx-draw-stage {
+    flex-direction: column;
+    gap: 14px;
+  }
+  .wx-draw-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .wx-draw-fan {
+    width: 174px;
+    height: 152px;
+  }
+  .wx-draw-hand span {
+    border-radius: 10px;
+  }
+  .wx-draw-options p {
+    margin: 3px auto 14px;
+  }
+  .wx-draw-open {
+    margin: 2px 0 0;
+  }
+  .wx-draw-actions {
+    width: min(300px, 88vw);
+  }
+  .wx-draw-tagtools input,
+  .wx-draw-tagtools label {
+    width: 100%;
+  }
+  .wx-draw-text {
+    grid-template-columns: 1fr;
+  }
+  .wx-draw-results {
+    padding-top: 10px;
+  }
+  .wx-draw-solo {
+    padding: 12px;
+    gap: 14px;
+    border-radius: 18px;
+    align-items: flex-start;
+  }
+  .wx-draw-solo > .wx-draw-flip {
+    width: 36%;
+    aspect-ratio: 2/3;
+  }
+  .wx-draw-solo strong {
+    font-size: 1.12em;
+  }
+  .wx-draw-solo .wx-draw-copy {
+    -webkit-line-clamp: 3;
+    font-size: 0.88em;
+  }
+  .wx-draw-solo .wx-draw-info {
+    gap: 6px;
+  }
+  .wx-draw-next button {
+    min-height: 40px;
+    padding: 0 13px;
+    font-size: 0.92em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wx-draw-fresh .wx-draw-flip,
+  .wx-draw-fresh > button,
+  .wx-draw-fresh.wx-draw-solo,
+  .wx-draw-hand.wx-shuffled span {
+    animation: none !important;
+  }
+}
+@media (max-width: 480px) {
+  .wx-draw-grid:not(.wx-draw-text) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

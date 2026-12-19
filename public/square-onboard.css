@@ -1,0 +1,610 @@
+/* 小R 的新手引入。欢迎页用整幅场景和视差，导览用聚光灯和贴边的说明卡。 */
+html.xr-guiding .xr-corner {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ob {
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+  --px: 0;
+  --py: 0;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  color: #fff;
+  font:
+    15px/1.6 "Helvetica Neue",
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.ob button {
+  font: inherit;
+  border: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ---------- 欢迎场景 ---------- */
+.ob-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #0c0c0e;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+.ob-in .ob-stage {
+  opacity: 1;
+}
+.ob-scene {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100vw, calc(100dvh * var(--ratio)));
+  aspect-ratio: var(--ratio);
+  transform: translate(-50%, -50%);
+}
+.ob-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  translate: calc(var(--px) * -16px) calc(var(--py) * -9px);
+  scale: 1.08;
+}
+.ob-in .ob-bg {
+  animation: ob-push 2.6s var(--ease) both;
+}
+.ob-fg {
+  position: absolute;
+  height: auto;
+  translate: calc(var(--px) * 20px) calc(var(--py) * 11px);
+  filter: drop-shadow(0 22px 40px #000000a8);
+  opacity: 0;
+}
+.ob-in .ob-fg {
+  animation: ob-rise 1.3s 0.35s var(--ease) both;
+}
+.ob-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, #0a0a0ceb 0%, #0a0a0cb3 28%, #0a0a0c1f 58%, transparent 70%),
+    linear-gradient(0deg, #0a0a0cd9, transparent 38%),
+    radial-gradient(120% 90% at 50% 40%, transparent 55%, #00000099);
+}
+.ob-welcome {
+  position: absolute;
+  left: clamp(28px, 7vw, 128px);
+  top: 50%;
+  width: min(540px, 44vw);
+  transform: translateY(-50%);
+  transition:
+    opacity 0.45s ease,
+    transform 0.6s var(--ease);
+}
+.ob-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 18px;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  color: #d9d6d0;
+  opacity: 0;
+}
+.ob-welcome h1 {
+  margin: 0;
+  font-size: clamp(46px, 5.6vw, 92px);
+  line-height: 1.08;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.ob-welcome h1 span {
+  display: block;
+  opacity: 0;
+}
+.ob-line {
+  min-height: 3.4em;
+  margin: 22px 0 30px;
+  max-width: 30em;
+  font-size: clamp(15px, 1.25vw, 18px);
+  line-height: 1.75;
+  color: #efedea;
+  text-shadow: 0 2px 18px #000a;
+}
+.ob-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  opacity: 0;
+}
+.ob-go,
+.ob-skip,
+.ob-nav button {
+  min-height: 48px;
+  padding: 0 26px;
+  border-radius: 999px;
+  font-weight: 600;
+  transition:
+    transform 0.18s,
+    background 0.2s,
+    box-shadow 0.3s var(--ease);
+}
+.ob-go {
+  background: #7462ea;
+  color: #fff;
+}
+.ob-go:hover {
+  background: #8371f3;
+}
+.ob-skip {
+  background: #ffffff14;
+  color: #eceae6;
+  border: 1px solid #ffffff26;
+}
+.ob-skip:hover {
+  background: #ffffff24;
+}
+.ob button:active {
+  transform: scale(0.97);
+}
+.ob button:focus-visible {
+  outline: 2px solid #ffffffcc;
+  outline-offset: 3px;
+}
+.ob-in .ob-kicker {
+  animation: ob-fade-up 0.7s 0.3s var(--ease) both;
+}
+.ob-in h1 span:first-child {
+  animation: ob-title 0.9s 0.5s var(--ease) both;
+}
+.ob-in h1 span:last-child {
+  animation: ob-title 0.9s 0.68s var(--ease) both;
+}
+.ob-in .ob-actions {
+  animation: ob-fade-up 0.8s 1.5s var(--ease) both;
+}
+
+/* ---------- 聚光灯导览 ---------- */
+.ob[data-stage="tour"] .ob-stage {
+  opacity: 0;
+}
+.ob[data-stage="tour"] .ob-welcome {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(calc(-50% - 24px));
+}
+.ob-hole {
+  position: fixed;
+  border-radius: 16px;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    0 0 0 200vmax #00000066,
+    0 0 0 2px #ffffffd0;
+  transition:
+    left 0.55s var(--ease),
+    top 0.55s var(--ease),
+    width 0.55s var(--ease),
+    height 0.55s var(--ease),
+    opacity 0.4s ease,
+    box-shadow 0.55s var(--ease);
+}
+.ob[data-stage="tour"] .ob-hole {
+  opacity: 1;
+  box-shadow:
+    0 0 0 200vmax #000000b8,
+    0 0 0 2px #ffffffd0;
+}
+
+.ob-panel {
+  position: fixed;
+  width: 380px;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    left 0.55s var(--ease),
+    top 0.55s var(--ease),
+    bottom 0.55s var(--ease),
+    opacity 0.35s ease;
+}
+.ob[data-stage="tour"] .ob-panel {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ob-card {
+  position: relative;
+  z-index: 1;
+  padding: 18px 20px 14px;
+  border-radius: 22px;
+  background: #202022;
+  border: 1px solid #ffffff1a;
+  box-shadow: 0 24px 60px -24px #000e;
+}
+.ob-sprite {
+  position: absolute;
+  right: -6px;
+  bottom: calc(100% - 46px);
+  height: 230px;
+  width: auto;
+  z-index: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 16px 30px #0009);
+  animation: ob-float 4.6s ease-in-out infinite;
+}
+.ob-panel[data-peek="right"] .ob-sprite {
+  top: -16px;
+  bottom: auto;
+  right: -172px;
+  height: 250px;
+}
+.ob-panel[data-peek="left"] .ob-sprite {
+  top: -16px;
+  bottom: auto;
+  right: auto;
+  left: -172px;
+  height: 250px;
+}
+.ob-sprite.ob-pop {
+  animation:
+    ob-pop 0.55s var(--spring) both,
+    ob-float 4.6s 0.55s ease-in-out infinite;
+}
+.ob-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.ob-dots {
+  display: flex;
+  gap: 5px;
+}
+.ob-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: #ffffff33;
+  transition:
+    width 0.35s var(--ease),
+    background 0.3s;
+}
+.ob-dots i.past {
+  background: #ffffff66;
+}
+.ob-dots i.now {
+  width: 20px;
+  background: #ffffffcc;
+}
+.ob-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: #b4b1ab;
+  font-variant-numeric: tabular-nums;
+}
+.ob-title {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+.ob-text {
+  margin: 0;
+  color: #d9d5f2;
+  line-height: 1.75;
+}
+.ob-card.ob-swap :is(.ob-title, .ob-text) {
+  animation: ob-fade-up 0.42s var(--ease) both;
+}
+.ob-card.ob-swap .ob-text {
+  animation-delay: 0.05s;
+}
+.ob-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.ob-nav button {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+.ob-end {
+  margin-right: auto;
+  padding-left: 4px !important;
+  background: none;
+  color: #b3b0aa;
+}
+.ob-end:hover {
+  color: #fff;
+}
+.ob-prev {
+  background: #ffffff12;
+  color: #eceae6;
+}
+.ob-prev:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ob-next {
+  background: #7462ea;
+  color: #fff;
+}
+.ob-next:hover {
+  background: #8371f3;
+}
+
+/* 最后一步：说明卡居中，小R 欢呼，周围散出几颗星 */
+.ob-final .ob-panel {
+  left: 50% !important;
+  top: 54% !important;
+  bottom: auto !important;
+  right: auto !important;
+  width: min(420px, calc(100vw - 32px)) !important;
+  transform: translate(-50%, -50%);
+}
+.ob-final .ob-sprite {
+  left: 50%;
+  right: auto;
+  height: 270px;
+  translate: -50% 0;
+}
+
+.ob-leaving {
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+/* ---------- 手机 ---------- */
+@media (max-width: 820px) {
+  .ob-shade {
+    background:
+      linear-gradient(0deg, #07061af2 0%, #07061acc 30%, #07061a26 58%, transparent 72%),
+      radial-gradient(120% 90% at 50% 30%, transparent 60%, #00000099);
+  }
+  .ob-welcome {
+    left: 22px;
+    right: 22px;
+    top: auto;
+    bottom: calc(28px + env(safe-area-inset-bottom));
+    width: auto;
+    transform: none;
+  }
+  .ob[data-stage="tour"] .ob-welcome {
+    transform: translateY(24px);
+  }
+  .ob-welcome h1 {
+    font-size: clamp(38px, 11vw, 52px);
+  }
+  .ob-line {
+    margin: 14px 0 22px;
+    min-height: 5.2em;
+    font-size: 15px;
+  }
+  .ob-actions button {
+    flex: 1;
+    padding: 0 16px;
+  }
+  .ob-panel {
+    width: auto;
+  }
+  .ob-sprite {
+    height: 168px;
+    bottom: calc(100% - 34px);
+  }
+  .ob-card {
+    padding: 16px 16px 12px;
+    border-radius: 20px;
+  }
+  .ob-title {
+    font-size: 17px;
+  }
+  .ob-text {
+    font-size: 14px;
+  }
+  .ob-final .ob-sprite {
+    height: 210px;
+  }
+}
+
+/* ---------- 动画 ---------- */
+@keyframes ob-push {
+  from {
+    scale: 1.2;
+    filter: blur(10px) brightness(0.6);
+  }
+  to {
+    scale: 1.08;
+    filter: none;
+  }
+}
+@keyframes ob-rise {
+  from {
+    opacity: 0;
+    transform: translateY(40px) scale(0.98);
+    filter: blur(6px) drop-shadow(0 22px 40px #000000a8);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: drop-shadow(0 22px 40px #000000a8);
+  }
+}
+@keyframes ob-title {
+  from {
+    opacity: 0;
+    transform: translateY(26px);
+    filter: blur(8px);
+    letter-spacing: 0.18em;
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+@keyframes ob-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ob-float {
+  50% {
+    transform: translateY(-7px);
+  }
+}
+@keyframes ob-pop {
+  from {
+    opacity: 0;
+    transform: translateY(26px) scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ob *,
+  .ob *::before,
+  .ob *::after {
+    animation: none !important;
+    transition-property: opacity !important;
+  }
+  .ob-in :is(.ob-fg, .ob-kicker, h1 span, .ob-actions) {
+    opacity: 1;
+  }
+}
+
+/* No room around the card: 小R's face sits in the card instead. */
+.ob-face {
+  display: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 9px;
+  margin-right: 4px;
+}
+.ob-panel[data-peek="none"] .ob-sprite {
+  display: none;
+}
+.ob-panel[data-peek="none"] .ob-face {
+  display: block;
+}
+.ob-panel[data-peek="none"] .ob-progress {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.ob-panel[data-peek="none"] .ob-count {
+  margin-left: auto;
+}
+
+/* ---------- v10：一次走完的导览 ---------- */
+/* Chapter row: where the tour is, and a way to jump to any part of it. */
+.ob-chapters {
+  display: flex;
+  flex-direction: row;
+  gap: 2px;
+  margin: -6px -8px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ob-chapters:empty {
+  display: none;
+}
+.ob-chapters button {
+  flex: none;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 14px;
+  background: none;
+  color: #9e9b95;
+  font-size: 12.5px;
+}
+.ob-chapters button.past {
+  color: #d7d4ce;
+}
+.ob-chapters button.now {
+  background: #ffffff1f;
+  color: #fff;
+  font-weight: 600;
+}
+.ob-chapters button:hover {
+  background: #ffffff14;
+  color: #fff;
+}
+.ob-note {
+  margin-top: 16px;
+  color: #d6d3cda8;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  animation: ob-rise 0.8s var(--ease) 1.2s both;
+}
+/* While the tour changes page, the card waits half-faded. */
+.ob.ob-moving .ob-panel {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.ob-panel[data-peek="right"] .ob-sprite {
+  right: -150px;
+}
+.ob-panel[data-peek="left"] .ob-sprite {
+  left: -150px;
+}
+@media (max-width: 820px) {
+  .ob-chapters {
+    margin: -4px -6px 10px;
+  }
+  .ob-chapters button {
+    min-height: 30px;
+  }
+}
+/* 小R stands where she was drawn; on wide screens she moves right, clear of the welcome
+   text. The terrace behind her was painted without her, so any spot on it works, and the
+   picture is never enlarged beyond the screen (it would blur). */
+.ob-fg {
+  left: var(--fg-left);
+}
+@media (min-width: 821px) {
+  .ob-fg {
+    left: 58%;
+  }
+}
+
+
+@media (max-width: 375px) {
+  .ob-nav { gap: 4px; }
+  .ob-nav button { min-height: 42px; padding: 0 10px; white-space: nowrap; }
+  .ob-welcome .ob-line { text-wrap: balance; }
+}
+
+/* 第七轮：换步时表情轻轻换上（淡入、微微上浮），不再每步从下面弹一次；小头像同样换。 */
+.ob-sprite.ob-change {
+  animation:
+    ob-change 0.42s var(--ease) both,
+    ob-float 4.6s 0.42s ease-in-out infinite;
+}
+.ob-face.ob-change {
+  animation: ob-change 0.36s var(--ease) both;
+}
+@keyframes ob-change {
+  from {
+    opacity: 0.15;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ob-face {
+  object-fit: cover;
+}

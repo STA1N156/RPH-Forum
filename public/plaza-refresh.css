@@ -159,7 +159,7 @@ html:has(.plaza-home), body.forum-shell:has(.plaza-home) { background: var(--p-b
 .discovery-genres button:hover { border-color: var(--p-line-2) !important; color: var(--p-ink) !important; }
 .discovery-genres button[aria-pressed="true"] {
     border-color: var(--p-accent) !important; background: var(--p-accent) !important; color: #fff !important; font-weight: 650 !important;
-    box-shadow: 0 4px 10px -5px rgb(var(--primary-600) / .7) !important;
+    box-shadow: none !important;
 }
 
 .discovery-genres > button:first-child::after {

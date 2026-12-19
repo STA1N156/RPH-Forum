@@ -1,0 +1,1240 @@
+dialog.rd-window {
+  width: min(1100px, 94vw);
+  height: min(798px, 91dvh);
+  max-width: 100vw;
+  max-height: 100dvh;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--bar);
+  margin: auto;
+  overflow: hidden;
+  --space: clamp(24px, 2.6vw, 40px);
+}
+.rd-window::backdrop {
+  background: #040511c4;
+  backdrop-filter: blur(9px);
+}
+.rd,
+.rd-layout {
+  height: 100%;
+}
+.rd-layout {
+  position: relative;
+  display: grid;
+  grid-template-columns: 42% minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  --ruler: 78px;
+}
+.rd-layout > * {
+  grid-column: 2;
+  min-width: 0;
+}
+.rd-top,
+.rd-author,
+.rd-metrics,
+.rd-keywords,
+.rd-tabs,
+.rd-facts,
+.rd-bottom,
+.rd-strip,
+.rd-thumbs,
+.rd-more h3,
+.creator-banner,
+.rd-comment {
+  display: flex;
+  align-items: center;
+}
+.rd-top {
+  gap: 12px;
+  padding: 0 calc(var(--space) - 12px) 0 var(--space);
+  min-height: 76px;
+  border-bottom: 1px solid var(--line);
+}
+.rd-icon {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--dim);
+}
+.rd-icon:hover,
+.rd-talk:hover,
+.rd-bottom a:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+.rd-copy {
+  margin-left: auto;
+}
+.rd-top .rd-copy + .rd-close {
+  margin-left: -9px;
+}
+.rd-author {
+  gap: 10px;
+  min-width: 0;
+}
+.rd-author i,
+.creator-banner i,
+.rd-comment i {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  flex: none;
+  color: #fff;
+  font-style: normal;
+}
+.rd-author b,
+.creator-banner h2,
+.rd-more small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rd-author b {
+  font-size: 1.09em;
+}
+.rd-author:hover,
+.rd-more button:hover,
+.rd-more h3 button,
+.rd-keywords button:hover,
+.rd-load,
+.rd-comment a {
+  color: var(--ac);
+}
+.rd-author svg {
+  width: 15px;
+  color: var(--muted);
+  margin-left: -6px;
+}
+.rd-follow {
+  padding: 0 12px;
+  flex: none;
+  font-size: 0.94em;
+  border-radius: 20px;
+  height: 32px;
+  background: var(--sel);
+  gap: 4px;
+  color: var(--ac);
+}
+.rd-follow:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.rd-follow.chosen {
+  background: var(--hover);
+  color: var(--dim);
+}
+.rd-follow svg,
+.rd-more h3 svg,
+.rd-comment a svg,
+.rd-expand svg {
+  width: 15px;
+  height: 15px;
+}
+.rd-flow {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  touch-action: pan-y pinch-zoom;
+}
+.rd-flow:focus-visible {
+  outline: 1px solid var(--ac);
+  outline-offset: -2px;
+}
+.rd-visual,
+.rd-strip {
+  position: absolute;
+  left: 0;
+  width: 42%;
+  background: #0e0f16;
+  color: white;
+}
+.rd-visual {
+  top: 0;
+  bottom: var(--ruler);
+  isolation: isolate;
+  overflow: hidden;
+}
+.rd-visual:not(:has(+ .rd-strip)) {
+  bottom: 0;
+}
+.rd-art,
+.rd-wash,
+.rd-print {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.rd-art {
+  cursor: zoom-in;
+  display: block;
+}
+.rd-art:focus-visible {
+  outline-offset: -4px;
+}
+.rd-print {
+  position: relative;
+}
+.rd-wash {
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+  filter: blur(20px) brightness(0.5);
+  transform: scale(1.15);
+}
+.rd-full,
+.rd-count {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(13px);
+  border-radius: 22px;
+  background: #0a0b197d;
+  font-size: 13px;
+  top: 18px;
+}
+.rd-count {
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  left: 18px;
+  max-width: 72%;
+  height: 34px;
+  padding: 0 14px;
+}
+.rd-full {
+  right: 18px;
+  width: 38px;
+  height: 38px;
+}
+.rd-full svg {
+  width: 17px;
+}
+.rd-strip {
+  bottom: 0;
+  height: var(--ruler);
+  justify-content: space-evenly;
+  padding-inline: 8px;
+  background: #10111a;
+}
+.rd-strip .rd-icon {
+  color: inherit;
+}
+.rd-thumbs {
+  gap: clamp(4px, 0.65vw, 12px);
+}
+.rd-thumbs button {
+  width: clamp(34px, 3.35vw, 50px);
+  height: 56px;
+  padding: 3px;
+  border-radius: 9px;
+  opacity: 0.64;
+}
+.rd-thumbs [aria-current],
+.rd-thumbs button:hover {
+  opacity: 1;
+}
+.rd-thumbs [aria-current] {
+  box-shadow: inset 0 0 0 2px #bab2ff;
+}
+.rd-thumbs img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 20%;
+  border-radius: 6px;
+}
+.rd-info,
+.rd-content {
+  padding-inline: var(--space);
+  overflow-wrap: anywhere;
+}
+.rd-info {
+  padding-top: 24px;
+  padding-bottom: 8px;
+}
+.rd-info h2 {
+  line-height: 1.36;
+  font-size: clamp(1.56em, 1.92vw, 2em);
+  text-wrap: pretty;
+}
+.rd-metrics {
+  gap: 16px;
+  color: var(--muted);
+  font-size: 0.93em;
+  margin-top: 11px;
+  flex-wrap: wrap;
+}
+.rd-metrics span,
+.rd-facts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rd-metrics svg {
+  width: 16px;
+  height: 16px;
+}
+.rd-keywords {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.rd-keywords button {
+  min-height: 30px;
+  padding: 4px 11px;
+  font-size: 0.94em;
+  color: var(--dim);
+  background: var(--hover);
+  border-radius: 7px;
+}
+.rd-keywords button:first-child {
+  color: var(--ac);
+  background: var(--sel);
+}
+.rd-keywords .rd-expand {
+  gap: 1px;
+}
+.rd-tabs {
+  background: var(--bar);
+  padding: 0 var(--space);
+  gap: 32px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 1px solid var(--line);
+}
+.rd-tabs button {
+  position: relative;
+  color: var(--muted);
+  height: 55px;
+  font-size: 1.06em;
+  gap: 4px;
+}
+.rd-tabs button[aria-current],
+.rd-tabs button:hover {
+  color: var(--fg);
+}
+.rd-tabs button[aria-current] {
+  font-weight: 600;
+}
+.rd-tabs button[aria-current]:after {
+  content: "";
+  position: absolute;
+  height: 3px;
+  bottom: -1px;
+  background: var(--ac);
+  left: 0;
+  right: 0;
+  border-radius: 3px;
+}
+.rd-content {
+  padding-block: 21px 34px;
+  font-size: 1.07em;
+  min-height: calc(100% - 47px);
+}
+.rd-prose,
+.rd-comment p {
+  line-height: 1.92;
+  white-space: pre-line;
+  color: color-mix(in srgb, var(--fg) 72%, var(--dim));
+  margin: 0;
+}
+.rd-content h3 {
+  font-size: 1.09em;
+  margin: 0 0 13px;
+}
+.rd-opening {
+  line-height: 2.02;
+}
+.rd-facts {
+  gap: 24px;
+  font-size: 0.89em;
+  color: var(--muted);
+  margin-block: 20px;
+  flex-wrap: wrap;
+}
+.rd-facts svg {
+  width: 17px;
+}
+.rd-facts b {
+  font-weight: 500;
+  color: var(--dim);
+}
+.rd-details {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 13px 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  margin-top: 24px;
+  font-size: 0.94em;
+}
+.rd-details dt,
+.rd-status {
+  color: var(--muted);
+}
+.rd-details dd {
+  margin: 0;
+}
+.rd-status,
+.rd-load {
+  font-size: 0.93em;
+  min-height: 42px;
+  margin-top: 10px;
+}
+.rd-more {
+  margin-top: 24px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.rd-more h3 {
+  justify-content: space-between;
+}
+.rd-more h3 button {
+  font-size: 0.81em;
+  gap: 2px;
+  font-weight: 400;
+}
+.rd-more > div {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.rd-more > div button {
+  text-align: left;
+  display: block;
+  min-width: 0;
+  align-self: start;
+  font-size: 0.94em;
+}
+.rd-more > div img {
+  aspect-ratio: 4/5;
+  width: 100%;
+  object-fit: cover;
+  object-position: 50% 20%;
+  border-radius: 9px;
+  margin-bottom: 8px;
+}
+.rd-more span {
+  display: block;
+  min-width: 0;
+}
+.rd-more b {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.rd-more small {
+  display: block;
+  margin-top: 4px;
+}
+.rd-more .solo button {
+  grid-column: 1/-1;
+  display: flex;
+  gap: 14px;
+  justify-content: start;
+}
+.rd-more .solo img {
+  width: 62px;
+  margin: 0;
+}
+.rd-comment {
+  align-items: start;
+  gap: 12px;
+  font-size: 0.97em;
+  margin-bottom: 20px;
+}
+.rd-comment i {
+  width: 34px;
+  height: 34px;
+  font-size: 0.95em;
+  background: var(--sel);
+  color: var(--ac);
+}
+.rd-comment div {
+  flex: 1;
+  min-width: 0;
+}
+.rd-comment time {
+  font-size: 0.86em;
+  margin-left: 12px;
+  color: var(--muted);
+}
+.rd-comment p {
+  margin-block: 5px;
+}
+.rd-comment a {
+  font-size: 0.9em;
+  gap: 3px;
+}
+.rd-bottom {
+  padding: 0 var(--space);
+  height: var(--ruler);
+  border-top: 1px solid var(--line);
+  gap: 14px;
+  background: var(--bar);
+}
+.rd-bottom button,
+.rd-bottom a {
+  height: 44px;
+  padding: 0 12px;
+  white-space: nowrap;
+  color: var(--dim);
+  border-radius: 12px;
+}
+.rd-bottom .rd-talk {
+  margin-left: -10px;
+}
+.rd-bottom a {
+  gap: 4px;
+}
+.rd-bottom a svg {
+  width: 16px;
+}
+.rd-bottom .rd-save {
+  background: #7361df;
+  color: white;
+  font-weight: 600;
+  margin-left: auto;
+  min-width: 136px;
+  border-radius: 22px;
+}
+.rd-save:hover {
+  filter: brightness(1.1);
+}
+.rd-bottom .rd-save.chosen {
+  background: var(--sel);
+  color: var(--ac);
+}
+.rd-window:has(.rd-zoom) {
+  width: 100vw;
+  height: 100dvh;
+  background: #080912;
+  border: 0;
+  border-radius: 0;
+}
+.rd-zoom {
+  position: absolute;
+  inset: 0;
+  background: #080912;
+  overflow: auto;
+  z-index: 4;
+}
+.rd-zoom button:first-child {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: zoom-in;
+}
+.rd-zoom button img {
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+}
+.rd-zoom button.large {
+  height: auto;
+  min-width: 150%;
+  width: max(900px, 150%);
+  cursor: zoom-out;
+}
+.rd-zoom button.large img {
+  height: auto;
+}
+.rd-zoom .rd-icon {
+  position: fixed;
+  right: 24px;
+  top: 24px;
+  background: #212235d9;
+  color: white;
+}
+.rd.plain .rd-layout {
+  grid-template-columns: 1fr;
+}
+.rd.plain .rd-layout > * {
+  grid-column: 1;
+}
+.rd.plain .rd-strip {
+  position: static;
+  width: 100%;
+  height: 52px;
+  color: var(--dim);
+  background: var(--bg);
+  justify-content: center;
+  gap: 12px;
+}
+.rd-window:has(.rd.plain) {
+  width: min(720px, 96vw);
+}
+.creator-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--bar);
+  padding: 32px;
+  gap: 20px;
+  border-radius: 18px;
+  margin-bottom: 10px;
+}
+.creator-banner img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 28%;
+  opacity: 0.28;
+  z-index: -2;
+}
+.creator-banner:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(105deg, var(--bar), transparent);
+}
+.creator-banner i {
+  width: 74px;
+  height: 74px;
+  font-size: 28px;
+}
+.creator-banner div {
+  min-width: 0;
+}
+.creator-banner span {
+  display: block;
+  font-size: 0.94em;
+  color: var(--dim);
+  margin-top: 5px;
+}
+.creator-banner button {
+  margin-left: auto;
+  flex: none;
+}
+@media (max-width: 960px) {
+  .rd-top {
+    gap: 6px;
+  }
+  .rd-thumbs button {
+    width: 34px;
+    height: 48px;
+  }
+  .rd-bottom {
+    gap: 6px;
+  }
+}
+@media (max-width: 820px) {
+  dialog.rd-window,
+  dialog.rd-window:has(.rd.plain) {
+    margin: 0;
+    --space: clamp(16px, 4.6vw, 28px);
+    width: 100vw;
+    height: 100dvh;
+    border-radius: 0;
+    border: 0;
+  }
+  .rd-layout {
+    grid-template-columns: minmax(0, 1fr);
+    --photo: clamp(208px, 34dvh, 405px);
+  }
+  .rd-layout > * {
+    grid-column: 1;
+  }
+  .rd-top {
+    padding-top: env(safe-area-inset-top);
+    min-height: calc(59px + env(safe-area-inset-top));
+    padding-left: var(--space);
+    padding-right: 6px;
+    gap: 9px;
+  }
+  .rd-author i {
+    width: 33px;
+    height: 33px;
+    font-size: 15px;
+  }
+  .rd-icon {
+    height: 44px;
+    width: 44px;
+  }
+  .rd-author {
+    gap: 7px;
+  }
+  .rd-author b {
+    font-size: 1.02em;
+  }
+  .rd-follow {
+    padding: 0 10px;
+    height: 34px;
+  }
+  .rd-flow {
+    position: relative;
+  }
+  .rd-visual {
+    position: relative;
+    width: 100%;
+    height: var(--photo);
+    bottom: auto;
+  }
+  .rd-count {
+    font-size: 11px;
+    left: 13px;
+    top: auto;
+    bottom: 12px;
+    height: 28px;
+    padding: 0 10px;
+  }
+  .rd-full {
+    right: 10px;
+    top: auto;
+    bottom: 8px;
+    width: 36px;
+    height: 36px;
+  }
+  .rd-strip {
+    top: calc(var(--photo) / 2 - 22px);
+    width: 100%;
+    background: none;
+    height: 44px;
+    justify-content: space-between;
+    pointer-events: none;
+    z-index: 1;
+    padding-inline: 10px;
+  }
+  .rd-strip button {
+    pointer-events: auto;
+    background: #0b0c1d66;
+  }
+  .rd-thumbs {
+    display: none;
+  }
+  .rd.plain .rd-strip {
+    pointer-events: auto;
+  }
+  .rd.plain .rd-strip button {
+    background: none;
+  }
+  .rd-info {
+    padding-top: 18px;
+  }
+  .rd-info h2 {
+    font-size: 1.42em;
+  }
+  .rd-metrics {
+    font-size: 0.87em;
+    gap: 6px 12px;
+  }
+  .rd-metrics span {
+    gap: 4px;
+  }
+  .rd-keywords {
+    gap: 6px;
+    margin-top: 13px;
+  }
+  .rd-keywords button {
+    font-size: 0.88em;
+    padding: 4px 9px;
+  }
+  .rd-tabs {
+    gap: 0;
+    justify-content: space-between;
+  }
+  .rd-tabs button {
+    height: 48px;
+    font-size: 1.02em;
+  }
+  .rd-content {
+    padding-block: 16px 28px;
+  }
+  .rd-bottom {
+    height: calc(66px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    gap: 4px;
+  }
+  .rd-bottom button,
+  .rd-bottom a {
+    padding: 0 9px;
+  }
+  .rd-bottom .rd-save {
+    min-width: 110px;
+  }
+  .rd-more > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rd-more > div img {
+    aspect-ratio: 1/1.05;
+  }
+  .rd-more .solo img {
+    aspect-ratio: 4/5;
+  }
+  .creator-banner {
+    padding: 18px 13px;
+    gap: 10px;
+  }
+  .creator-banner i {
+    width: 46px;
+    height: 46px;
+    font-size: 20px;
+  }
+  .creator-banner h2 {
+    font-size: 1.2em;
+  }
+  .creator-banner span {
+    font-size: 0.8em;
+  }
+  .creator-banner .primary {
+    padding-inline: 12px;
+    font-size: 0.92em;
+  }
+}
+@media (max-width: 370px) {
+  .rd-author svg,
+  .rd-follow svg,
+  .rd-talk span {
+    display: none;
+  }
+  .rd-top {
+    gap: 5px;
+  }
+  .rd-return {
+    width: 32px;
+  }
+  .rd-follow {
+    padding: 0 8px;
+  }
+  .rd-metrics {
+    gap: 5px 9px;
+  }
+}
+
+.rd-summary p + p {
+  margin-top: 0.7em;
+}
+
+/* ---------- V12 第七轮：作品详情是一整页 ----------
+   封面和标题在最上面，往下依次是简介、开场白（直接显示，能点）、设定、UI 模板、评论、相似推荐。
+   目录条吸在顶上，只负责跳转和标出读到哪一段。手机和电脑是同一套结构。 */
+.rd-tabs {
+  z-index: 5;
+}
+.rd-content {
+  padding: 0 0 28px;
+  min-height: 0;
+}
+.rd-sec {
+  padding: 22px var(--space) 10px;
+}
+.rd-sec + .rd-sec,
+.rd-content > .rd-load + .rd-sec {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+}
+.rd-content .rd-sec > h3 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 0 14px;
+  font-size: 1.06em;
+  font-weight: 650;
+}
+.rd-content .rd-sec > h3 small {
+  color: var(--muted);
+  font-size: 0.82em;
+  font-weight: 400;
+}
+.rd-intro {
+  padding-top: 18px;
+}
+.rd-summary.clamped {
+  max-height: calc(1.92em * 4);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent);
+  mask-image: linear-gradient(to bottom, #000 58%, transparent);
+}
+.rd-unfold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  margin-top: 4px;
+  color: var(--ac);
+  font-size: 0.92em;
+}
+.rd-unfold svg {
+  width: 15px;
+  height: 15px;
+}
+.rd-slot {
+  display: grid;
+  place-items: center;
+  min-height: 150px;
+  border-radius: 14px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 0.92em;
+}
+.rd-setting .rd-scale {
+  margin-top: 18px;
+}
+.rd-setting .rd-details {
+  margin-top: 18px;
+}
+.rd-content > .rd-load,
+.rd-content > .rd-status {
+  margin-inline: var(--space);
+}
+.rd-more.rd-sec {
+  margin-top: 14px;
+}
+
+/* 电脑：封面和标题并排压在模糊放大的封面上，像手机一样一整页往下读，不再左右分栏。 */
+@media (min-width: 821px) {
+  dialog.rd-window {
+    width: min(1080px, 94vw);
+    height: min(880px, 92dvh);
+  }
+  .rd-layout,
+  #app .rd:not(.plain) .rd-layout,
+  #app .rd:not(.plain):is([data-view="开场白"], [data-view="模板"]) .rd-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #app .rd .rd-layout::after {
+    display: none;
+  }
+  .rd-layout > * {
+    grid-column: 1;
+  }
+  .rd-hero {
+    --cover-w: 172px;
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: flex-end;
+    min-height: calc(var(--cover-w) * 4 / 3 + 60px);
+    padding: 30px var(--space) 28px calc(var(--space) + var(--cover-w) + 32px);
+    overflow: hidden;
+    background: #0e0f16;
+    color: #fff;
+  }
+  .rd .rd-hero .rd-visual,
+  #app .rd:not(.plain) .rd-hero .rd-visual {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    height: auto;
+    z-index: -1;
+    background: none;
+  }
+  .rd-hero .rd-art {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .rd-hero .rd-wash {
+    inset: -40px;
+    width: calc(100% + 80px);
+    height: calc(100% + 80px);
+    filter: blur(28px) brightness(0.42) saturate(1.15);
+    transform: none;
+  }
+  .rd-hero .rd-print {
+    position: absolute;
+    left: var(--space);
+    top: 30px;
+    width: var(--cover-w);
+    height: calc(var(--cover-w) * 4 / 3);
+    object-fit: cover;
+    border-radius: 14px;
+    box-shadow: 0 18px 40px -18px #000d, 0 0 0 1px #ffffff1c;
+    transition: transform 0.3s var(--ease, ease);
+  }
+  .rd-hero .rd-art:hover .rd-print {
+    transform: translateY(-2px);
+  }
+  .rd-hero .rd-full {
+    top: calc(30px + var(--cover-w) * 4 / 3 - 46px);
+    left: calc(var(--space) + var(--cover-w) - 46px);
+    right: auto;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .rd-hero .rd-art:hover .rd-full,
+  .rd-hero .rd-art:focus-visible .rd-full {
+    opacity: 1;
+  }
+  .rd-hero .rd-count {
+    top: 18px;
+    left: calc(var(--space) + var(--cover-w) + 32px);
+    height: 28px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  .rd .rd-hero .rd-strip,
+  #app .rd:not(.plain) .rd-hero .rd-strip {
+    position: absolute;
+    top: 14px;
+    right: calc(var(--space) - 10px);
+    left: auto;
+    bottom: auto;
+    width: auto;
+    height: 40px;
+    gap: 2px;
+    padding: 0;
+    background: none;
+    z-index: 1;
+  }
+  .rd-hero .rd-strip .rd-icon {
+    width: 38px;
+    height: 38px;
+    background: #0b0c1480;
+  }
+  .rd-hero .rd-strip .rd-icon:disabled {
+    opacity: 0.35;
+  }
+  .rd-hero .rd-thumbs {
+    display: none;
+  }
+  .rd-hero .rd-pos {
+    display: none;
+  }
+  .rd-hero .rd-info {
+    position: relative;
+    max-width: 680px;
+    padding: 0;
+  }
+  .rd:not(.plain) .rd-hero .rd-info h2 {
+    color: #fff;
+    font-size: clamp(1.6em, 2vw, 2.05em);
+  }
+  .rd:not(.plain) .rd-hero .rd-metrics {
+    color: #ffffffbd;
+  }
+  .rd:not(.plain) .rd-hero .rd-keywords button {
+    background: #ffffff1f;
+    color: #ffffffe6;
+  }
+  .rd:not(.plain) .rd-hero .rd-keywords button:first-child {
+    background: #ffffff2e;
+    color: #fff;
+  }
+  .rd.plain .rd-hero {
+    min-height: 0;
+    padding: 24px var(--space) 10px;
+    background: none;
+    color: inherit;
+  }
+  .rd.plain .rd-hero .rd-strip {
+    position: static;
+  }
+  .rd-sec {
+    padding-inline: max(var(--space), calc((100% - 860px) / 2));
+  }
+  .rd-tabs {
+    padding-inline: max(var(--space), calc((100% - 860px) / 2));
+  }
+}
+/* 开场白一节已经有标题，预览条上不再重复写「开场白」，只留文字版、重载、展开。 */
+.rd-open-sec .wx-frame-bar > strong {
+  visibility: hidden;
+}
+@media (max-width: 820px) {
+  /* 手机上封面横幅矮一点，点进来第一屏就能看到开场白。 */
+  .rd-layout {
+    --photo: clamp(190px, 28dvh, 330px);
+  }
+}
+
+/* ---------- 第八轮：返回上一级 ----------
+   左上角始终有返回：平时回到来的那一页（关闭详情，封面缩回列表），从相似推荐点进来时回上一部。
+   电脑上右上角的叉保留；手机上只有一层时就不放叉，免得两个按钮做同一件事。 */
+.rd-top {
+  padding-left: calc(var(--space) - 14px);
+}
+.rd-return {
+  margin-right: -2px;
+}
+.rd-return svg {
+  transition: transform 0.2s var(--ease, ease);
+}
+.rd-return:hover svg {
+  transform: translateX(-3px);
+}
+@media (max-width: 820px) {
+  .rd-top {
+    padding-left: 4px;
+  }
+  .rd-top .rd-close:not(.nested) {
+    display: none;
+  }
+}
+
+/* ---------- 第八轮：手机上的封面铺满横幅 ----------
+   原来竖版封面缩在中间、两边是糊掉的放大图，显得空。现在封面铺满整个横幅（取上半部分，人物的脸一般在这里），
+   标题、数据和标签压在封面底部，底下一层暗色渐变保证字看得清。点封面或右上角的放大按钮看整张。 */
+@media (max-width: 820px) {
+  .rd:not(.plain) .rd-hero {
+    position: relative;
+    isolation: isolate;
+  }
+  .rd:not(.plain) .rd-layout {
+    --photo: clamp(300px, 46dvh, 430px);
+  }
+  .rd:not(.plain) .rd-hero .rd-visual {
+    height: var(--photo);
+    background: #0e0f16;
+  }
+  .rd:not(.plain) .rd-hero .rd-wash {
+    display: none;
+  }
+  .rd:not(.plain) .rd-hero .rd-print {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 16%;
+    animation: rd-settle 0.6s var(--ease, ease) both;
+  }
+  .rd:not(.plain) .rd-hero .rd-visual::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 72%;
+    pointer-events: none;
+    background: linear-gradient(to bottom, #0000, #0006 38%, #000c 78%, #000d);
+  }
+  .rd:not(.plain) .rd-hero .rd-info {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 2;
+    padding: 0 var(--space) 16px;
+    pointer-events: none;
+  }
+  .rd:not(.plain) .rd-hero .rd-info :is(button, a) {
+    pointer-events: auto;
+  }
+  .rd:not(.plain) .rd-hero .rd-info h2 {
+    color: #fff;
+    font-size: 1.5em;
+    text-shadow: 0 1px 12px #0008;
+  }
+  .rd:not(.plain) .rd-hero .rd-metrics {
+    color: #ffffffcf;
+  }
+  .rd:not(.plain) .rd-hero .rd-keywords {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-top: 10px;
+  }
+  .rd:not(.plain) .rd-hero .rd-keywords button {
+    flex: none;
+    background: #ffffff26;
+    color: #fff;
+  }
+  .rd:not(.plain) .rd-hero .rd-keywords button:first-child {
+    background: #ffffff3a;
+  }
+  .rd:not(.plain) .rd-hero .rd-count {
+    top: 12px;
+    bottom: auto;
+    left: 12px;
+  }
+  .rd:not(.plain) .rd-hero .rd-full {
+    top: 8px;
+    bottom: auto;
+    right: 8px;
+  }
+  .rd:not(.plain) .rd-hero .rd-strip {
+    top: calc(var(--photo) * 0.38 - 22px);
+  }
+}
+@keyframes rd-settle {
+  from {
+    transform: scale(1.06);
+    opacity: 0.6;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rd .rd-hero .rd-print {
+    animation: none;
+  }
+}
+
+/* 自己的作品：顶栏的「编辑作品」，和新版的审核状态。 */
+.rd-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 17px;
+  margin-left: auto;
+  color: var(--dim);
+  background: var(--hover);
+  font-size: 0.92em;
+  flex: none;
+}
+.rd-edit:hover {
+  color: var(--fg);
+}
+.rd-edit svg {
+  width: 15px;
+  height: 15px;
+}
+.rd-edit + .rd-copy {
+  margin-left: 0;
+}
+.rd-revision {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px var(--space) 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 0.9em;
+  line-height: 1.6;
+  background: color-mix(in srgb, #d9a23a 14%, transparent);
+  color: var(--fg);
+}
+.rd-revision.rejected {
+  background: color-mix(in srgb, #d9655d 14%, transparent);
+}
+.rd-revision svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.rd-revision button {
+  margin-left: auto;
+  flex: none;
+  color: var(--ac);
+  font-weight: 600;
+}
+@media (max-width: 820px) {
+  .rd-edit span {
+    display: none;
+  }
+  .rd-edit {
+    width: 40px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+@media (min-width: 821px) {
+  .rd-revision {
+    margin-inline: max(var(--space), calc((100% - 860px) / 2));
+  }
+}

@@ -108,8 +108,12 @@ async function startForum(t, { captureEmail = false, slowPreview = false } = {})
     const author = await account('author', '100000001@qq.com');
     const moderator = await account('reviewer', '100000003@qq.com', true);
     const quota = () => request('GET', '/api/user/card-submission-quota', author.token);
-    const approve = id => request('PUT', '/api/admin/cards/' + id + '/review', moderator.token, { status: 'approved' });
-    const reject = (id, pauseHours = 0) => request('PUT', '/api/admin/cards/' + id + '/review', moderator.token,
+    const review = async (id, decision) => {
+        const { card_version } = await request('GET', '/api/cards/' + id, moderator.token);
+        return request('PUT', '/api/admin/cards/' + id + '/review', moderator.token, { card_version, ...decision });
+    };
+    const approve = id => review(id, { status: 'approved' });
+    const reject = (id, pauseHours = 0) => review(id,
         { status: 'rejected', reason: '请补充角色设定后再重新提交。', pause_hours: pauseHours });
     function seedPendingCard(id) {
         db.prepare("INSERT INTO character_cards (id, uploader_user_id, name, review_status) VALUES (?, ?, ?, 'pending')")
@@ -232,6 +236,25 @@ test('an edit awaiting preview cannot overwrite an intervening review', async t 
     const detail = await request('GET', endpoint, author.token);
     assert.equal(detail.name, card.name);
     assert.equal(detail.review_status, 'approved');
+});
+
+test('a slow draft preview cannot overwrite a newer draft saved during rendering', async t => {
+    const { request, author, approve, previewStarted } = await startForum(t, { slowPreview: true });
+    const [card] = await request('POST', '/api/cards', author.token, newCard('海岸'));
+    await approve(card.id);
+    const endpoint = '/api/cards/' + card.id;
+    const [first] = await request('PUT', endpoint, author.token, { description: '初稿' });
+    const draft = newCard('先点击保存');
+    draft.data.first_mes = 'slow preview fixture';
+    draft.data.extensions.regex_scripts = [{ findRegex: 'fixture', replaceString: 'rendered' }];
+    const edit = request('PUT', endpoint, author.token, { ...draft, card_version: first.card_version }, 409);
+    await waitForSlowPreview(previewStarted);
+    const [second] = await request('PUT', endpoint, author.token, { name: '后点击保存', card_version: first.card_version });
+    await edit;
+    const current = await request('GET', endpoint, author.token);
+    assert.equal(current.name, '后点击保存');
+    assert.equal(current.card_version, second.card_version);
+    assert.equal((await request('GET', endpoint)).name, '海岸');
 });
 
 test('a held edit that finishes after a reviewer restores the previous version cannot go live', async t => {
@@ -388,9 +411,10 @@ test('approval notes go only to the author and survive retries, replacement and 
     await request('GET', '/api/cards/' + previous.card_id, author.token);
     assert.equal((await privateHistory())[0].approval_note, first);
 
+    const { card_version } = await request('GET', card, moderator.token);
     const approved = await fetch(base + review, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', origin: base, cookie: await adminCookie(base) },
-        body: JSON.stringify({ status: 'approved', approval_note: second })
+        body: JSON.stringify({ status: 'approved', approval_note: second, card_version })
     });
     assert.equal(approved.status, 200);
     assert.deepEqual((await privateHistory()).map(n => n.approval_note), [second, first]);
@@ -494,9 +518,13 @@ test('PNG submissions preserve review, ownership, watermark and weekly slot rule
     assert.equal(stored().review_status, 'approved');
     assert.equal(stored().avatar_url, first.avatar_url);
 
+    // 已公开的作品：新版先存着等审，玩家看到的仍是旧版；新版不占新卡名额。
     await request('PUT', endpoint, author.token, upload(replacement, edits));
-    assert.equal(stored().review_status, 'pending');
-    assert.equal(stored().avatar_url, 'data:image/png;base64,' + replacement.toString('base64'));
+    assert.equal(stored().review_status, 'approved');
+    assert.equal(stored().avatar_url, first.avatar_url);
+    const staged = db.prepare('SELECT status, avatar_url FROM card_revisions WHERE card_id = ?').get(created.id);
+    assert.equal(staged.status, 'pending');
+    assert.equal(staged.avatar_url, 'data:image/png;base64,' + replacement.toString('base64'));
     await checkSlots(0, 1);
 });
 
@@ -521,6 +549,7 @@ test('editing a protected listing replaces its PNG payload across repeated brows
     const first = await download();
     assert.equal(readCardPng(first).data.creator_notes, '7000+世界书');
     await request('PUT', endpoint, author.token, { creator_notes: '8000+世界书' });
+    await approve(created.id);
     const current = JSON.parse(db.prepare('SELECT data FROM character_cards WHERE id = ?').pluck().get(created.id));
     const revised = await download();
     assert.equal(readCardPng(revised).data.creator_notes, '8000+世界书');
@@ -591,7 +620,8 @@ test('a moderation pause applies to new cards and all resubmissions by the same 
     const [created] = await request('POST', '/api/cards', author.token, newCard('新作'));
     assert.equal(created.review_status, 'pending');
     const [updated] = await request('PUT', '/api/cards/published', author.token, replacement);
-    assert.equal(updated.review_status, 'pending');
+    assert.equal(updated.review_status, 'approved');
+    assert.equal(updated.pending_revision.status, 'pending');
     assert.equal((await quota()).used, restored.limit);
 });
 
@@ -599,7 +629,8 @@ test('each approved replacement can return the same work to the top of recent up
     const { request, author, approve, reject, checkSlots } = await startForum(t);
     const [card] = await request('POST', '/api/cards', author.token, newCard('长椅'));
     const endpoint = '/api/cards/' + card.id;
-    const replace = first_mes => request('PUT', endpoint, author.token, {
+    const replace = async first_mes => request('PUT', endpoint, author.token, {
+        card_version: (await request('GET', endpoint, author.token)).card_version,
         data: { ...newCard(card.name).data, first_mes }, reupload_replace: true
     });
     const releases = () => request('GET', '/api/cards?zone=reviewed&sort=releases&view=list&excerpt=expanded&limit=8');
@@ -622,16 +653,17 @@ test('each approved replacement can return the same work to the top of recent up
     await approve(other.id);
     assert.deepEqual((await releases()).map(row => row.id), [other.id, card.id]);
 
+    // 新版审核期间旧版照常公开，仍按早上的更新时间排着；退回也不影响旧版。
     await replace('晚上更新');
-    assert.deepEqual((await releases()).map(row => row.id), [other.id]);
+    assert.deepEqual((await releases()).map(row => row.id), [other.id, card.id]);
     await reject(card.id);
-    assert.deepEqual((await releases()).map(row => row.id), [other.id]);
+    assert.deepEqual((await releases()).map(row => row.id), [other.id, card.id]);
     const [resubmission] = await replace('晚上修订后重新送审');
     await approve(card.id);
     const evening = await releases();
     assert.deepEqual(evening.map(row => row.id), [card.id, other.id]);
     assert.ok(Date.parse(evening[0].latest_rank_at) > Date.parse(morning.latest_rank_at));
-    assert.equal(evening[0].latest_rank_at, resubmission.updated_at);
+    assert.equal(evening[0].latest_rank_at, resubmission.pending_revision.submitted_at);
     await request('PUT', endpoint, author.token, { description: '修改简介' });
     await approve(card.id);
     assert.equal((await releases())[0].latest_rank_at, evening[0].latest_rank_at);
@@ -658,11 +690,12 @@ test('a first submission reserves a slot, a rejection releases it, and approval 
     await checkSlots(0, 1);
 
     const [revision] = await request('PUT', endpoint, author.token, { ...newCard('第二版'), reupload_replace: true });
-    assert.equal(revision.review_status, 'pending');
+    assert.equal(revision.review_status, 'approved');
+    assert.equal(revision.pending_revision.status, 'pending');
     await checkSlots(0, 1);
     await reject(card.id);
     await checkSlots(0, 1);
-    await request('PUT', endpoint, author.token, { description: '已修订第二版' });
+    await request('PUT', endpoint, author.token, { description: '已修订第二版', card_version: (await request('GET', endpoint, author.token)).card_version });
     await approve(card.id);
     await request('DELETE', endpoint, author.token);
     await checkSlots(0, 1);

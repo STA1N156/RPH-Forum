@@ -445,10 +445,10 @@ test('favorite cards expose the same tag and cover metadata as the catalog only 
         "INSERT INTO users(username, password_hash, email, email_verified) SELECT 'reader', password_hash, '123456789@qq.com', 1 FROM admin_users LIMIT 1"
     ).run();
     const add = db.prepare(`INSERT INTO character_cards
-        (id, name, review_status, reviewed_at, creator_notes, worldbook_entry_count, ui_template_count, ui_template_variable_count)
-        VALUES (?, ?, ?, CURRENT_TIMESTAMP, '#西幻#剧情 一段备注，详见 https://example.org/map#route', 41, 1, 9)`);
+        (id, name, review_status, reviewed_at, creator_notes, worldbook_entry_count, ui_template_count, ui_template_variable_count, uploader_user_id)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP, '#西幻#剧情 一段备注，详见 https://example.org/map#route', 41, 1, 9, ?)`);
     for (const [id, status] of [['public-work', 'approved'], ['returned-work', 'rejected']]) {
-        add.run(id, id, status);
+        add.run(id, id, status, member);
         db.prepare('INSERT INTO card_favorites (user_id, card_id) VALUES (?, ?)').run(member, id);
     }
     const login = await fetch(base + '/api/user/login', {
@@ -464,6 +464,8 @@ test('favorite cards expose the same tag and cover metadata as the catalog only 
     assert.equal(total, 2);
     const work = items.find(item => item.id === 'public-work');
     const unavailable = items.find(item => item.id === 'returned-work');
+    assert.equal(work.uploader_user_id, member);
+    assert.equal(unavailable.uploader_user_id, null);
     assert.deepEqual(work.tags, ['西幻', '剧情']);
     assert.equal(work.discovery_genre, '西幻');
     assert.equal(work.worldbook_entry_count, 41);

@@ -1,0 +1,605 @@
+// Multiple visits while a request is pending share that request. Drop it on completion.
+const inFlight = new Map();
+// Short-lived navigation state only. Body text and comments never go into
+// browser history, localStorage or a disk cache.
+const pausedReaders = new Map();
+// 只让简介和设定使用排版标记。交互内容由独立的开场白和模板预览承载。
+function readerProse(source) {
+  const text = String(source || "");
+  try {
+    const fragment = DOMPurify.sanitize(marked.parse(text, { breaks: true }), {
+      RETURN_DOM_FRAGMENT: true,
+      ALLOWED_TAGS: ["p", "br", "em", "i", "b", "strong", "del", "s", "u", "a", "ol", "ul", "li",
+        "hr", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "code", "blockquote", "details", "summary",
+        "table", "thead", "tbody", "tr", "td", "th", "img", "span", "div"],
+      ALLOWED_ATTR: ["href", "src", "alt", "title", "open"],
+      ALLOW_DATA_ATTR: false,
+    });
+    for (const a of fragment.querySelectorAll("a[href]")) {
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    }
+    for (const img of fragment.querySelectorAll("img")) {
+      img.referrerPolicy = "no-referrer";
+      img.loading = "lazy";
+    }
+    const container = document.createElement("div");
+    container.append(fragment);
+    return container.innerHTML;
+  } catch {
+    const fallback = document.createElement("p");
+    fallback.innerText = text;
+    return fallback.outerHTML;
+  }
+}
+let bookmarkId = 0;
+function fetchDetail(id) {
+  if (!inFlight.has(id)) {
+    const promise = SquareAPI.getCard(id).finally(() => inFlight.delete(id));
+    inFlight.set(id, promise);
+  }
+  return inFlight.get(id);
+}
+const SquareReader = {
+  props: [
+    "user",
+    "card",
+    "rows",
+    "cards",
+    "source",
+    "prefs",
+    "restore",
+    "depth",
+  ],
+  emits: [
+    "studio",
+    "credits",
+    "seen",
+    "dismiss",
+    "previous",
+    "change",
+    "more",
+    "author",
+    "tag",
+    "save",
+    "follow",
+    "notify",
+    "example",
+  ],
+  data: () => ({
+    view: "简介",
+    expanded: false,
+    zoom: false,
+    large: false,
+    drag: null,
+    data: null,
+    failed: false,
+    pending: false,
+    detached: false,
+    used: {},
+    transferMode: "",
+    sending: false,
+    summaryOpen: false,
+    settingOpen: false,
+    host: SquareAPI.host,
+  }),
+  computed: {
+    // 一整页往下读，目录只是跳转：简介、开场白、设定、模板、评论。没有的部分不列。
+    sections() {
+      return [
+        "简介",
+        ...(this.hasOpening ? ["开场白"] : []),
+        "设定",
+        ...(this.hasTemplates ? ["模板"] : []),
+        "评论",
+      ];
+    },
+    // 还没读到详情时先当作有开场白，读到以后按实际内容。
+    hasOpening() {
+      if (!this.data) return true;
+      if (this.data.previewUnavailable) return false;
+      return !!this.data._display?.first_mes;
+    },
+    hasTemplates() {
+      if (this.data?.previewUnavailable) return false;
+      return !!(this.card.ui_template_count || this.data?.templates?.length);
+    },
+    interactiveOpening() {
+      return /<(?:div|button|input|select|style|script|svg|canvas|details|form)\b/i.test(
+        this.data?._display?.first_mes || "",
+      );
+    },
+    summaryHtml() { return readerProse(this.summary); },
+    settingHtml() { return readerProse(this.data?.personality); },
+    longSetting() {
+      const text = this.data?.personality || "";
+      return text.length > 300 || text.split(/\n+/).filter(Boolean).length > 8;
+    },
+    longSummary() {
+      const text = this.summary || "";
+      return text.length > 150 || text.split(/\n+/).filter(Boolean).length > 4;
+    },
+
+    position() {
+      return this.rows.findIndex((r) => r.id === this.card.id);
+    },
+    // 自己的作品：详情里能直接去编辑，也能看到新版审到哪了。
+    mine() {
+      const owner = this.card.uploader_user_id ?? this.data?.uploader_user_id;
+      return !!this.user && owner != null && owner === this.user.id;
+    },
+    strip() {
+      const first = Math.max(
+        0,
+        Math.min(this.position - 2, this.rows.length - 5),
+      );
+      return this.rows.slice(first, first + 5);
+    },
+    saved() {
+      return this.prefs.saved.includes(this.card.id);
+    },
+    following() {
+      return this.prefs.follows.includes(
+        this.card.uploader_user_id || this.data?.uploader_user_id,
+      );
+    },
+    // Similar works by shared themes; the author's own works live on the author page.
+    similar() {
+      return typeof similarWorks === "function"
+        ? similarWorks(this.card, this.cards, 6)
+        : [];
+    },
+    // Size of the world book and of the UI state, placed among the plaza's works.
+    scaleStats() {
+      const rank = (key) => {
+        const v = this.card[key] || 0;
+        if (!v || this.cards.length < 5) return null;
+        return this.cards.filter((c) => (c[key] || 0) < v).length / this.cards.length;
+      };
+      return [
+        ["世界书条目", this.card.worldbook_entry_count || 0, rank("worldbook_entry_count")],
+        ["模板变量", this.card.ui_template_variable_count || 0, rank("ui_template_variable_count")],
+        ["UI 模板", this.card.ui_template_count || 0, null],
+      ].map(([label, value, share]) => ({ label, value, share }));
+    },
+    metrics() {
+      return this.data?.metrics || this.card;
+    },
+    stats() {
+      return [
+        ["Eye", "浏览", this.metrics.views_count],
+        ["Download", "下载", this.metrics.downloads_count],
+        ["Bookmark", "收藏", this.card.favorite_count ?? this.metrics.favorite_count],
+      ];
+    },
+    dateLabel() {
+      const c = this.card;
+      if (c.feedRanks?.releases && c.latest_rank_at)
+        return this.date(c.latest_rank_at) + " 更新";
+      if (c.first_approved_at) return this.date(c.first_approved_at) + " 上架";
+      return this.date(c.created_at) + " 创建";
+    },
+    summary() {
+      return (
+        this.data?.description ||
+        this.card.releaseExcerpt ||
+        this.card.rawText ||
+        this.card.text
+      );
+    },
+  },
+  watch: {
+    sections() {
+      this.$nextTick(() => {
+        this.watchSections();
+        this.measureInk(false);
+      });
+    },
+  },
+  mounted() {
+    this.onResize = () => this.measureInk(false);
+    addEventListener("resize", this.onResize);
+    this.$nextTick(() => {
+      this.measureInk(false);
+      setTimeout(() => this.$refs.tabs?.classList.add("ink-live"), 60);
+    });
+    const saved = this.restore;
+    if (saved) {
+      this.expanded = !!saved.expanded;
+      this.view = saved.view || "简介";
+    }
+    const paused = pausedReaders.get(saved?.token);
+    if (paused?.cardId === this.card.id) {
+      pausedReaders.delete(saved.token);
+      Object.assign(this, paused.state);
+    }
+    if (!this.data) {
+      this.pending = true;
+      this.delay = setTimeout(() => this.load(), 240);
+    }
+    // 开场白一打开就显示；模板和评论滑近了再载入（离屏幕还有一屏多就开始）。
+    this.used = { ...this.used, 开场白: true, [this.view]: true };
+    this.$nextTick(() => {
+      if (this.$refs.scroll) this.$refs.scroll.scrollTop = saved?.top || 0;
+      this.watchSections();
+    });
+  },
+  beforeUnmount() {
+    clearTimeout(this.delay);
+    removeEventListener("resize", this.onResize);
+    this.nearby?.disconnect();
+    cancelAnimationFrame(this.spyFrame);
+    this.disposed = true;
+  },
+  methods: {
+    date(v) {
+      return v
+        ? new Date(v)
+            .toLocaleDateString("zh-CN", {
+              year: "numeric",
+              month: "2-digit",
+              day: "2-digit",
+              timeZone: "Asia/Shanghai",
+            })
+            .replaceAll("/", ".")
+        : "";
+    },
+    bookmark() {
+      const token = ++bookmarkId;
+      if (pausedReaders.size >= 4)
+        pausedReaders.delete(pausedReaders.keys().next().value);
+      const state = { data: this.data };
+      pausedReaders.set(token, { cardId: this.card.id, state });
+      setTimeout(() => pausedReaders.delete(token), 120000);
+      return {
+        token,
+        view: this.view,
+        expanded: this.expanded,
+        top: this.$refs.scroll.scrollTop,
+      };
+    },
+    // 和原广场一样：无收益区作品、自己的作品、已经获取过的作品不扣次数；其他作品首次获取扣 1 次，
+    // 次数用完先在这里说明，评论可以换次数。
+    transferCost() {
+      const card = this.data || this.card;
+      if (card.review_status === "unreviewed") return "free";
+      // 审核员下载不扣次数（服务端同样排除审核员），次数为 0 也照常下载。
+      if (this.user?.is_moderator) return "mod";
+      if (this.user && (card.uploader_user_id ?? this.card.uploader_user_id) === this.user.id) return "own";
+      if (this.data?.already_downloaded || this.card.already_downloaded) return "again";
+      return "paid";
+    },
+    async transfer(mode) {
+      // 访客先在这里说清楚要登录，再确认才去工作台登录页。
+      if (!this.user) {
+        if (this.transferMode !== "login") this.transferMode = "login";
+        else this.$emit("studio", "login");
+        return;
+      }
+      if (this.transferMode === "empty" || this.transferMode === "sample") return (this.transferMode = "");
+      // 本机预览里从线上抓来做样子的卡只有介绍没有文件，按钮照常显示，点了说明一下。
+      if (this.card.sample) return (this.transferMode = "sample");
+      if (!this.transferMode) {
+        this.transferMode =
+          this.transferCost() === "paid" && (this.user.download_credits ?? 0) <= 0 ? "empty" : mode;
+        return;
+      }
+      if (this.sending) return;
+      this.sending = true;
+      let empty = false;
+      const importing = this.transferMode === "import";
+      try {
+        // 记账成功就允许免扣重试，即使最后一次额度用完后文件读取或导入失败。
+        const receipt = await SquareAPI.transfer(this.card, importing, (r) => {
+          if (Number.isInteger(r.new_credits)) this.$emit("credits", r.new_credits);
+          this.card.already_downloaded = true;
+          if (this.data) this.data.already_downloaded = true;
+          if (Number.isInteger(r.downloads_count)) {
+            this.card.downloads_count = r.downloads_count;
+            if (this.data?.metrics) this.data.metrics.downloads_count = r.downloads_count;
+          }
+        });
+        this.$emit(
+          "notify",
+          importing
+            ? "已将「" + (receipt.imported_name || this.card.name) + "」导入角色库"
+            : receipt.previously_downloaded
+              ? "已发起下载，请查看浏览器下载列表；本次不消耗下载次数"
+              : "已发起下载，请查看浏览器下载列表",
+        );
+      } catch (e) {
+        // 服务端说次数不足时（别的页面刚用掉了），把显示的次数归零，并说明怎么再拿次数。
+        if (/下载次数不足/.test(e.message)) {
+          this.$emit("credits", 0);
+          empty = true;
+        } else this.$emit("notify", e.message);
+      } finally {
+        this.transferMode = empty ? "empty" : "";
+        this.sending = false;
+      }
+    },
+    async load() {
+      this.pending = true;
+      this.failed = false;
+      try {
+        const priorFavorites = this.card.favorite_count;
+        const detail = await fetchDetail(this.card.id);
+        if (this.disposed) return;
+        // 列表和详情读同一个收藏数。请求期间刚点过收藏时，增删回执比详情更新。
+        if (this.card.favorite_count === priorFavorites && Number.isInteger(detail.favorite_count))
+          this.card.favorite_count = detail.favorite_count;
+        this.data = detail;
+        this.failed = !!detail.previewUnavailable;
+        this.$emit("seen", detail);
+        if (!this.card.sample) {
+          SquareAPI.api("/api/cards/" + this.card.id + "/view", {})
+            .then((r) => {
+              if (!this.disposed && Number.isFinite(r.views_count))
+                this.data.metrics.views_count = r.views_count;
+            })
+            .catch(() => {});
+        }
+      } catch (e) {
+        this.failed = e.name !== "AbortError";
+      } finally {
+        this.pending = false;
+        if (this.restore?.top) this.restorePosition();
+        this.$nextTick(() => this.measureInk(false));
+      }
+    },
+    // The underline glides to the chosen tab instead of jumping.
+    measureInk(live = true) {
+      const tabs = this.$refs.tabs;
+      const on = tabs?.querySelector("[aria-current]");
+      if (!on) return;
+      tabs.style.setProperty("--ink-x", on.offsetLeft + "px");
+      tabs.style.setProperty("--ink-w", on.offsetWidth + "px");
+      if (live) tabs.classList.add("ink-live");
+    },
+    // Ambient light for the reader, taken from the cover itself.
+    tint(e) {
+      const color = window.SquareMotion?.tone(e.target);
+      const dialog = this.$el?.closest?.("dialog");
+      if (color && dialog) dialog.style.setProperty("--tone", color);
+    },
+    restorePosition() {
+      this.$nextTick(() => {
+        if (this.$refs.scroll && !this.detached)
+          this.$refs.scroll.scrollTop = this.restore.top;
+      });
+    },
+    sectionEl(name) {
+      return this.$refs.content?.querySelector('[data-sec="' + name + '"]') || null;
+    },
+    // 目录跳到对应的那一段（目录条吸在顶上，留出它的高度）。
+    select(view) {
+      const scroll = this.$refs.scroll;
+      this.detached = true;
+      this.used = { ...this.used, [view]: true };
+      this.view = view;
+      this.$nextTick(() => {
+        this.measureInk();
+        const el = this.sectionEl(view);
+        if (!scroll || !el) return;
+        const offset = this.$refs.tabs?.offsetHeight || 0;
+        const top = el.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - offset + 1;
+        this.jumping = view;
+        scroll.scrollTo({ top: Math.max(0, top), behavior: window.SquareMotion?.calm?.matches ? "auto" : "smooth" });
+        clearTimeout(this.jumpTimer);
+        this.jumpTimer = setTimeout(() => (this.jumping = ""), 700);
+      });
+    },
+    // 滑动时目录跟着点亮当前读到的那一段。
+    spy() {
+      if (this.spyFrame) return;
+      this.spyFrame = requestAnimationFrame(() => {
+        this.spyFrame = 0;
+        const scroll = this.$refs.scroll;
+        if (!scroll || this.jumping) return;
+        const line = scroll.getBoundingClientRect().top + (this.$refs.tabs?.offsetHeight || 0) + 24;
+        let current = this.sections[0];
+        for (const name of this.sections) {
+          const el = this.sectionEl(name);
+          if (el && el.getBoundingClientRect().top <= line) current = name;
+        }
+        // 滑到底时，最后一段也算读到了。
+        if (scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4) current = this.sections.at(-1);
+        if (current !== this.view) {
+          this.view = current;
+          this.$nextTick(() => this.measureInk());
+        }
+      });
+    },
+    watchSections() {
+      const scroll = this.$refs.scroll;
+      if (!scroll || typeof IntersectionObserver !== "function") {
+        this.used = { ...this.used, 模板: true, 评论: true };
+        return;
+      }
+      this.nearby?.disconnect();
+      this.nearby = new IntersectionObserver(
+        (entries) => {
+          for (const e of entries)
+            if (e.isIntersecting && !this.used[e.target.dataset.sec])
+              this.used = { ...this.used, [e.target.dataset.sec]: true };
+        },
+        { root: scroll, rootMargin: "0px 0px 900px 0px" },
+      );
+      for (const name of ["模板", "评论"]) {
+        const el = this.sectionEl(name);
+        if (el) this.nearby.observe(el);
+      }
+    },
+    start(e) {
+      this.detached = true;
+      this.drag = e.touches.length === 1 ? e.touches[0] : null;
+    },
+    end(e) {
+      if (!this.drag) return;
+      const dx = e.changedTouches[0].clientX - this.drag.clientX,
+        dy = e.changedTouches[0].clientY - this.drag.clientY;
+      this.drag = null;
+      if (Math.abs(dx) > 62 && Math.abs(dx) > Math.abs(dy) * 1.75)
+        this.move(dx < 0 ? 1 : -1);
+    },
+    move(dir) {
+      const row = this.rows[this.position + dir];
+      if (row) this.$emit("change", row);
+    },
+    async copy() {
+      try {
+        await navigator.clipboard.writeText(
+          location.origin + "/card/" + encodeURIComponent(this.card.id),
+        );
+        this.$emit("notify", "已复制作品链接");
+      } catch {
+        this.$emit("notify", "请从浏览器地址栏复制链接");
+      }
+    },
+    unzoom() {
+      this.zoom = false;
+      this.large = false;
+      this.$nextTick(() => this.$refs.art?.focus({ preventScroll: true }));
+    },
+    expandImage() {
+      this.zoom = true;
+      this.$nextTick(() => this.$refs.exitZoom?.focus({ preventScroll: true }));
+    },
+  },
+  template: `
+<div class="rd" :class="{plain:!prefs.images}" :data-view="view" @keydown.esc="zoom&&$event.preventDefault();zoom&&unzoom()">
+  <div class="rd-layout" :inert="zoom">
+    <div class="rd-top">
+      <button class="rd-icon rd-return" @click="depth?$emit('previous'):$emit('dismiss')" :title="depth?'返回上一部作品':'返回上一级'" :aria-label="depth?'返回上一部作品':'返回上一级'"><ico n="ArrowLeft"/></button>
+      <button class="rd-author" :disabled="!card.uploader_user_id&&!data?.uploader_user_id" title="进入作者主页" @click="$emit('author',card.uploader_user_id?card:{...card,uploader_user_id:data?.uploader_user_id})">
+        <i :style="{background:card.color}">{{Array.from(card.user)[0]}}</i><b>{{card.user}}</b><ico n="ChevronRight"/>
+      </button>
+      <button v-if="(card.uploader_user_id||data?.uploader_user_id)&&!(user&&user.id===(card.uploader_user_id||data?.uploader_user_id))" class="rd-follow" :title="user?'关注作者':'本机关注'" :class="{chosen:following}" @click="$emit('follow',card.uploader_user_id||data?.uploader_user_id)">
+        <ico :n="following?'Check':'Plus'"/>{{following?'已关注':'关注'}}
+      </button>
+      <button v-if="mine&&!card.sample" class="rd-edit" title="编辑作品或更新文件" @click="$emit('studio','card',card.id,'edit')"><ico n="PenLine"/><span>编辑作品</span></button>
+      <button v-else-if="user?.is_moderator&&!card.sample" class="rd-edit" title="在工作台审核作品" aria-label="在工作台审核作品" @click="$emit('studio','card',card.id)"><ico n="ShieldCheck"/><span>审核作品</span></button>
+      <button class="rd-icon rd-copy" aria-label="复制作品链接" title="复制作品链接" @click="copy"><ico n="Link2"/></button>
+      <button class="rd-icon rd-close" :class="{nested:depth}" aria-label="关闭作品详情" title="关闭作品详情" @click="$emit('dismiss')"><ico n="X"/></button>
+    </div>
+    <div class="rd-flow" ref="scroll" tabindex="0" aria-label="作品正文" @scroll.passive="spy" @wheel.passive="detached=true" @touchstart.passive="start" @touchend.passive="end" @touchcancel="drag=null">
+      <div class="rd-hero">
+        <div class="rd-visual" v-if="prefs.images">
+          <button class="rd-art" ref="art" aria-label="放大封面" title="放大封面" @click="expandImage">
+            <img :src="card.cover" class="rd-wash" alt="">
+            <img :src="card.cover" class="rd-print" :alt="card.name" @load="tint">
+            <span class="rd-full"><ico n="Maximize2"/></span>
+          </button>
+          <span class="rd-count">{{source}}<template v-if="rows.length>1">　{{position+1}} / {{rows.length}}</template></span>
+        </div>
+        <div v-if="rows.length>1" class="rd-strip">
+          <button class="rd-prev rd-icon" @click="move(-1)" :disabled="position===0" title="上一张卡" aria-label="上一张卡"><ico n="ChevronLeft"/></button>
+          <div v-if="prefs.images" class="rd-thumbs">
+            <button v-for="r in strip" :key="r.id" :title="r.name" :aria-label="'查看 '+r.name" :aria-current="r.id===card.id?'true':null" @click="r.id!==card.id&&$emit('change',r)"><img :src="r.cover" alt=""></button>
+          </div>
+          <span v-else>{{source}} · {{position+1}} / {{rows.length}}</span>
+          <span v-if="prefs.images" class="rd-pos">{{position+1}} / {{rows.length}}</span>
+          <button class="rd-next rd-icon" @click="move(1)" :disabled="position===rows.length-1" title="下一张卡" aria-label="下一张卡"><ico n="ChevronRight"/></button>
+        </div>
+        <div class="rd-info" ref="info">
+          <h2 id="panel-title">{{card.name}}</h2>
+          <div class="rd-metrics">
+            <time>{{dateLabel}}</time>
+            <span v-for="[icon,label,n] in stats" :title="label+' '+n" :aria-label="label+' '+n"><ico :n="icon"/>{{Number(n||0).toLocaleString()}}</span>
+          </div>
+          <div v-if="card.labels.length" class="rd-keywords">
+            <button v-for="tag in (expanded?card.labels:card.labels.slice(0,4))" @click="$emit('tag',tag)">{{tag}}</button>
+            <button v-if="card.labels.length>4" class="rd-expand" @click="expanded=!expanded" :aria-expanded="expanded">{{expanded?'收起':'+'+(card.labels.length-4)}}<ico :n="expanded?'ChevronUp':'ChevronDown'"/></button>
+          </div>
+        </div>
+      </div>
+      <div class="rd-tabs" role="navigation" aria-label="详情目录" ref="tabs">
+        <button v-for="name in sections" :aria-current="name===view?'true':null" @click="select(name)">
+          {{name}}<small v-if="name==='评论'&&metrics.comment_count">{{metrics.comment_count}}</small>
+        </button>
+        <i class="rd-ink" aria-hidden="true"></i>
+      </div>
+      <div class="rd-content" ref="content">
+        <p v-if="mine&&data?.pending_revision" class="rd-revision" :class="data.pending_revision.status" role="status">
+          <ico :n="data.pending_revision.status==='pending'?'Clock3':'CornerUpLeft'"/>
+          <span v-if="data.pending_revision.status==='pending'">你看到的是待审的新版。审核期间，广场上的其他人看到的仍是现在公开的版本，过审后自动替换。</span>
+          <span v-else>新版被退回：{{data.pending_revision.rejection_reason}}。广场上仍是现在公开的版本。</span>
+          <button v-if="data.pending_revision.status==='rejected'" @click="$emit('studio','card',card.id,'edit')">去修改</button>
+        </p>
+        <section class="rd-sec rd-intro" data-sec="简介" aria-label="简介">
+          <div class="rd-prose rd-summary" :class="{clamped:longSummary&&!summaryOpen}" v-html="summaryHtml"></div>
+          <button v-if="longSummary" class="rd-unfold" @click="summaryOpen=!summaryOpen" :aria-expanded="summaryOpen">{{summaryOpen?'收起简介':'展开全部简介'}}<ico :n="summaryOpen?'ChevronUp':'ChevronDown'"/></button>
+        </section>
+        <section v-if="hasOpening" class="rd-sec rd-open-sec" data-sec="开场白" aria-label="开场白">
+          <h3>开场白<small v-if="interactiveOpening">可以直接点，不会发消息</small></h3>
+          <square-frame v-if="data&&!data.previewUnavailable" :display="data._display" mode="opening" @escape="$emit('dismiss')"></square-frame>
+          <div v-else-if="pending||!data" class="rd-slot" role="status">正在读取开场白…</div>
+        </section>
+        <section class="rd-sec rd-setting" data-sec="设定" aria-label="设定">
+          <h3>角色设定</h3>
+          <template v-if="data?.personality">
+            <div class="rd-prose rd-summary" :class="{clamped:longSetting&&!settingOpen}" v-html="settingHtml"></div>
+            <button v-if="longSetting" class="rd-unfold" @click="settingOpen=!settingOpen" :aria-expanded="settingOpen">{{settingOpen?'收起设定':'展开全部设定'}}<ico :n="settingOpen?'ChevronUp':'ChevronDown'"/></button>
+          </template>
+          <p class="rd-status" v-else-if="!pending&&!failed">暂无公开的角色设定。</p>
+          <dl class="rd-scale">
+            <div v-for="s in scaleStats" :key="s.label" :class="{empty:!s.value}">
+              <dt>{{s.label}}</dt>
+              <dd><b>{{Number(s.value).toLocaleString()}}</b></dd>
+              <dd v-if="s.share!=null" class="rd-meter" :style="{'--share':s.share}" :title="'多于 '+Math.round(s.share*100)+'% 的广场作品'"><i></i><small>多于 {{Math.round(s.share*100)}}% 的作品</small></dd>
+            </div>
+          </dl>
+          <dl class="rd-details">
+            <template v-if="data?.templates.length"><dt>模板名称</dt><dd>{{data.templates.join('、')}}</dd></template>
+            <dt>首次发布</dt><dd>{{date(card.first_approved_at||card.created_at)}}</dd>
+            <template v-if="card.feedRanks?.releases"><dt>最近换卡</dt><dd>{{date(card.latest_rank_at)}}</dd></template>
+          </dl>
+          <button v-if="!card.sample" class="rd-load" @click="$emit('studio','card',card.id,'tip')">更多操作与打赏 <ico n="ChevronRight"/></button>
+        </section>
+        <section v-if="hasTemplates" class="rd-sec rd-ui" data-sec="模板" aria-label="UI 模板">
+          <h3>UI 模板<small v-if="data?.templates.length>1">{{data.templates.length}} 个，可在预览里切换</small></h3>
+          <square-frame v-if="used['模板']&&data&&!data.previewUnavailable" :display="data._display" mode="templates" @escape="$emit('dismiss')"></square-frame>
+          <div v-else class="rd-slot" role="status">{{data?.previewUnavailable?'这张卡的模板预览暂不可用':'滑到这里就载入模板预览…'}}</div>
+        </section>
+        <section class="rd-sec rd-talk-sec" data-sec="评论" aria-label="评论">
+          <h3>评论<small v-if="metrics.comment_count">{{metrics.comment_count}} 条</small></h3>
+          <square-discussion v-if="used['评论']" :card="card" :user="user" @studio="(a)=>$emit('studio',a)" @author="c=>$emit('author',c)" @notify="s=>$emit('notify',s)" @credits="n=>$emit('credits',n)" @total="n=>{if(data)data.metrics.comment_count=n}"></square-discussion>
+          <div v-else class="rd-slot" role="status">评论马上就来…</div>
+        </section>
+        <p class="rd-status" v-if="pending&&data" role="status">正在读取作品详情…</p>
+        <button class="rd-load" v-if="failed" @click="load">{{card.sample?'公开预览暂不可用，点此重试':'完整内容暂不可用，点此重试'}}<ico n="RefreshCw"/></button>
+        <section v-if="similar.length" class="rd-sec rd-more rd-similar">
+          <h3>相似推荐</h3>
+          <div :class="{solo:similar.length===1}">
+            <button v-for="x in similar" :key="x.card.id" :data-id="x.card.id" @click="$emit('more',x.card,similar.map(s=>s.card),'相似推荐')" :title="x.card.name">
+              <img v-if="prefs.images" :src="x.card.cover" loading="lazy" alt="">
+              <span><b>{{x.card.name}}</b><small>{{x.why.join(' · ')}}</small></span>
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+    <div class="rd-bottom">
+      <button class="rd-save" :title="user?'账号收藏':'本机收藏'" :class="{chosen:saved}" @click="$emit('save',card)"><ico :n="saved?'BookmarkCheck':'Bookmark'"/><span>{{saved?'已收藏':'收藏'}}</span></button>
+      <template v-if="host.origin!==null">
+        <button @click="transfer('download')" class="wx-download rd-quiet" title="下载 PNG" aria-label="下载 PNG"><ico n="Download"/></button>
+        <button class="wx-import rd-get" @click="transfer('import')"><ico n="Import"/>导入 RP-Hub</button>
+      </template>
+      <button v-else @click="transfer('download')" class="wx-download rd-get"><ico n="Download"/>下载角色卡</button>
+      <div class="wx-transfer" v-if="transferMode" role="alertdialog" aria-label="确认获取角色卡">
+        <b>{{transferMode==='login'?'登录后下载':transferMode==='empty'?'下载次数不足':transferMode==='sample'?'预览里没有这张卡的文件':transferMode==='download'?'下载角色卡':'导入 RP-Hub'}}</b>
+        <p>{{card.name}}</p>
+        <small v-if="transferMode==='login'">下载和导入都要先登录。注册送 2 次下载机会；登录后每条 5 字以上的评论可换 2 次，每天最多 3 次。</small>
+        <small v-else-if="transferMode==='sample'">本机预览为了好看，放了一些线上作品的介绍，但没有它们的卡片文件。正式站上同一个按钮会直接下载或导入。想试完整流程，可以用「我的空间 → 体验互动开场与导入」里的演示卡。</small>
+        <small v-else-if="transferMode==='empty'">你的下载次数用完了。在已过审作品下发评论（5 字以上）每条可得 2 次，每天最多 3 次；作品过审另得 3 次。</small>
+        <small v-else>{{({free:'无收益区作品，下载不消耗次数',own:'这是你自己的作品，不消耗次数',mod:'审核员下载不消耗次数',again:'已获取过，重复下载不扣次数',paid:'首次获取会消耗 1 次下载次数，你现在还有 '+(user?.download_credits??0)+' 次'})[transferCost()]}}</small>
+        <div><button @click="transferMode=''" :disabled="sending">{{transferMode==='empty'||transferMode==='sample'?'知道了':'取消'}}</button><button v-if="transferMode==='sample'" class="primary" @click="transferMode='';$emit('example')">去试演示卡</button><button v-else-if="transferMode!=='empty'" class="primary" @click="transfer(transferMode)" :disabled="sending">{{sending?'处理中…':transferMode==='login'?'去登录':'确认'}}</button><button v-else class="primary" @click="transferMode='';select('评论')">去评论</button></div>
+      </div>
+    </div>
+  </div>
+  <div v-if="zoom" class="rd-zoom" role="group" aria-label="封面大图">
+    <button @click="large=!large" :class="{large}" aria-label="切换缩放"><img :src="card.cover" :alt="card.name"></button>
+    <button ref="exitZoom" class="rd-icon" title="关闭大图" aria-label="关闭大图" @click="unzoom"><ico n="X"/></button>
+  </div>
+</div>`,
+};

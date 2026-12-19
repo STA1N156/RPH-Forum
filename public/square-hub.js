@@ -1,0 +1,725 @@
+// Use the same bearer and HTTP routes as the RPH forum. No session data enters a card frame.
+const SquareAPI = (() => {
+  const lab =
+    location.hostname === "127.0.0.1" || location.hostname === "localhost";
+  function token() {
+    try {
+      return localStorage.getItem("user_token") || "";
+    } catch {
+      return "";
+    }
+  }
+  // 广场、工作台共用登录状态。换号时整页重建，连同已打开的详情和消息一起换掉。
+  // storage 事件可能比点击更晚到，请求只能使用打开本页时的身份。
+  const pageToken = token();
+  let reloading = false;
+  function ensureAccount() {
+    if (reloading) return false;
+    if (pageToken === token()) return true;
+    reloading = true;
+    location.reload();
+    return false;
+  }
+  function checkAccount() {
+    if (!ensureAccount()) throw Error("登录状态已变更，正在刷新广场");
+  }
+  function accountHeaders() {
+    checkAccount();
+    return pageToken ? { Authorization: "Bearer " + pageToken } : {};
+  }
+  async function api(
+    path,
+    body,
+    method = body === undefined ? "GET" : "POST",
+    signal,
+  ) {
+    const url = new URL(path, location.origin);
+    if (url.origin !== location.origin || !/^\/(api|lab)\//.test(url.pathname))
+      throw Error("无效路径");
+    const headers = url.pathname.startsWith("/api/") ? accountHeaders() : {};
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const res = await fetch(url, {
+      method,
+      signal,
+      cache: "no-store",
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => null);
+    checkAccount();
+    if (!res.ok || data === null)
+      throw Error(data?.error || "请求未完成，请稍后重试");
+    return data;
+  }
+  // A list page and the X-Total-Count header that the catalog sends with it.
+  async function page(path, signal) {
+    const url = new URL(path, location.origin);
+    if (url.origin !== location.origin || !["/api/cards", "/api/ui-templates"].includes(url.pathname))
+      throw Error("无效路径");
+    const headers = accountHeaders();
+    const res = await fetch(url, { signal, cache: "no-store", headers });
+    const data = await res.json().catch(() => null);
+    checkAccount();
+    if (!res.ok || !Array.isArray(data))
+      throw Error(data?.error || "作品加载失败，请稍后重试");
+    const total = Number(res.headers.get("X-Total-Count")?.trim() || NaN);
+    return {
+      items: data,
+      total: Number.isSafeInteger(total) && total >= data.length ? total : data.length,
+    };
+  }
+  const authors = (q) =>
+    api(
+      "/api/authors/search?" +
+        new URLSearchParams({ q: q.slice(0, 80), scope: "public" }),
+    );
+  let labData = false;
+  const sampleIds = new Set();
+  const previewId = "00000000-0000-4000-8000-000000000101";
+  const href = (open, id = "", section = "") => {
+    const q = new URLSearchParams({
+      open,
+      back: location.pathname === "/" ? "/?v=5" + location.hash : "/?v=5",
+    });
+    if (id) q.set("id", id);
+    if (section) q.set("section", section);
+    return "/studio.html?" + q;
+  };
+  const isolated = () => labData;
+  const rules = SquareDiscovery.rules();
+  async function catalog() {
+    const limits = rules.params.size ? "&" + rules.params : "";
+    // 访客不看 R18；登录后照原广场按账号显示，封面要先确认年龄才露出。
+    const signedIn = !!token();
+    const r18 = signedIn ? "" : "&exclude_r18=1";
+    if (lab)
+      labData = await api("/lab/info")
+        .then((r) => r.isolated)
+        .catch(() => false);
+    const map = new Map();
+    if (labData) {
+      // Revalidate the snapshot so a refreshed sample is never hidden by the cache.
+      for (const c of await fetch("/samples/cards.json", {
+        cache: "no-cache",
+      }).then((r) => r.json())) {
+        sampleIds.add(c.id);
+        map.set(c.id, { ...c, sample: true });
+      }
+      // Synthetic and newly approved works come from the real SQLite API.
+      const live = await api(
+        "/api/cards?view=list&limit=42&sort=newest" + r18 + limits,
+      );
+      for (const c of live) if (!map.has(c.id)) map.set(c.id, c);
+      if (!map.has(previewId)) {
+        const example = await api("/api/cards/" + previewId).catch(() => null);
+        if (example) map.set(previewId, example);
+      }
+    }
+    // 每栏各自取，一栏出错只空那一栏（页面上有重试），全部出错才算整页加载失败。
+    const failed = [];
+    if (!labData) {
+      const keys = Object.keys(sectionNames);
+      await Promise.all(
+        keys.map(async (key) => {
+          let list;
+          try {
+            list = await shelf(key);
+          } catch {
+            failed.push(key);
+            return;
+          }
+          list.forEach((c, i) => {
+            if (!map.has(c.id)) map.set(c.id, { ...c, feedRanks: {} });
+            const card = map.get(c.id);
+            // Only newest supplies the first publication date. It may arrive last.
+            if (key === "newest") card.first_approved_at = c.first_approved_at;
+            card.feedRanks[key] = i + 1;
+          });
+        }),
+      );
+      if (failed.length === keys.length) throw Error("作品加载失败");
+    }
+    const result = prepareCatalog(
+      [...map.values()].filter(
+        // 已登录时热门榜会带上自己待审或退回的作品，广场只放公开的。
+        (c) => publicCard(c, signedIn),
+      ),
+    );
+    result.failed = failed;
+    return result;
+  }
+  const publicCard = (c, signedIn) =>
+    rules.allows(c, signedIn) &&
+    (!c.review_status || c.review_status === "approved");
+  // 首页某一栏（最新上架、本周热门……）的前 42 部。
+  function shelf(key) {
+    const limits = rules.params.size ? "&" + rules.params : "";
+    const r18 = token() ? "" : "&exclude_r18=1";
+    return api("/api/cards?view=list&limit=42" + r18 + "&sort=" + key + limits);
+  }
+  // 单独重取一栏：按原顺序给出这一栏的作品。
+  async function reloadShelf(key) {
+    const signedIn = !!token();
+    const list = (await shelf(key)).filter((c) => publicCard(c, signedIn));
+    return prepareCatalog(list).map((c, i) => ({ card: c, rank: i + 1 }));
+  }
+  async function getCard(id) {
+    const c = await api("/api/cards/" + encodeURIComponent(id));
+    if (labData && sampleIds.has(id)) {
+      try {
+        c._display = await api("/lab/public/" + encodeURIComponent(id));
+      } catch {
+        c.previewUnavailable = true;
+      }
+    }
+    const d = c._display || {};
+    return {
+      ...c,
+      _display: d,
+      description: d.description || c.description,
+      personality: d.personality || "",
+      templates: (d.uiTemplates || []).map((t) => t.name).filter(Boolean),
+      metrics: c,
+    };
+  }
+  const host = Vue.reactive({ origin: null });
+  let pending = null;
+  window.addEventListener("message", (e) => {
+    if (window.parent === window || e.source !== window.parent) return;
+    if (
+      e.data?.type === "RPHUB_IMPORT_READY" &&
+      (host.origin === null || host.origin === e.origin)
+    )
+      host.origin = e.origin;
+    if (
+      e.origin === host.origin &&
+      e.data?.type === "RPHUB_IMPORT_RESULT" &&
+      pending &&
+      e.data.requestId === pending.id
+    ) {
+      if (e.data.error) pending.reject(Error(e.data.error));
+      else pending.resolve(e.data.name);
+    }
+  });
+  if (window.parent !== window)
+    window.parent.postMessage({ type: "RPH_FORUM_READY" }, "*");
+  // charged(receipt)：服务端一记账就回报新的下载次数，之后取文件或导入失败也不会让页面上的次数过期。
+  async function transfer(c, importing, charged) {
+    if (importing && host.origin === null) throw Error("请从 RP-Hub 打开广场");
+    if (pending) throw Error("上一张卡仍在导入");
+    const receipt = await api("/api/cards/" + c.id + "/download", {
+      delivery: importing ? "import" : "browser",
+    });
+    charged?.(receipt);
+    const url = new URL(receipt.download_url, location.origin);
+    if (
+      url.origin !== location.origin ||
+      url.pathname !== "/api/cards/" + c.id + "/download/file"
+    )
+      throw Error("下载地址无效");
+    if (!importing) {
+      const a = document.createElement("a");
+      a.href = url.href;
+      a.download = c.name + ".png";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } else {
+      const res = await fetch(url, { headers: accountHeaders() });
+      if (!res.ok) throw Error("读取卡片文件失败");
+      if (Number(res.headers.get("content-length")) > 104857600)
+        throw Error("文件超过 100 MB");
+      const buffer = await res.arrayBuffer();
+      checkAccount();
+      if (!buffer.byteLength || buffer.byteLength > 104857600)
+        throw Error("卡片为空或超过 100 MB");
+      let timer;
+      try {
+        receipt.imported_name = await new Promise((resolve, reject) => {
+          const id = crypto.randomUUID();
+          pending = { id, resolve, reject };
+          timer = setTimeout(
+            () => reject(Error("导入结果确认超时，请先查看角色库，避免重复导入")),
+            60000,
+          );
+          window.parent.postMessage(
+            { type: "RPH_FORUM_IMPORT_CARD", requestId: id, buffer },
+            host.origin === "null" ? "*" : host.origin,
+            [buffer],
+          );
+        });
+      } finally {
+        pending = null;
+        clearTimeout(timer);
+      }
+    }
+    return receipt;
+  }
+  return {
+    rules,
+    api,
+    page,
+    authors,
+    token,
+    ensureAccount,
+    href,
+    isolated,
+    catalog,
+    reloadShelf,
+    getCard,
+    transfer,
+    host,
+    previewId,
+  };
+})();
+const hubMixin = {
+  data: () => ({
+    user: null,
+    lab: false,
+    otherSaved: [],
+    remoteSaved: [],
+    remoteFollows: [],
+    busySync: false,
+  }),
+  computed: {
+    savedIds() {
+      return this.user ? this.remoteSaved : this.p.saved;
+    },
+    followedIds() {
+      return this.user ? this.remoteFollows : this.p.follows;
+    },
+    readerPrefs() {
+      return { ...this.p, saved: this.savedIds, follows: this.followedIds };
+    },
+    previewExample() {
+      return this.byId.get(SquareAPI.previewId);
+    },
+  },
+  methods: {
+    studio(open, id, section) {
+      if (this.detailOpen) this.rememberDetail();
+      location.href = SquareAPI.href(open, id, section);
+    },
+    async syncAccount() {
+      if (!SquareAPI.token()) {
+        this.user = null;
+        return;
+      }
+      try {
+        this.user = (await SquareAPI.api("/api/user/me")).user;
+        this.loadMyWorks();
+        const page = await SquareCollections.load(SquareAPI.api, {
+          filters: SquareAPI.rules.params,
+          r18: true,
+        });
+        const entries = new Map(this.cards.map((c) => [c.id, c]));
+        const added = [];
+        for (const c of page.following) {
+          if (
+            !entries.has(c.id) &&
+            SquareAPI.rules.allows(c, true) &&
+            c.review_status === "approved"
+          ) {
+            entries.set(c.id, c);
+            added.push(c);
+          }
+        }
+        this.otherSaved = [];
+        for (const c of page.favorites) {
+          if (
+            !c.available ||
+            !SquareAPI.rules.allows(c, true) ||
+            (c.uploader_user_id == null && !entries.has(c.id) &&
+              SquareAPI.rules.params.has("blocked_authors"))
+          ) {
+            this.otherSaved.push(c);
+            continue;
+          }
+          if (!entries.has(c.id)) {
+            entries.set(c.id, c);
+            added.push(c);
+          }
+          entries.get(c.id).has_update = c.has_update;
+        }
+        if (added.length) this.adopt(added);
+        // 年龄确认按账号记，和原广场共用同一条记录。
+        this.r18Viewer = SquareR18.viewer();
+        this.remoteSaved = page.savedIds;
+        this.remoteFollows = page.followedIds;
+      } catch (e) {
+        this.notify(e.message);
+      }
+    },
+    applyFavorite(id, result) {
+      if (typeof result?.favorite !== "boolean") return;
+      if (this.remoteSaved.includes(id) !== result.favorite)
+        this.toggle(this.remoteSaved, id);
+      const card = this.byId.get(id);
+      if (!card) return;
+      card.has_update = false;
+      if (Number.isInteger(result.favorite_count))
+        card.favorite_count = result.favorite_count;
+    },
+    async acknowledge(c) {
+      if (!this.user) return;
+      const saved = this.savedIds.includes(c.id);
+      try {
+        const updated = await SquareCollections.markSeen(SquareAPI.api, c);
+        // 打开详情时核对其他标签页中的收藏变化，较慢的回执不能盖掉刚点的收藏。
+        if (saved === this.savedIds.includes(c.id)) this.applyFavorite(c.id, updated);
+      } catch {
+        /* A failed acknowledgement leaves the update badge intact. */
+      }
+    },
+    async accountAction(kind, id) {
+      const saving = kind === "save";
+      const ids = saving ? this.savedIds : this.followedIds;
+      const removing = ids.includes(id);
+      if (this.busySync || !SquareAPI.ensureAccount()) return;
+      try {
+        this.busySync = true;
+        let result;
+        if (this.user) {
+          result = await SquareAPI.api(
+            saving
+              ? "/api/user/favorites/" + id
+              : "/api/authors/" + id + "/follow",
+            {},
+            removing ? "DELETE" : saving ? "PUT" : "POST",
+          );
+        }
+        if (saving && this.user) this.applyFavorite(id, result);
+        else this.toggle(ids, id);
+        this.notify(
+          (this.user ? "" : "本机 · ") +
+            (saving
+              ? removing
+                ? "已取消收藏"
+                : "已收藏"
+              : removing
+                ? "已取消关注"
+                : "已关注"),
+        );
+        return result;
+      } catch (e) {
+        this.notify(e.message);
+      } finally {
+        this.busySync = false;
+      }
+    },
+    async routeFromLink() {
+      const review = new URLSearchParams(location.search).get("review");
+      if (
+        ["archives", "card-holds", "rejections", "preview-timeouts"].includes(
+          review,
+        )
+      ) {
+        location.replace("/studio.html?open=" + review);
+        return;
+      }
+      const parts = location.pathname.split("/");
+      if (parts[1] === "template" && parts[2]) {
+        location.replace(SquareAPI.href("template", parts[2]));
+        return;
+      }
+      if (parts[1] === "events" && parts[2] === "typhon") {
+        location.replace("/events/typhon.html");
+        return;
+      }
+      // 作者页在广场里打开，作品从服务端按作者分页取。
+      const authorId = parts[1] === "author" ? parts[2] : location.hash.match(/^#author\/(\d+)$/)?.[1];
+      if (authorId) {
+        const info = await SquareAPI.api(
+          "/api/authors/" + encodeURIComponent(authorId),
+        ).catch(() => null);
+        if (info?.id) {
+          history.replaceState(null, "", "/?v=5");
+          this.route("探索", { writer: { id: info.id, user: info.username } });
+        } else location.replace(SquareAPI.href("author", authorId));
+        return;
+      }
+      const id =
+        parts[1] === "card"
+          ? parts[2]
+          : location.hash.match(/^#card\/([\w-]+)$/)?.[1];
+      if (!id) return;
+      if (!this.byId.has(id)) {
+        try {
+          const c = await SquareAPI.api("/api/cards/" + encodeURIComponent(id));
+          this.adopt([c]);
+        } catch {
+          if (this.lab && /^[a-f\d-]{36}$/.test(id)) {
+            this.externalCard = id;
+            this.open("作品未收录");
+            return;
+          }
+          // 访客打开 R18 作品的链接，服务端也答「不存在」，所以两种情况一起说明。
+          history.replaceState(null, "", "/?v=5#" + "home");
+          this.externalCard = id;
+          this.open("作品打不开");
+          return;
+        }
+      }
+      history.replaceState(null, "", "/?v=5#card/" + id);
+      this.openSharedCard();
+    },
+  },
+  mounted() {
+    const blocksChanged = () =>
+      String(SquareDiscovery.rules().params) !== String(SquareAPI.rules.params);
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted && SquareAPI.ensureAccount()) {
+        if (blocksChanged()) location.reload();
+        else this.syncAccount();
+      }
+    });
+    window.addEventListener("storage", (e) => {
+      if (e.key === "user_token" || e.key === null) SquareAPI.ensureAccount();
+      if (SquareDiscovery.keys.includes(e.key) && blocksChanged())
+        location.reload();
+    });
+    window.addEventListener("forum-theme-change", (e) => {
+      this.p.light = e.detail === "light";
+    });
+    try {
+      if (
+        window.ForumTheme?.followsParent ||
+        localStorage.getItem("forum-appearance")
+      )
+        this.p.light = document.documentElement.dataset.appTheme === "light";
+    } catch {}
+  },
+};
+
+const SquareDiscussion = {
+  props: ["card", "user"],
+  emits: ["studio", "notify", "total", "credits", "author"],
+  components: {
+    DiscussionForm: {
+      props: ["modelValue", "replyName", "writing"],
+      emits: ["update:modelValue", "post", "cancel"],
+      mounted() {
+        if (this.replyName) this.$refs.input.focus();
+      },
+      template: `<form @submit.prevent="$emit('post')">
+        <button v-if="replyName" type="button" :disabled="writing" aria-label="取消回复" @click="$emit('cancel')">回复 {{replyName}}<ico n="X"/></button>
+        <textarea ref="input" :value="modelValue" @input="$emit('update:modelValue',$event.target.value)" :readonly="writing"
+          :placeholder="replyName?'写下你的回复，至少 5 个字':'写下你的评论，至少 5 个字'" :aria-label="replyName?'回复 '+replyName:'写评论'" maxlength="5000"></textarea>
+        <div><small>{{modelValue.length}} / 5000</small><button class="primary" :disabled="writing||!modelValue.trim()">发布</button></div>
+      </form>`,
+    },
+  },
+  data: () => ({
+    list: [],
+    total: 0,
+    expanded: new Set(),
+    next: 0,
+    more: true,
+    busy: false,
+    writing: false,
+    reply: null,
+    text: "",
+    error: "",
+    deleting: null,
+    remote: false,
+    request: null,
+    version: 0,
+  }),
+  mounted() {
+    this.load();
+  },
+  beforeUnmount() {
+    this.request?.abort();
+  },
+  computed: {
+    byId() {
+      return new Map(this.list.map((c) => [c.id, c]));
+    },
+    threads() {
+      // 接口按主评论分页，同一页带齐回复。精选的回复独立置顶，后续回复也跟它走。
+      const roots = new Map();
+      const replies = new Map();
+      for (const c of this.byId.values()) {
+        const path = new Set();
+        let root = c;
+        while (root.reply_to_id && !root.featured_at && !path.has(root.id)) {
+          if (roots.has(root.id)) {
+            root = roots.get(root.id);
+            break;
+          }
+          const parent = this.byId.get(root.reply_to_id);
+          if (!parent) break;
+          path.add(root.id);
+          root = parent;
+        }
+        for (const id of path) roots.set(id, root);
+        if (root === c) continue;
+        if (!replies.has(root.id)) replies.set(root.id, []);
+        replies.get(root.id).push(c);
+      }
+      // 服务端先给新消息。保留主评论顺序，同一楼内按对话顺序读。
+      return Array.from(this.byId.values())
+        .filter((c) => !roots.has(c.id) || roots.get(c.id) === c)
+        .map((root) => ({ root, replies: (replies.get(root.id) || []).reverse() }));
+    },
+  },
+  methods: {
+    name(c) {
+      return c.author_name || c.nickname || "匿名";
+    },
+    recipient(c) {
+      const parent = this.byId.get(c.reply_to_id);
+      return parent ? this.name(parent) : c.reply_to_name;
+    },
+    owner(c, id) {
+      return !!id && id === (c.card_uploader_id ?? this.card.uploader_user_id);
+    },
+    toggleReplies({ root, replies }) {
+      if (!this.expanded.delete(root.id)) this.expanded.add(root.id);
+      else if (this.reply && replies.slice(2).includes(this.reply)) this.reply = null;
+    },
+    async load(reset = false) {
+      if (this.busy && !reset) return;
+      const version = ++this.version;
+      this.request?.abort();
+      this.request = Vue.markRaw(new AbortController());
+      if (reset) {
+        this.list = [];
+        this.expanded.clear();
+        this.next = 0;
+        this.more = true;
+        this.reply = null;
+        this.deleting = null;
+      }
+      this.busy = true;
+      this.error = "";
+      try {
+        const url = this.remote
+          ? "/lab/public/" + this.card.id + "/comments?offset="
+          : "/api/cards/" + this.card.id + "/comments?limit=8&offset=";
+        const data = await SquareAPI.api(
+          url + this.next,
+          undefined,
+          "GET",
+          this.request.signal,
+        );
+        if (version !== this.version) return;
+        this.list.push(...data.comments);
+        this.more = data.has_more;
+        this.next = data.next_offset;
+        if (!this.remote) this.$emit("total", (this.total = data.total));
+      } catch (e) {
+        if (e.name !== "AbortError") this.error = e.message;
+      } finally {
+        if (version === this.version) this.busy = false;
+      }
+    },
+    async action(type, c) {
+      if (this.writing || this.remote) return;
+      if (!this.user) {
+        this.$emit("studio", "login");
+        return;
+      }
+      this.writing = true;
+      this.error = "";
+      try {
+        if (type === "post") {
+          const content = this.text.trim();
+          if (content.length < 5) throw Error("评论至少需要 5 个字");
+          const data = await SquareAPI.api("/api/cards/" + this.card.id + "/comments", {
+            content,
+            reply_to_id: this.reply?.id || null,
+          });
+          this.text = "";
+          this.reply = null;
+          if (Number.isInteger(data?.new_credits)) this.$emit("credits", data.new_credits);
+          // 和原广场一样告诉读者这条评论有没有换到下载次数。
+          this.$emit(
+            "notify",
+            data?.credits_earned
+              ? "评论发布成功！获得 2 次下载机会"
+              : this.card.review_status === "unreviewed"
+                ? "评论发布成功"
+                : "评论发布成功！今日评论获取下载机会已达上限",
+          );
+          if (data.comment?.reply_to_id && !data.comment_hidden) {
+            // 在已展开到的楼层就地显示，不让第二页以后的回复跳回第一页。
+            this.list.unshift(data.comment);
+            const thread = this.threads.find((t) => t.replies.some((r) => r.id === data.comment.id));
+            if (thread) this.expanded.add(thread.root.id);
+            this.$emit("total", ++this.total);
+          } else await this.load(true);
+        } else if (type === "feature") {
+          const result = await SquareAPI.api(
+            "/api/cards/" + encodeURIComponent(this.card.id) + "/comments/" + encodeURIComponent(c.id) + "/feature",
+            { featured: !c.featured_at },
+            "PUT",
+          );
+          this.$emit("notify", result.featured ? "评论已精选置顶" : "已取消精选");
+          await this.load(true);
+        } else if (type === "like") {
+          const result = await SquareAPI.api(
+            "/api/comments/" + c.id + "/like",
+            {},
+          );
+          c.user_liked = result.liked;
+          c.likes_count = result.likes_count;
+        } else if (type === "delete") {
+          await SquareAPI.api("/api/comments/" + c.id, undefined, "DELETE");
+          await this.load(true);
+        }
+      } catch (e) {
+        if (type === "post") this.error = e.message;
+        else this.$emit("notify", e.message);
+      } finally {
+        this.writing = false;
+      }
+    },
+    date(s) {
+      return s ? new Date(s).toLocaleDateString("zh-CN") : "";
+    },
+  },
+  template: `<section class="wx-discuss">
+    <div v-if="card.sample" class="wx-scope"><button v-for="(name,i) in ['本地讨论','原站评论']" :disabled="writing" :aria-pressed="remote===!!i" @click="remote=!!i;load(true)">{{name}}</button></div>
+    <p v-if="!remote" class="wx-earn">{{card.review_status==='unreviewed'?'无收益专区评论不奖励下载次数':'每条评论（5 字以上）可获得 2 次下载机会，每天最多 3 次'}}</p>
+    <discussion-form v-if="!remote&&user&&!reply" v-model="text" :writing="writing" @post="action('post')"/>
+    <button v-else-if="!remote&&!user" class="wx-log" @click="$emit('studio','login')">登录后参与讨论<ico n="ArrowRight"/></button>
+    <p v-if="error&&!reply" role="alert">{{error}}</p>
+    <div class="wx-thread" v-for="thread in threads" :key="thread.root.id">
+      <div v-for="c in [thread.root].concat(expanded.has(thread.root.id)?thread.replies:thread.replies.slice(0,2))"
+           :key="c.id" class="rd-comment" :class="{sub:c.id!==thread.root.id}">
+        <i aria-hidden="true">{{Array.from(name(c))[0]}}</i>
+        <div>
+          <div class="wx-comment-by">
+            <button v-if="c.user_id&&!remote" @click="$emit('author',{uploader_user_id:c.user_id,user:name(c)})">{{name(c)}}</button>
+            <b v-else>{{name(c)}}</b>
+            <small v-if="owner(c,c.user_id)">作者</small>
+            <small v-if="c.featured_at">作者精选</small>
+            <span v-if="c.reply_to_id&&recipient(c)">回复 {{recipient(c)}}</span>
+            <time>{{date(c.created_at)}}</time>
+          </div>
+          <p>{{c.content}}</p>
+          <div class="wx-comment-controls" v-if="!remote">
+            <button :aria-pressed="!!c.user_liked" :aria-label="'点赞，'+(c.likes_count||0)+' 人'" @click="action('like',c)"><ico n="Heart"/>{{c.likes_count||0}}</button>
+            <button :disabled="writing" @click="user?(reply=c,error=''):$emit('studio','login')">回复</button>
+            <button v-if="owner(c,user?.id)" :disabled="writing" @click="action('feature',c)">{{c.featured_at?'取消精选':'精选'}}</button>
+            <template v-if="user&&user.id===c.user_id">
+              <button v-if="deleting!==c.id" @click="deleting=c.id">删除</button>
+              <template v-else><button @click="action('delete',c)">确认删除</button><button @click="deleting=null">取消</button></template>
+            </template>
+          </div>
+          <template v-if="!remote&&user&&reply?.id===c.id">
+            <discussion-form v-model="text" :writing="writing" :reply-name="name(c)" @post="action('post')" @cancel="reply=null;error=''"/>
+            <p v-if="error" role="alert">{{error}}</p>
+          </template>
+        </div>
+      </div>
+      <button class="wx-thread-toggle" v-if="thread.replies.length>2" :aria-expanded="expanded.has(thread.root.id)" @click="toggleReplies(thread)">
+        {{expanded.has(thread.root.id)?'收起回复':'展开更多 '+(thread.replies.length-2)+' 条回复'}}
+      </button>
+    </div>
+    <p class="rd-status" v-if="busy">正在读取评论…</p>
+    <button v-else-if="more" class="rd-load" @click="load()">{{error?'重试':'加载更多评论'}}</button>
+    <p v-else-if="!list.length" class="rd-status">暂无评论</p>
+  </section>`,
+};

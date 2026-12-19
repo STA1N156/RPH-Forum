@@ -6,6 +6,9 @@ const linkedOnly = document.getElementById('linked-only');
 const empty = document.getElementById('empty');
 const count = document.getElementById('result-count');
 const normalize = text => text.trim().normalize('NFKC').toLowerCase();
+const params = new URLSearchParams(location.search);
+search.value = params.get('q') || '';
+linkedOnly.checked = params.get('linked') === '1';
 const entries = Array.from(document.querySelectorAll('tbody tr'), row => ({
     row,
     title: normalize(row.querySelector('.work-name').textContent),
@@ -23,7 +26,9 @@ function filterEntries() {
         if (matches) visible++;
     }
     empty.hidden = visible > 0;
-    count.textContent = '显示 ' + visible + ' 部作品，共 ' + entries.length + ' 部';
+    count.textContent = term || linkedOnly.checked
+        ? visible + ' / ' + entries.length + ' 部作品'
+        : entries.length + ' 部作品';
 }
 
 search.addEventListener('input', filterEntries);

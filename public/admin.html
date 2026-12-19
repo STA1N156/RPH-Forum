@@ -3,7 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <script src="/theme.js?v=20261011-dark"></script>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script>
+        // Reuse the square's initial preference before the first theme switch.
+        try {
+            if (!localStorage.getItem('forum-appearance') && !ForumTheme.followsParent) {
+                const prefs = JSON.parse(localStorage.getItem('wanxiang-preview-1') || '{}');
+                document.documentElement.dataset.appTheme = prefs?.light ? 'light' : 'dark';
+            }
+        } catch { /* Storage may be unavailable in embedded browsers. */ }
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <link rel="icon" href="/wanxiang.svg?v=3">
+    <script src="/lucide.min.js"></script>
     <title>管理后台 - 万相广场</title>
     <meta name="description" content="万相广场内容与社区管理后台。">
     <link rel="stylesheet" href="/app.css?v=20261011-tags">
@@ -28,308 +39,162 @@
             transform: translateY(-10px) scale(0.98);
         }
     </style>
-    <link rel="stylesheet" href="/admin-modern.css?v=20261011-dark">
+    <link rel="stylesheet" href="/admin-modern.css?v=20261219-plain">
 </head>
 <body class="admin-body bg-gray-50 min-h-screen">
     <div id="admin-app" v-cloak>
-        <!-- Login Screen -->
-        <div v-if="!isAuthenticated" class="admin-login min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-indigo-100">
-            <div class="admin-login-card bg-white rounded-2xl shadow-xl p-8 w-full max-w-md">
-                <div class="text-center mb-8">
-                    <div class="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                        <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
-                        </svg>
-                    </div>
-                    <h1 class="text-2xl font-bold text-gray-900">管理员登录</h1>
-                    <p class="text-gray-500 mt-2">万相广场 · 管理后台</p>
+        <div v-if="checkingAuth" class="admin-wait" role="status">正在检查登录状态…</div>
+        <div v-else-if="!isAuthenticated" class="admin-login">
+            <header>
+                <a href="/?v=5" class="admin-brand"><img src="/wanxiang.svg?v=3" width="36" height="36" alt="">万相广场</a>
+                <button v-if="!embeddedTheme" type="button" class="icon-button" @click="toggleTheme"
+                        :aria-label="isDark ? '切换到日间模式' : '切换到夜间模式'"><ico :n="isDark ? 'Sun' : 'Moon'"></ico></button>
+            </header>
+            <form class="admin-access" @submit.prevent="handleLogin">
+                <ico n="ShieldCheck" class="access-seal"></ico>
+                <h1>管理员登录</h1>
+                <label for="admin-password">管理密码</label>
+                <div class="access-field">
+                    <input v-model="loginForm.password" id="admin-password" :type="revealPassword?'text':'password'"
+                           required autocomplete="current-password" :aria-invalid="!!loginError" placeholder="请输入管理密码">
+                    <button class="icon-button" type="button" @click="revealPassword=!revealPassword"
+                            :aria-label="revealPassword?'隐藏密码':'显示密码'"><ico :n="revealPassword?'EyeOff':'Eye'"></ico></button>
                 </div>
-                <form @submit.prevent="handleLogin">
-                    <div class="space-y-4">
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">密码</label>
-                            <input v-model="loginForm.password" type="password" required autocomplete="current-password"
-                                class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition"
-                                placeholder="请输入密码">
-                        </div>
-                        <div v-if="loginError" class="bg-red-50 text-red-600 text-sm p-3 rounded-xl">
-                            {{ loginError }}
-                        </div>
-                        <button type="submit" :disabled="loginLoading"
-                            class="w-full bg-blue-600 text-white py-3 rounded-xl font-medium hover:bg-blue-700 transition disabled:opacity-50 disabled:cursor-not-allowed">
-                            <span v-if="loginLoading">登录中...</span>
-                            <span v-else>登 录</span>
-                        </button>
-                    </div>
-                </form>
-                <div class="mt-6 text-center">
-                    <a href="/" class="text-sm text-gray-500 hover:text-blue-600 transition">← 返回论坛首页</a>
-                </div>
-            </div>
+                <p v-if="loginError" role="alert" class="text-red-600">{{ loginError }}</p>
+                <button class="admin-primary" type="submit" :disabled="loginLoading">
+                    {{ loginLoading ? '正在登录…' : '登录' }}<ico n="ArrowRight"></ico>
+                </button>
+                <a class="back-link" href="/?v=5"><ico n="ArrowLeft"></ico>返回广场</a>
+            </form>
         </div>
 
-        <!-- Admin Dashboard -->
-        <div v-else class="admin-layout min-h-screen bg-gray-50 md:flex">
-            <div v-if="showMobileMenu" class="fixed inset-0 z-30 bg-black/40 md:hidden" @click="showMobileMenu = false"></div>
-            <!-- Sidebar -->
-            <aside class="admin-sidebar fixed inset-y-0 left-0 z-40 w-[85vw] max-w-xs bg-gray-900 text-white flex-shrink-0 flex flex-col transform transition-transform duration-200 md:static md:w-64 md:max-w-none md:translate-x-0"
-                   :class="showMobileMenu ? 'translate-x-0' : '-translate-x-full md:translate-x-0'">
-                <div class="admin-brand p-6 border-b border-gray-800">
-                    <div class="admin-brand-row">
-                        <span class="admin-brand-mark">万</span>
-                        <div>
-                            <h1 class="text-lg font-bold">万相广场</h1>
-                            <p class="text-gray-400 text-sm mt-1">CONTROL ROOM</p>
-                        </div>
-                    </div>
+        <div v-else class="admin-layout" @keydown.esc="hideNav()">
+            <div v-if="showMobileMenu" class="admin-scrim" @click="hideNav()"></div>
+            <aside class="admin-sidebar" id="admin-nav" :class="{open:showMobileMenu}">
+                <div class="admin-brandbar">
+                    <a href="/?v=5" class="admin-brand"><img src="/wanxiang.svg?v=3" width="36" height="36" alt="">万相广场</a>
+                    <button class="icon-button mobile-only" aria-label="关闭导航" ref="menuClose" @click="hideNav()"><ico n="X"></ico></button>
                 </div>
-                <nav class="admin-nav flex-1 p-4 space-y-1">
-                    <button @click="currentPage = 'dashboard'; showMobileMenu = false" :class="currentPage === 'dashboard' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'" class="w-full flex items-center px-4 py-3 rounded-xl transition text-left">
-                        <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
-                        仪表盘
-                    </button>
-                    <button @click="currentPage = 'cards'; showMobileMenu = false; loadAdminCards()" :class="currentPage === 'cards' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'" class="w-full flex items-center px-4 py-3 rounded-xl transition text-left">
-                        <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
-                        卡片管理
-                    </button>
-                    <button @click="currentPage = 'ipbans'; showMobileMenu = false; loadIpBans()" :class="currentPage === 'ipbans' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'" class="w-full flex items-center px-4 py-3 rounded-xl transition text-left">
-                        <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 5.636l-12.728 12.728m0-12.728l12.728 12.728M12 3a9 9 0 110 18 9 9 0 010-18z"/></svg>
-                        IP封禁
-                    </button>
-                    <button @click="currentPage = 'comments'; showMobileMenu = false; loadAdminComments()" :class="currentPage === 'comments' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'" class="w-full flex items-center px-4 py-3 rounded-xl transition text-left">
-                        <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z"/></svg>
-                        评论管理
-                    </button>
-                    <button @click="currentPage = 'users'; showMobileMenu = false; loadAdminUsers()" :class="currentPage === 'users' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'" class="w-full flex items-center px-4 py-3 rounded-xl transition text-left">
-                        <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
-                        用户管理
-                    </button>
-                    <button @click="currentPage = 'redemptions'; showMobileMenu = false; loadRedemptions()" :class="currentPage === 'redemptions' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'" class="w-full flex items-center px-4 py-3 rounded-xl transition text-left">
-                        <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V6m0 10v2m8-6a8 8 0 11-16 0 8 8 0 0116 0z"/></svg>
-                        提现记录
-                    </button>
-                    <button @click="currentPage = 'tips'; showMobileMenu = false; loadTips()" :class="currentPage === 'tips' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'" class="w-full flex items-center px-4 py-3 rounded-xl transition text-left">
-                        <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v13m0-13V6a2 2 0 112 2h-2zm0 0V5.5A2.5 2.5 0 109.5 8H12zm-7 4h14M5 12a2 2 0 110-4h14a2 2 0 110 4M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/></svg>
-                        打赏记录
-                    </button>
-                    <button @click="currentPage = 'logs'; showMobileMenu = false; loadLogs()" :class="currentPage === 'logs' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'" class="w-full flex items-center px-4 py-3 rounded-xl transition text-left">
-                        <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                        操作日志
-                    </button>
-                    <button @click="currentPage = 'settings'; showMobileMenu = false; loadSettings()" :class="currentPage === 'settings' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'" class="w-full flex items-center px-4 py-3 rounded-xl transition text-left">
-                        <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                        系统设置
-                    </button>
+                <nav class="admin-nav" aria-label="管理导航">
+                    <template v-for="entry in navItems" :key="entry.id">
+                        <h3 v-if="entry.group">{{ entry.group }}</h3>
+                        <a :href="'#'+entry.id" @click.exact.prevent="navigate(entry.id)"
+                           :aria-current="currentPage===entry.id?'page':null">
+                            <ico :n="entry.icon"></ico>{{ entry.title }}
+                            <span v-if="entry.id==='cards' && stats.pendingCards" class="admin-badge">{{ stats.pendingCards }} 待审</span>
+                        </a>
+                    </template>
                 </nav>
-                <div class="p-4 border-t border-gray-800">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center">
-                            <div class="w-8 h-8 bg-blue-600 rounded-full flex items-center justify-center text-sm font-bold">A</div>
-                            <span class="ml-3 text-sm text-gray-300">管理员</span>
-                        </div>
-                        <button @click="handleLogout" class="text-gray-500 hover:text-red-400 transition" title="退出登录">
-                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-                        </button>
-                    </div>
-                </div>
+                <footer>
+                    <a href="/studio.html?review=archives"><ico n="Archive"></ico>补档申请审核<ico n="ArrowUpRight"></ico></a>
+                    <button @click="handleLogout"><ico n="LogOut"></ico>退出登录</button>
+                </footer>
             </aside>
-
-            <!-- Main Content -->
-            <main class="admin-main flex-1 min-w-0 overflow-auto">
-                <!-- Header -->
-                <header class="admin-header bg-white border-b border-gray-200 px-4 md:px-8 py-4 flex items-center justify-between gap-4 sticky top-0 z-20">
-                    <div class="flex items-center gap-3 min-w-0">
-                        <button @click="showMobileMenu = true" class="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-100 transition">
-                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
-                        </button>
-                        <h2 class="text-lg md:text-xl font-bold text-gray-900 truncate">
-                            {{ {dashboard:'仪表盘',cards:'卡片管理',ipbans:'IP封禁',comments:'评论管理',users:'用户管理',redemptions:'提现记录',tips:'打赏记录',logs:'操作日志',settings:'系统设置'}[currentPage] }}
-                        </h2>
-                    </div>
-                    <div class="flex items-center gap-2">
-                        <button type="button" class="appearance-switch" role="switch" :aria-checked="isDark"
-                                aria-label="夜间模式" :title="isDark ? '切换到日间模式' : '切换到夜间模式'" @click="toggleTheme">
-                            <svg v-if="!isDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M20.5 13.1A8.5 8.5 0 0110.9 3.5 8.5 8.5 0 1020.5 13.1Z" stroke-linecap="round" stroke-linejoin="round"></path></svg>
-                            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="3.5"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" stroke-linecap="round"></path></svg>
-                        </button>
-                        <a href="/?review=archives" class="text-sm text-blue-600 whitespace-nowrap">补档申请审核</a>
-                        <a href="/" class="text-sm text-blue-600 hover:text-blue-800 transition whitespace-nowrap">查看前台 →</a>
-                    </div>
+            <main class="admin-main" ref="main" :inert="showMobileMenu">
+                <header class="admin-header">
+                    <button ref="menuOpen" class="icon-button mobile-only" @click="openNav()" aria-label="打开导航"
+                            aria-controls="admin-nav" :aria-expanded="showMobileMenu"><ico n="Menu"></ico></button>
+                    <h1 ref="pageTitle" tabindex="-1">{{ currentTitle }}</h1>
+                    <button v-if="!embeddedTheme" type="button" class="icon-button" @click="toggleTheme"
+                            :aria-label="isDark?'切换到日间模式':'切换到夜间模式'" :title="isDark?'切换到日间模式':'切换到夜间模式'">
+                        <ico :n="isDark?'Sun':'Moon'"></ico>
+                    </button>
+                    <a href="/?v=5" class="back-link"><ico n="ArrowLeft"></ico>返回广场</a>
                 </header>
-
-                <div class="admin-content p-4 md:p-8">
-                    <!-- Dashboard -->
-                    <div v-if="currentPage === 'dashboard'">
-                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-                            <div class="admin-stat-card bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-                                <div class="flex items-center justify-between">
-                                    <div>
-                                        <p class="text-sm text-gray-500">总卡片数</p>
-                                        <p class="text-3xl font-bold text-gray-900 mt-1">{{ stats.totalCards || 0 }}</p>
-                                    </div>
-                                    <div class="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center">
-                                        <svg class="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
-                                    </div>
-                                </div>
-                                <p class="text-xs text-green-600 mt-2">近7天 +{{ stats.recentCards || 0 }}</p>
+                <div class="admin-content" :class="'admin-page-'+currentPage">
+                    <div v-if="currentPage==='dashboard'" class="admin-dashboard">
+                        <div class="admin-queue">
+                            <div>
+                                <ico n="Inbox"></ico>
+                                <h2>待审核卡片</h2>
+                                <strong>{{ stats.pendingCards ?? '—' }}</strong>
                             </div>
-                            <div class="admin-stat-card bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-                                <div class="flex items-center justify-between">
-                                    <div>
-                                        <p class="text-sm text-gray-500">总评论数</p>
-                                        <p class="text-3xl font-bold text-gray-900 mt-1">{{ stats.totalComments || 0 }}</p>
-                                    </div>
-                                    <div class="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center">
-                                        <svg class="w-6 h-6 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z"/></svg>
-                                    </div>
-                                </div>
-                                <p class="text-xs text-green-600 mt-2">近7天 +{{ stats.recentComments || 0 }}</p>
-                            </div>
-                            <div class="admin-stat-card bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-                                <div class="flex items-center justify-between">
-                                    <div>
-                                        <p class="text-sm text-gray-500">注册用户</p>
-                                        <p class="text-3xl font-bold text-gray-900 mt-1">{{ stats.totalUsers || 0 }}</p>
-                                    </div>
-                                    <div class="w-12 h-12 bg-indigo-100 rounded-xl flex items-center justify-center">
-                                        <svg class="w-6 h-6 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
-                                    </div>
-                                </div>
-                                <p class="text-xs text-green-600 mt-2">今日 +{{ stats.todayNewUsers || 0 }}</p>
-                            </div>
-                            <div class="admin-stat-card bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-                                <div class="flex items-center justify-between">
-                                    <div>
-                                        <p class="text-sm text-gray-500">总访问量</p>
-                                        <p class="text-3xl font-bold text-gray-900 mt-1">{{ stats.totalVisits || 0 }}</p>
-                                    </div>
-                                    <div class="w-12 h-12 bg-cyan-100 rounded-xl flex items-center justify-center">
-                                        <svg class="w-6 h-6 text-cyan-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-                                    </div>
-                                </div>
+                            <button class="admin-primary" @click="openPending">查看待审<ico n="ArrowRight"></ico></button>
+                            <a href="/studio.html?review=archives">补档申请审核<ico n="ArrowUpRight"></ico></a>
+                        </div>
+                        <div class="admin-overview">
+                            <div v-for="item in overview" :key="item.key" :class="{warn:item.alert}">
+                                <div><ico :n="item.icon"></ico>{{ item.label }}</div>
+                                <strong>{{ stats[item.key]?.toLocaleString() ?? '—' }}</strong>
+                                <small v-if="item.extra && stats[item.extra] != null">{{ item.period }}新增 {{ stats[item.extra].toLocaleString() }}</small>
+                                <small v-else-if="item.alert">登录失败次数较多，请检查日志</small>
                             </div>
                         </div>
-
-                        <!-- Second Row: More Stats -->
-                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-                            <div class="admin-stat-card bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-                                <div class="flex items-center justify-between">
-                                    <div>
-                                        <p class="text-sm text-gray-500">总下载量</p>
-                                        <p class="text-3xl font-bold text-gray-900 mt-1">{{ stats.totalDownloads || 0 }}</p>
+                        <div class="admin-insights">
+                            <section class="admin-chart">
+                                <header><h2>近 7 日活动</h2><button class="icon-button" @click="loadDashboard" aria-label="刷新统计" title="刷新统计"><ico n="RefreshCw"></ico></button></header>
+                                <div v-if="chartData.length">
+                                    <div class="chart-key">
+                                        <button v-for="(label,key) in series" :key="key" @click="seriesFilter=seriesFilter===key?'':key"
+                                                :aria-pressed="seriesFilter===key" :class="key">
+                                            <i></i>{{ label }}
+                                        </button>
                                     </div>
-                                    <div class="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center">
-                                        <svg class="w-6 h-6 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                                    <div class="chart-bars" role="group" aria-label="选择日期查看当日统计">
+                                        <button v-for="(day,i) in chartData" :key="day.date" :aria-pressed="chartIndex===i"
+                                                :aria-label="day.date+'，上传 '+day.uploads+'，评论 '+day.comments+'，下载 '+day.downloads+'，访问 '+day.visits"
+                                                @click="chartIndex=i" @mouseenter="chartIndex=i" @focus="chartIndex=i">
+                                            <span>
+                                                <i v-for="key in chartKeys" :key="key" :class="key"
+                                                   :style="{height: day[key] ? Math.max(3,day[key]/chartMax*100)+'%' : 0}"></i>
+                                            </span>
+                                            {{ day.label }}
+                                        </button>
                                     </div>
+                                    <dl class="chart-summary" :aria-label="chartData[chartIndex].date+' 的活动统计'">
+                                        <div v-for="(label,key) in series" :key="key" :class="key">
+                                            <dt>{{ label }}</dt><dd>{{ chartData[chartIndex][key].toLocaleString() }}</dd>
+                                        </div>
+                                    </dl>
                                 </div>
-                            </div>
-                            <div class="admin-stat-card bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-                                <div class="flex items-center justify-between">
-                                    <div>
-                                        <p class="text-sm text-gray-500">总点赞数</p>
-                                        <p class="text-3xl font-bold text-gray-900 mt-1">{{ stats.totalLikes || 0 }}</p>
-                                    </div>
-                                    <div class="w-12 h-12 bg-pink-100 rounded-xl flex items-center justify-center">
-                                        <svg class="w-6 h-6 text-pink-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="admin-stat-card bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-                                <div class="flex items-center justify-between">
-                                    <div>
-                                        <p class="text-sm text-gray-500">今日新卡片</p>
-                                        <p class="text-3xl font-bold text-gray-900 mt-1">{{ stats.todayNewCards || 0 }}</p>
-                                    </div>
-                                    <div class="w-12 h-12 bg-yellow-100 rounded-xl flex items-center justify-center">
-                                        <svg class="w-6 h-6 text-yellow-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="admin-stat-card bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-                                <div class="flex items-center justify-between">
-                                    <div>
-                                        <p class="text-sm text-gray-500">24h失败登录</p>
-                                        <p class="text-3xl font-bold" :class="(stats.loginAttempts || 0) > 10 ? 'text-red-600' : 'text-gray-900'">{{ stats.loginAttempts || 0 }}</p>
-                                    </div>
-                                    <div class="w-12 h-12 bg-red-100 rounded-xl flex items-center justify-center">
-                                        <svg class="w-6 h-6 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
-                                    </div>
-                                </div>
-                                <p v-if="(stats.loginAttempts || 0) > 10" class="text-xs text-red-600 mt-2">⚠ 疑似暴力破解攻击</p>
-                            </div>
-                        </div>
-
-                        <!-- 7-Day Activity Chart -->
-                        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 mb-8">
-                            <h3 class="text-lg font-bold text-gray-900 mb-4">近7日活动趋势</h3>
-                            <div class="flex items-center gap-4 mb-4 text-xs">
-                                <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-blue-500 inline-block"></span> 上传</span>
-                                <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-green-500 inline-block"></span> 评论</span>
-                                <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-purple-500 inline-block"></span> 下载</span>
-                                <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-cyan-500 inline-block"></span> 访问</span>
-                            </div>
-                            <div class="h-48 flex items-end gap-1" v-if="chartData.length > 0">
-                                <div v-for="day in chartData" :key="day.date" class="flex-1 flex flex-col items-center gap-1">
-                                    <div class="w-full flex gap-0.5 items-end justify-center" style="height: 140px;">
-                                        <div class="flex-1 bg-blue-500 rounded-t transition-all" :style="{ height: day.uploads / chartMax * 140 + 'px', minHeight: day.uploads > 0 ? '4px' : '0' }" :title="'上传: ' + day.uploads"></div>
-                                        <div class="flex-1 bg-green-500 rounded-t transition-all" :style="{ height: day.comments / chartMax * 140 + 'px', minHeight: day.comments > 0 ? '4px' : '0' }" :title="'评论: ' + day.comments"></div>
-                                        <div class="flex-1 bg-purple-500 rounded-t transition-all" :style="{ height: day.downloads / chartMax * 140 + 'px', minHeight: day.downloads > 0 ? '4px' : '0' }" :title="'下载: ' + day.downloads"></div>
-                                        <div class="flex-1 bg-cyan-500 rounded-t transition-all" :style="{ height: day.visits / chartMax * 140 + 'px', minHeight: day.visits > 0 ? '4px' : '0' }" :title="'访问: ' + day.visits"></div>
-                                    </div>
-                                    <span class="text-[10px] text-gray-400 mt-1">{{ day.label }}</span>
-                                </div>
-                            </div>
-                            <div v-else class="h-48 flex items-center justify-center text-gray-400 text-sm">暂无活动数据</div>
-                        </div>
-
-                        <!-- Top Cards -->
-                        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-                            <h3 class="text-lg font-bold text-gray-900 mb-4">下载排行 Top 10</h3>
-                            <div class="space-y-3">
-                                <div v-for="(card, index) in (stats.topCards || [])" :key="card.id" class="flex items-center justify-between py-2 px-3 rounded-xl hover:bg-gray-50">
-                                    <div class="flex items-center">
-                                        <span class="w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold" :class="index < 3 ? 'bg-yellow-100 text-yellow-700' : 'bg-gray-100 text-gray-600'">{{ index + 1 }}</span>
-                                        <span class="ml-3 text-gray-900">{{ card.name }}</span>
-                                    </div>
-                                    <span class="text-sm text-gray-500">{{ card.downloads_count }} 次下载</span>
-                                </div>
-                                <div v-if="!stats.topCards?.length" class="text-center text-gray-400 py-8">暂无数据</div>
-                            </div>
+                                <p v-else class="admin-empty">暂无活动数据</p>
+                            </section>
+                            <section class="admin-ranking">
+                                <header><h2>下载排行</h2><span>累计下载</span></header>
+                                <ol>
+                                    <li v-for="(card,index) in stats.topCards" :key="card.id">
+                                        <span>{{ index+1 }}</span><button @click="findCard(card.name)" :title="card.name">{{ card.name }}</button>
+                                        <strong>{{ card.downloads_count.toLocaleString() }}</strong>
+                                    </li>
+                                </ol>
+                                <p v-if="!stats.topCards?.length" class="admin-empty">暂无排行</p>
+                            </section>
                         </div>
                     </div>
 
                     <!-- Cards Management -->
                     <div v-if="currentPage === 'cards'">
                         <div class="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:gap-4">
-                            <input v-model="cardSearch" @input="loadAdminCards()" type="text" placeholder="搜索卡片名称..."
+                            <input v-model="cardSearch" @input="cardPage=1; loadAdminCards()" type="search" aria-label="搜索卡片" placeholder="搜索卡名、作者或简介"
                                 class="px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none w-full md:w-64">
-                            <select v-model="cardStatusFilter" @change="cardPage = 1; loadAdminCards()" class="px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none w-full md:w-44">
+                            <select aria-label="审核状态" v-model="cardStatusFilter" @change="cardPage = 1; loadAdminCards()" class="px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none w-full md:w-44">
                                 <option value="">全部状态</option>
                                 <option value="pending">待审核</option>
                                 <option value="approved">已通过</option>
-                                <option value="rejected">已拒绝</option>
+                                <option value="rejected">已退回</option>
                                 <option value="unreviewed">无收益</option>
                             </select>
                             <span class="text-sm text-gray-500">共 {{ cardData.total || 0 }} 张卡片</span>
                         </div>
-                        <div class="md:hidden space-y-4">
+                        <div class="compact-list">
                             <div v-for="card in cardData.cards" :key="'mobile-card-' + card.id" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 space-y-3">
                                 <div class="flex flex-col gap-3">
                                     <div>
-                                        <p class="text-base font-semibold text-gray-900 break-all">{{ card.name }}</p>
+                                        <button class="inspect-link" @click="inspectCard(card)">{{ card.name }}</button>
+                                        <p class="text-xs text-gray-500 mt-1">IP　{{card.uploader_ip_address || '未记录'}}</p>
                                         <p class="text-xs text-gray-400 mt-1">{{ formatDate(card.created_at) }}</p>
                                         <p class="text-xs text-gray-500 mt-1">上传者：{{ card.uploader_username || (card.uploader_user_id ? '用户#' + card.uploader_user_id : '-') }}</p>
-                                        <p class="text-xs mt-1" :class="card.review_status === 'pending' ? 'text-amber-600' : (card.review_status === 'rejected' ? 'text-red-600' : 'text-green-600')">{{ getReviewStatusLabel(card.review_status) }}</p>
+                                        <p class="text-xs mt-1" :class="awaitsReview(card) ? 'text-amber-600' : (card.review_status === 'rejected' ? 'text-red-600' : 'text-green-600')">{{ card.pending_revision ? '新版待审' : getReviewStatusLabel(card.review_status) }}</p>
                                     </div>
                                     <div class="flex flex-wrap gap-2">
-                                        <button v-if="card.review_status === 'pending'" @click="reviewAdminCard(card, 'approved')" class="px-3 py-1.5 rounded-xl bg-green-50 text-green-600 text-sm font-medium">通过</button>
-                                        <button v-if="card.review_status === 'pending' && card.uploader_user_id" @click="reviewAdminCard(card, 'approved', true)" class="px-3 py-1.5 rounded-xl bg-green-50 text-green-600 text-sm font-medium">留言通过</button>
-                                        <button v-if="card.review_status === 'pending'" @click="reviewAdminCard(card, 'rejected')" class="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-600 text-sm font-medium">拒绝</button>
+                                        <button v-if="awaitsReview(card)" @click="reviewAdminCard(card, 'approved')" class="px-3 py-1.5 rounded-xl bg-green-50 text-green-600 text-sm font-medium">通过</button>
+                                        <button v-if="awaitsReview(card) && card.uploader_user_id" @click="reviewAdminCard(card, 'approved', true)" class="px-3 py-1.5 rounded-xl bg-green-50 text-green-600 text-sm font-medium">留言通过</button>
+                                        <button v-if="awaitsReview(card)" @click="reviewAdminCard(card, 'rejected')" class="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-600 text-sm font-medium">退回</button>
                                         <button @click="downloadAdminCard(card)" class="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-600 text-sm font-medium">下载</button>
                                         <button @click="deleteAdminCard(card)" class="px-3 py-1.5 rounded-xl bg-red-50 text-red-600 text-sm font-medium">删除</button>
                                     </div>
                                 </div>
-                                <p class="text-sm text-gray-500 leading-relaxed">{{ card.description || '暂无描述' }}</p>
+                                <p class="text-sm text-gray-500 leading-relaxed preview-copy">{{ card.description || '暂无描述' }}</p>
                                 <div class="flex items-center justify-between rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600">
                                     <span>下载次数</span>
                                     <span class="font-semibold text-gray-900">{{ card.downloads_count }}</span>
@@ -341,16 +206,16 @@
                                     </select>
                                 </div>
                             </div>
-                            <div v-if="!cardData.cards?.length" class="text-center text-gray-400 py-12">暂无卡片</div>
+                            <div v-if="!cardData.cards?.length" class="admin-empty text-center text-gray-400 py-12">暂无卡片</div>
                         </div>
-                        <div class="hidden md:block bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                        <div class="desktop-list bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
                             <div class="overflow-x-auto">
                             <table class="w-full min-w-[760px]">
                                 <thead class="bg-gray-50">
                                     <tr>
                                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">名称</th>
                                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">上传者</th>
-                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">描述</th>
+
                                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">状态</th>
                                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">分区</th>
                                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">下载</th>
@@ -361,11 +226,13 @@
                                 </thead>
                                 <tbody class="divide-y divide-gray-100">
                                     <tr v-for="card in cardData.cards" :key="card.id" class="hover:bg-gray-50">
-                                        <td class="px-6 py-4 text-sm font-medium text-gray-900 max-w-[200px] truncate">{{ card.name }}</td>
+                                        <td class="card-summary"><button class="inspect-link" @click="inspectCard(card)">
+                                            <b>{{ card.name }}</b><span class="preview-copy">{{ card.description || '暂无描述' }}</span>
+                                        </button></td>
                                         <td class="px-6 py-4 text-sm text-gray-700 whitespace-nowrap">{{ card.uploader_username || (card.uploader_user_id ? '用户#' + card.uploader_user_id : '-') }}</td>
-                                        <td class="px-6 py-4 text-sm text-gray-500 max-w-[300px] truncate">{{ card.description }}</td>
+
                                         <td class="px-6 py-4 text-sm">
-                                            <span class="px-2 py-1 rounded-full text-xs font-medium" :class="card.review_status === 'pending' ? 'bg-amber-100 text-amber-700' : (card.review_status === 'rejected' ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700')">{{ getReviewStatusLabel(card.review_status) }}</span>
+                                            <span class="px-2 py-1 rounded-full text-xs font-medium" :class="awaitsReview(card) ? 'bg-amber-100 text-amber-700' : (card.review_status === 'rejected' ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700')">{{ card.pending_revision ? '新版待审' : getReviewStatusLabel(card.review_status) }}</span>
                                         </td>
                                         <td class="px-6 py-4 text-sm">
                                             <select :value="card.audience" @change="setAdminCardAudience(card, $event.target.value)" class="audience-select px-2 py-1 border border-gray-200 rounded-lg text-sm bg-white" aria-label="分区">
@@ -376,9 +243,9 @@
                                         <td class="px-6 py-4 text-xs text-gray-500 font-mono">{{ card.uploader_ip_address || '-' }}</td>
                                         <td class="px-6 py-4 text-sm text-gray-500">{{ formatDate(card.created_at) }}</td>
                                         <td class="px-6 py-4 text-right whitespace-nowrap">
-                                            <button v-if="card.review_status === 'pending'" @click="reviewAdminCard(card, 'approved')" class="text-green-600 hover:text-green-800 text-sm font-medium mr-3">通过</button>
-                                            <button v-if="card.review_status === 'pending' && card.uploader_user_id" @click="reviewAdminCard(card, 'approved', true)" class="text-green-600 hover:text-green-800 text-sm font-medium mr-3">留言通过</button>
-                                            <button v-if="card.review_status === 'pending'" @click="reviewAdminCard(card, 'rejected')" class="text-amber-600 hover:text-amber-800 text-sm font-medium mr-3">拒绝</button>
+                                            <button v-if="awaitsReview(card)" @click="reviewAdminCard(card, 'approved')" class="text-green-600 hover:text-green-800 text-sm font-medium mr-3">通过</button>
+                                            <button v-if="awaitsReview(card) && card.uploader_user_id" @click="reviewAdminCard(card, 'approved', true)" class="text-green-600 hover:text-green-800 text-sm font-medium mr-3">留言通过</button>
+                                            <button v-if="awaitsReview(card)" @click="reviewAdminCard(card, 'rejected')" class="text-amber-600 hover:text-amber-800 text-sm font-medium mr-3">退回</button>
                                             <button @click="downloadAdminCard(card)" class="text-blue-600 hover:text-blue-800 text-sm font-medium mr-3">下载</button>
                                             <button @click="deleteAdminCard(card)" class="text-red-600 hover:text-red-800 text-sm font-medium">删除</button>
                                         </td>
@@ -386,10 +253,10 @@
                                 </tbody>
                             </table>
                             </div>
-                            <div v-if="!cardData.cards?.length" class="text-center text-gray-400 py-12">暂无卡片</div>
+                            <div v-if="!cardData.cards?.length" class="admin-empty text-center text-gray-400 py-12">暂无卡片</div>
                         </div>
                         <!-- Pagination -->
-                        <div v-if="cardData.totalPages > 1" class="flex items-center justify-center gap-2 mt-6">
+                        <div v-if="cardData.totalPages > 1" class="admin-pagination flex items-center justify-center gap-2 mt-6">
                             <button @click="cardPage--; loadAdminCards()" :disabled="cardPage <= 1" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">上一页</button>
                             <span class="text-sm text-gray-500">{{ cardPage }} / {{ cardData.totalPages }}</span>
                             <button @click="cardPage++; loadAdminCards()" :disabled="cardPage >= cardData.totalPages" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">下一页</button>
@@ -399,15 +266,15 @@
                     <div v-if="currentPage === 'ipbans'">
                         <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 mb-6">
                             <div class="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3">
-                                <input v-model="ipBanForm.ip_pattern" type="text" placeholder="IP 或 IPv4 CIDR，例如 203.0.113.7 或 203.0.113.0/24"
+                                <input aria-label="封禁的 IP 或 IPv4 网段" v-model="ipBanForm.ip_pattern" type="text" placeholder="IP 或 IPv4 CIDR，例如 203.0.113.7 或 203.0.113.0/24"
                                     class="px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
-                                <input v-model="ipBanForm.reason" type="text" placeholder="封禁原因"
+                                <input aria-label="封禁原因" v-model="ipBanForm.reason" type="text" placeholder="封禁原因"
                                     class="px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                 <button @click="createIpBan" :disabled="ipBanSaving" class="bg-red-600 text-white px-5 py-2 rounded-xl hover:bg-red-700 transition disabled:opacity-60">
                                     {{ ipBanSaving ? '封禁中...' : '封禁' }}
                                 </button>
                             </div>
-                            <p class="text-xs text-gray-500 mt-3">当前识别到的管理员真实 IP：<span class="font-mono">{{ ipBanData.current_ip || '-' }}</span></p>
+                            <p class="text-xs text-gray-500 mt-3">当前管理员 IP　<span class="font-mono">{{ ipBanData.current_ip || '-' }}</span></p>
                         </div>
                         <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
                             <div class="overflow-x-auto">
@@ -423,20 +290,20 @@
                                     </thead>
                                     <tbody class="divide-y divide-gray-100">
                                         <tr v-for="ban in ipBanData.bans" :key="ban.id" class="hover:bg-gray-50">
-                                            <td class="px-6 py-4 text-sm font-mono text-gray-900">{{ ban.ip_pattern }}</td>
-                                            <td class="px-6 py-4 text-sm text-gray-500">{{ ban.reason || '-' }}</td>
-                                            <td class="px-6 py-4 text-sm">
+                                            <td data-label="IP / 网段" class="px-6 py-4 text-sm font-mono text-gray-900">{{ ban.ip_pattern }}</td>
+                                            <td data-label="原因" class="px-6 py-4 text-sm text-gray-500">{{ ban.reason || '-' }}</td>
+                                            <td data-label="状态" class="px-6 py-4 text-sm">
                                                 <span class="px-2 py-1 rounded-full text-xs font-medium" :class="ban.is_active ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-500'">{{ ban.is_active ? '生效中' : '已解除' }}</span>
                                             </td>
-                                            <td class="px-6 py-4 text-sm text-gray-500">{{ formatDate(ban.created_at) }}</td>
-                                            <td class="px-6 py-4 text-right">
+                                            <td data-label="创建时间" class="px-6 py-4 text-sm text-gray-500">{{ formatDate(ban.created_at) }}</td>
+                                            <td data-label="操作" class="px-6 py-4 text-right">
                                                 <button v-if="ban.is_active" @click="removeIpBan(ban)" class="text-blue-600 hover:text-blue-800 text-sm font-medium">解除</button>
                                             </td>
                                         </tr>
                                     </tbody>
                                 </table>
                             </div>
-                            <div v-if="!ipBanData.bans?.length" class="text-center text-gray-400 py-12">暂无封禁记录</div>
+                            <div v-if="!ipBanData.bans?.length" class="admin-empty text-center text-gray-400 py-12">暂无封禁记录</div>
                         </div>
                     </div>
 
@@ -445,7 +312,7 @@
                         <div class="mb-4">
                             <span class="text-sm text-gray-500">共 {{ commentData.total || 0 }} 条评论</span>
                         </div>
-                        <div class="md:hidden space-y-4">
+                        <div class="compact-list">
                             <div v-for="comment in commentData.comments" :key="'mobile-comment-' + comment.id" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 space-y-3">
                                 <div class="flex items-start justify-between gap-3">
                                     <div>
@@ -456,9 +323,9 @@
                                 </div>
                                 <p class="text-sm text-gray-600 leading-relaxed whitespace-pre-wrap">{{ comment.content }}</p>
                             </div>
-                            <div v-if="!commentData.comments?.length" class="text-center text-gray-400 py-12">暂无评论</div>
+                            <div v-if="!commentData.comments?.length" class="admin-empty text-center text-gray-400 py-12">暂无评论</div>
                         </div>
-                        <div class="hidden md:block bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                        <div class="desktop-list bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
                             <div class="overflow-x-auto">
                             <table class="w-full min-w-[820px]">
                                 <thead class="bg-gray-50">
@@ -474,7 +341,7 @@
                                     <tr v-for="comment in commentData.comments" :key="comment.id" class="hover:bg-gray-50">
                                         <td class="px-6 py-4 text-sm text-blue-600 max-w-[150px] truncate">{{ comment.card_name || '已删除' }}</td>
                                         <td class="px-6 py-4 text-sm text-gray-500">{{ comment.nickname }}</td>
-                                        <td class="px-6 py-4 text-sm text-gray-900 max-w-[400px] truncate">{{ comment.content }}</td>
+                                        <td class="max-w-[400px]"><button class="inspect-link preview-copy" @click="inspect(comment.nickname || '评论',comment.content)">{{ comment.content }}</button></td>
                                         <td class="px-6 py-4 text-sm text-gray-500">{{ formatDate(comment.created_at) }}</td>
                                         <td class="px-6 py-4 text-right">
                                             <button @click="deleteAdminComment(comment)" class="text-red-600 hover:text-red-800 text-sm font-medium">删除</button>
@@ -483,9 +350,9 @@
                                 </tbody>
                             </table>
                             </div>
-                            <div v-if="!commentData.comments?.length" class="text-center text-gray-400 py-12">暂无评论</div>
+                            <div v-if="!commentData.comments?.length" class="admin-empty text-center text-gray-400 py-12">暂无评论</div>
                         </div>
-                        <div v-if="commentData.totalPages > 1" class="flex items-center justify-center gap-2 mt-6">
+                        <div v-if="commentData.totalPages > 1" class="admin-pagination flex items-center justify-center gap-2 mt-6">
                             <button @click="commentPage--; loadAdminComments()" :disabled="commentPage <= 1" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">上一页</button>
                             <span class="text-sm text-gray-500">{{ commentPage }} / {{ commentData.totalPages }}</span>
                             <button @click="commentPage++; loadAdminComments()" :disabled="commentPage >= commentData.totalPages" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">下一页</button>
@@ -498,15 +365,16 @@
                             <div>
                                 <span class="text-sm text-gray-500">共 {{ userData.total || 0 }} 位注册用户</span>
                             </div>
-                            <input v-model="userSearch" @input="userPage = 1; loadAdminUsers()" placeholder="搜索用户名..." class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-full md:w-64" />
+                            <input v-model="userSearch" type="search" aria-label="搜索用户名" @input="userPage = 1; loadAdminUsers()" placeholder="搜索用户名" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-full md:w-64" />
                         </div>
-                        <div class="md:hidden space-y-4">
+                        <div class="compact-list">
                             <div v-for="user in userData.users" :key="'mobile-' + user.id" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 space-y-4">
                                 <div class="flex items-start justify-between gap-3">
                                     <div>
                                         <p class="text-base font-semibold text-gray-900">{{ user.username }}</p>
                                         <p class="text-xs text-gray-400 mt-1">ID {{ user.id }}</p>
-                                        <p class="text-xs text-gray-500 mt-1 break-all">{{ user.email || '未绑定邮箱' }}</p>
+                                        <p class="text-xs text-gray-500 mt-1 break-all">{{ user.email || '未绑定邮箱' }} · {{user.email_verified?'已验证':'未验证'}}</p>
+                                        <p class="text-xs text-gray-500 mt-1">已提现 {{ formatCookieAmount(user.newapi_redeemed_cookies) }} 🍪</p>
                                         <p class="text-xs text-gray-500 mt-1 break-all">STA1N API ID：{{ user.newapi_user_id || '未绑定' }}</p>
                                     </div>
                                     <div class="flex flex-col items-end gap-2">
@@ -529,7 +397,7 @@
                                 </div>
                                 <div class="rounded-2xl border border-gray-200 p-3 space-y-3">
                                     <div class="flex items-center gap-2">
-                                        <input v-model.number="userDraft(user).download_credits" type="number" min="0" class="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                                        <input aria-label="下载次数" v-model.number="userDraft(user).download_credits" type="number" min="0" class="flex-1 px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                                         <button @click="saveUserCredits(user)" :disabled="userDraft(user).saving" class="px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium disabled:opacity-50">{{ userDraft(user).saving ? '保存中...' : '保存次数' }}</button>
                                     </div>
                                 </div>
@@ -540,9 +408,9 @@
                                     {{ userDraft(user).moderating ? '处理中...' : (user.is_moderator ? '取消前台审核员' : '设为前台审核员') }}
                                 </button>
                             </div>
-                            <div v-if="!userData.users?.length" class="text-center text-gray-400 py-12">暂无用户</div>
+                            <div v-if="!userData.users?.length" class="admin-empty text-center text-gray-400 py-12">暂无用户</div>
                         </div>
-                        <div class="hidden md:block bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                        <div class="desktop-list bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
                             <div class="overflow-x-auto">
                             <table class="w-full min-w-[1020px]">
                                 <thead class="bg-gray-50">
@@ -590,7 +458,7 @@
                                         </td>
                                         <td class="px-6 py-4 text-sm text-gray-900">
                                             <div class="flex items-center gap-2 w-44">
-                                                <input v-model.number="userDraft(user).download_credits" type="number" min="0" class="w-24 px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                                                <input aria-label="下载次数" v-model.number="userDraft(user).download_credits" type="number" min="0" class="w-24 px-3 py-2 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                                                 <button @click="saveUserCredits(user)" :disabled="userDraft(user).saving" class="px-3 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium disabled:opacity-50 whitespace-nowrap">{{ userDraft(user).saving ? '保存中...' : '保存' }}</button>
                                             </div>
                                         </td>
@@ -600,9 +468,9 @@
                                 </tbody>
                             </table>
                             </div>
-                            <div v-if="!userData.users?.length" class="text-center text-gray-400 py-12">暂无用户</div>
+                            <div v-if="!userData.users?.length" class="admin-empty text-center text-gray-400 py-12">暂无用户</div>
                         </div>
-                        <div v-if="userData.totalPages > 1" class="flex items-center justify-center gap-2 mt-6">
+                        <div v-if="userData.totalPages > 1" class="admin-pagination flex items-center justify-center gap-2 mt-6">
                             <button @click="userPage--; loadAdminUsers()" :disabled="userPage <= 1" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">上一页</button>
                             <span class="text-sm text-gray-500">{{ userPage }} / {{ userData.totalPages }}</span>
                             <button @click="userPage++; loadAdminUsers()" :disabled="userPage >= userData.totalPages" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">下一页</button>
@@ -617,11 +485,11 @@
                             </div>
                             <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
                                 <div class="relative">
-                                    <input v-model.trim="redemptionSearch" @keyup.enter="redemptionPage = 1; loadRedemptions()" type="search" placeholder="搜用户ID、用户名、STA1N API ID"
+                                    <input aria-label="搜索提现记录" v-model.trim="redemptionSearch" @keyup.enter="redemptionPage = 1; loadRedemptions()" type="search" placeholder="搜用户ID、用户名、STA1N API ID"
                                         class="w-full sm:w-72 pl-9 pr-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
-                                    <svg class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.35-5.65a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                                    <ico n="Search" class="admin-search-icon"></ico>
                                 </div>
-                                <select v-model="redemptionStatusFilter" @change="redemptionPage = 1; loadRedemptions()" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                <select aria-label="提现状态" v-model="redemptionStatusFilter" @change="redemptionPage = 1; loadRedemptions()" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
                                     <option value="">全部状态</option>
                                     <option value="success">成功</option>
                                     <option value="pending">处理中</option>
@@ -632,7 +500,7 @@
                             </div>
                         </div>
 
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                        <div class="finance-overview">
                             <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4">
                                 <p class="text-xs text-gray-400">成功提现</p>
                                 <p class="mt-1 text-2xl font-bold text-gray-900">{{ redemptionData.summary?.success_count || 0 }}</p>
@@ -647,7 +515,7 @@
                             </div>
                         </div>
 
-                        <div class="md:hidden space-y-4">
+                        <div class="compact-list">
                             <div v-for="item in redemptionData.redemptions" :key="'mobile-redemption-' + item.id" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 space-y-4">
                                 <div class="flex items-start justify-between gap-3">
                                     <div>
@@ -675,10 +543,10 @@
                                     <p v-if="item.error" class="text-red-600 break-all">失败原因：{{ item.error }}</p>
                                 </div>
                             </div>
-                            <div v-if="!redemptionData.redemptions?.length" class="text-center text-gray-400 py-12">暂无提现记录</div>
+                            <div v-if="!redemptionData.redemptions?.length" class="admin-empty text-center text-gray-400 py-12">暂无提现记录</div>
                         </div>
 
-                        <div class="hidden md:block bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                        <div class="desktop-list bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
                             <div class="overflow-x-auto">
                                 <table class="w-full min-w-[940px]">
                                     <thead class="bg-gray-50">
@@ -717,10 +585,10 @@
                                     </tbody>
                                 </table>
                             </div>
-                            <div v-if="!redemptionData.redemptions?.length" class="text-center text-gray-400 py-12">暂无提现记录</div>
+                            <div v-if="!redemptionData.redemptions?.length" class="admin-empty text-center text-gray-400 py-12">暂无提现记录</div>
                         </div>
 
-                        <div v-if="redemptionData.totalPages > 1" class="flex items-center justify-center gap-2 mt-6">
+                        <div v-if="redemptionData.totalPages > 1" class="admin-pagination flex items-center justify-center gap-2 mt-6">
                             <button @click="redemptionPage--; loadRedemptions()" :disabled="redemptionPage <= 1" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">上一页</button>
                             <span class="text-sm text-gray-500">{{ redemptionPage }} / {{ redemptionData.totalPages }}</span>
                             <button @click="redemptionPage++; loadRedemptions()" :disabled="redemptionPage >= redemptionData.totalPages" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">下一页</button>
@@ -732,7 +600,7 @@
                     <div v-if="currentPage === 'tips'">
                         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4">
                             <div class="text-sm text-gray-500">共 {{ tipData.total || 0 }} 条打赏记录</div>
-                            <select v-model="tipStatusFilter" @change="tipPage = 1; loadTips()" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <select aria-label="打赏状态" v-model="tipStatusFilter" @change="tipPage = 1; loadTips()" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
                                 <option value="">全部状态</option>
                                 <option value="success">成功</option>
                                 <option value="failed">失败</option>
@@ -740,7 +608,7 @@
                             </select>
                         </div>
 
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                        <div class="finance-overview">
                             <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4">
                                 <p class="text-xs text-gray-400">成功打赏</p>
                                 <p class="mt-1 text-2xl font-bold text-gray-900">{{ tipData.summary?.success_count || 0 }}</p>
@@ -770,24 +638,24 @@
                                     </thead>
                                     <tbody class="divide-y divide-gray-100">
                                         <tr v-for="tip in tipData.tips" :key="tip.id" class="hover:bg-gray-50">
-                                            <td class="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">{{ formatDate(tip.created_at) }}</td>
-                                            <td class="px-4 py-3 text-sm text-gray-900">
+                                            <td data-label="时间" class="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">{{ formatDate(tip.created_at) }}</td>
+                                            <td data-label="打赏人" class="px-4 py-3 text-sm text-gray-900">
                                                 <div class="font-medium whitespace-nowrap">{{ tip.tipper_name || '已注销用户' }}</div>
                                                 <div class="text-xs text-gray-400 font-mono mt-1">ID {{ tip.tipper_id }}</div>
                                             </td>
-                                            <td class="px-4 py-3 text-sm text-gray-900">
+                                            <td data-label="作者" class="px-4 py-3 text-sm text-gray-900">
                                                 <div class="font-medium whitespace-nowrap">{{ tip.author_name || '已注销用户' }}</div>
                                                 <div class="text-xs text-gray-400 font-mono mt-1">ID {{ tip.author_id }}</div>
                                             </td>
-                                            <td class="px-4 py-3 text-sm text-amber-700 font-semibold whitespace-nowrap">
+                                            <td data-label="数量" class="px-4 py-3 text-sm text-amber-700 font-semibold whitespace-nowrap">
                                                 {{ formatCookieAmount(tip.cookies) }}🍪
                                                 <div v-if="tip.message" class="text-xs font-normal text-gray-500 mt-1">留言「{{ tip.message }}」</div>
                                             </td>
-                                            <td class="px-4 py-3 text-xs text-gray-600">
+                                            <td data-label="扣款账号" class="px-4 py-3 text-xs text-gray-600">
                                                 <div class="font-mono">STA1N ID {{ tip.newapi_user_id }}</div>
                                                 <div v-if="tip.quota_before !== null" class="text-gray-400 mt-1">余额 {{ tip.quota_before }} → {{ tip.quota_after }}</div>
                                             </td>
-                                            <td class="px-4 py-3 text-sm">
+                                            <td data-label="状态" class="px-4 py-3 text-sm">
                                                 <span class="text-xs px-2 py-1 rounded-full font-medium" :class="getRedemptionStatusClass(tip.status)">{{ getRedemptionStatusLabel(tip.status) }}</span>
                                                 <p v-if="tip.error" class="text-xs text-red-600 mt-2 max-w-[240px] break-words">{{ tip.error }}</p>
                                             </td>
@@ -795,10 +663,10 @@
                                     </tbody>
                                 </table>
                             </div>
-                            <div v-if="!tipData.tips?.length" class="text-center text-gray-400 py-12">暂无打赏记录</div>
+                            <div v-if="!tipData.tips?.length" class="admin-empty text-center text-gray-400 py-12">暂无打赏记录</div>
                         </div>
 
-                        <div v-if="tipData.totalPages > 1" class="flex items-center justify-center gap-2 mt-6">
+                        <div v-if="tipData.totalPages > 1" class="admin-pagination flex items-center justify-center gap-2 mt-6">
                             <button @click="tipPage--; loadTips()" :disabled="tipPage <= 1" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">上一页</button>
                             <span class="text-sm text-gray-500">{{ tipPage }} / {{ tipData.totalPages }}</span>
                             <button @click="tipPage++; loadTips()" :disabled="tipPage >= tipData.totalPages" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">下一页</button>
@@ -812,14 +680,14 @@
                                 <a class="text-blue-600 hover:underline" href="/api/admin/diagnostics" target="_blank" rel="noopener">查看运行诊断</a>
                             </div>
                             <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-                                <div class="relative">
-                                    <input v-model.trim="logSearch" @keyup.enter="logPage = 1; loadLogs()" type="search" placeholder="搜索用户、卡名、IP、详情"
+                                <div class="relative"><ico n="Search" class="admin-search-icon"></ico>
+                                    <input aria-label="搜索操作日志" v-model.trim="logSearch" @keyup.enter="logPage = 1; loadLogs()" type="search" placeholder="搜索用户、卡名、IP、详情"
                                         class="w-full sm:w-64 pl-9 pr-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
                                     <svg class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.35-5.65a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                                 </div>
                                 <button @click="logPage = 1; loadLogs()" class="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition">搜索</button>
                                 <button v-if="logSearch" @click="logSearch = ''; logPage = 1; loadLogs()" class="px-3 py-2 rounded-lg border border-gray-200 text-sm text-gray-500 hover:bg-gray-50 transition">清空</button>
-                                <select v-model="logActionFilter" @change="logPage = 1; loadLogs()" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                <select aria-label="操作类型" v-model="logActionFilter" @change="logPage = 1; loadLogs()" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
                                     <option value="">全部操作</option>
                                     <option value="login">登录</option>
                                     <option value="register">注册</option>
@@ -833,13 +701,13 @@
                                     <option value="admin_delete_card">管理员删卡</option>
                                     <option value="admin_delete_comment">管理员删评论</option>
                                     <option value="admin_approve_card">审核通过</option>
-                                    <option value="admin_reject_card">审核拒绝</option>
+                                    <option value="admin_reject_card">审核退回</option>
                                     <option value="moderator_approve_card">审核员通过</option>
-                                    <option value="moderator_reject_card">审核员拒绝</option>
+                                    <option value="moderator_reject_card">审核员退回</option>
                                     <option value="admin_approve_ui_template">模板审核通过</option>
-                                    <option value="admin_reject_ui_template">模板审核拒绝</option>
+                                    <option value="admin_reject_ui_template">模板审核退回</option>
                                     <option value="moderator_approve_ui_template">审核员通过模板</option>
-                                    <option value="moderator_reject_ui_template">审核员拒绝模板</option>
+                                    <option value="moderator_reject_ui_template">审核员退回模板</option>
                                     <option value="admin_ban_ip">封禁 IP</option>
                                     <option value="admin_unban_ip">解除 IP 封禁</option>
                                     <option value="admin_ban_user">封禁用户</option>
@@ -847,7 +715,7 @@
                                 </select>
                             </div>
                         </div>
-                        <div class="md:hidden space-y-4">
+                        <div class="compact-list">
                             <div v-for="log in logData.logs" :key="'mobile-log-' + log.id" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 space-y-3">
                                 <div class="flex items-start justify-between gap-3">
                                     <div>
@@ -872,12 +740,12 @@
                                 </div>
                                 <div class="rounded-xl bg-gray-50 p-3 text-sm text-gray-600 break-all">
                                     <p class="text-xs text-gray-400 mb-1">详情</p>
-                                    <p>{{ log.details || '-' }}</p>
+                                    <p>{{ log.details || '—' }}</p><p class="text-xs text-gray-500 mt-1">IP　{{log.ip_address || '未记录'}}</p>
                                 </div>
                             </div>
-                            <div v-if="!logData.logs?.length" class="text-center text-gray-400 py-12">暂无日志</div>
+                            <div v-if="!logData.logs?.length" class="admin-empty text-center text-gray-400 py-12">暂无日志</div>
                         </div>
-                        <div class="hidden md:block bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                        <div class="desktop-list bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
                             <div class="overflow-x-auto">
                             <table class="w-full min-w-[920px]">
                                 <thead class="bg-gray-50">
@@ -918,14 +786,14 @@
                                             <span>{{ formatLogTarget(log) || '-' }}</span>
                                         </td>
                                         <td class="px-4 py-3 text-xs text-gray-500 font-mono">{{ log.ip_address || '-' }}</td>
-                                        <td class="px-4 py-3 text-xs text-gray-500 max-w-xs truncate" :title="log.details">{{ log.details || '-' }}</td>
+                                        <td class="max-w-xs"><button v-if="log.details" class="inspect-link preview-copy" @click="inspect(getActionLabel(log.action),log.details)">{{ log.details }}</button><span v-else>—</span></td>
                                     </tr>
                                 </tbody>
                             </table>
                             </div>
-                            <div v-if="!logData.logs?.length" class="text-center text-gray-400 py-12">暂无日志</div>
+                            <div v-if="!logData.logs?.length" class="admin-empty text-center text-gray-400 py-12">暂无日志</div>
                         </div>
-                        <div v-if="logData.totalPages > 1" class="flex items-center justify-center gap-2 mt-6">
+                        <div v-if="logData.totalPages > 1" class="admin-pagination flex items-center justify-center gap-2 mt-6">
                             <button @click="logPage--; loadLogs()" :disabled="logPage <= 1" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">上一页</button>
                             <span class="text-sm text-gray-500">{{ logPage }} / {{ logData.totalPages }}</span>
                             <button @click="logPage++; loadLogs()" :disabled="logPage >= logData.totalPages" class="px-4 py-2 rounded-lg border text-sm disabled:opacity-50 hover:bg-gray-100">下一页</button>
@@ -934,18 +802,22 @@
 
                     <!-- Settings -->
                     <div v-if="currentPage === 'settings'">
-                        <div class="max-w-3xl space-y-6">
+                        <nav aria-label="设置分区" class="settings-nav">
+                            <button v-for="(panel,index) in settingsPanels" :key="panel" @click="selectPanel(index,$event)"
+                                    :aria-pressed="settingsIndex===index">{{ panel }}</button>
+                        </nav>
+                        <div class="settings-panels">
                             <!-- Site Settings -->
-                            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                            <div v-show="settingsIndex===0" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
                                 <h3 class="text-lg font-bold text-gray-900 mb-4">站点设置</h3>
                                 <div class="space-y-4">
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">站点名称</label>
-                                        <input v-model="siteSettings.site_name" type="text" class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="siteSettings.site_name">站点名称</label>
+                                        <input id="siteSettings.site_name" v-model="siteSettings.site_name" type="text" class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                     </div>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">站点描述</label>
-                                        <input v-model="siteSettings.site_description" type="text" class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="siteSettings.site_description">站点描述</label>
+                                        <input id="siteSettings.site_description" v-model="siteSettings.site_description" type="text" class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                     </div>
                                     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-8">
                                         <label class="flex items-center gap-2">
@@ -966,7 +838,7 @@
                             </div>
 
                             <!-- Turnstile Settings -->
-                            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                            <div v-show="settingsIndex===1" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
                                 <div class="flex items-start justify-between gap-4 mb-4">
                                     <div>
                                         <h3 class="text-lg font-bold text-gray-900">Cloudflare Turnstile</h3>
@@ -978,8 +850,8 @@
                                 </div>
                                 <div class="space-y-4">
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">站点密钥（Site Key）</label>
-                                        <input v-model="turnstileSettings.site_key" type="text" autocomplete="off" placeholder="Cloudflare Turnstile 的站点密钥"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="turnstileSettings.site_key">站点密钥（Site Key）</label>
+                                        <input id="turnstileSettings.site_key" v-model="turnstileSettings.site_key" type="text" autocomplete="off" placeholder="Cloudflare Turnstile 的站点密钥"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                     </div>
                                     <div class="rounded-2xl border border-dashed border-gray-300 bg-gray-50 p-4 text-sm text-gray-600">
@@ -988,8 +860,8 @@
                                         <span v-if="turnstileSettings.secret_key_source === 'admin'">（来自后台配置）</span>
                                     </div>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">私密密钥（Secret Key）</label>
-                                        <input v-model="turnstileSettings.secret_key" type="password" autocomplete="off" placeholder="留空则保留当前私密密钥"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="turnstileSettings.secret_key">私密密钥（Secret Key）</label>
+                                        <input id="turnstileSettings.secret_key" v-model="turnstileSettings.secret_key" type="password" autocomplete="off" placeholder="留空则保留当前私密密钥"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                         <p class="text-xs text-gray-400 mt-1">私密密钥只供服务器验证，不会发送给前台用户。</p>
                                     </div>
@@ -1003,9 +875,9 @@
                                 </div>
                             </div>
 
-                            <form @submit.prevent="saveShowcase" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 space-y-4">
+                            <form v-show="settingsIndex===2" @submit.prevent="saveShowcase" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 space-y-4">
                                 <h3 class="text-lg font-bold text-gray-900">广场展示窗</h3>
-                                <p class="text-sm text-gray-500">展示近七天热门角色卡，最多 24 张。可指定最多 3 张入选；所有入选作品按近七天热度播放。</p>
+                                <p class="text-sm text-gray-500">展示近七天的热门角色卡，最多 24 张。可指定最多 3 张，其余按近七天热度入选。</p>
                                 <label v-for="(_, i) in showcaseForm.pins" :key="i" class="block text-sm font-medium">
                                     推荐位 {{ i + 1 }}
                                     <input v-model.trim="showcaseForm.pins[i]" placeholder="粘贴角色卡详情链接或 ID" class="w-full mt-1 px-3 py-2 border rounded-xl">
@@ -1022,7 +894,7 @@
                             </form>
 
                             <!-- Announcement Settings -->
-                            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                            <div v-show="settingsIndex===3" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
                                 <div class="flex items-start justify-between gap-4 mb-4">
                                     <div>
                                         <h3 class="text-lg font-bold text-gray-900">网站公告</h3>
@@ -1038,13 +910,13 @@
                                         启用公告弹窗
                                     </label>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">公告标题</label>
-                                        <input v-model="siteSettings.announcement_title" maxlength="80" type="text" placeholder="例如：网站公告"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="siteSettings.announcement_title">公告标题</label>
+                                        <input id="siteSettings.announcement_title" v-model="siteSettings.announcement_title" maxlength="80" type="text" placeholder="例如：网站公告"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                     </div>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">公告内容</label>
-                                        <textarea v-model="siteSettings.announcement_content" maxlength="5000" rows="6" placeholder="填写要推送给用户的公告内容"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="siteSettings.announcement_content">公告内容</label>
+                                        <textarea id="siteSettings.announcement_content" v-model="siteSettings.announcement_content" maxlength="5000" rows="6" placeholder="填写要推送给用户的公告内容"
                                             class="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none resize-y"></textarea>
                                         <div class="mt-1 text-xs text-gray-400 text-right">{{ (siteSettings.announcement_content || '').length }} / 5000</div>
                                     </div>
@@ -1063,7 +935,7 @@
                             </div>
 
                             <!-- Email Settings -->
-                            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                            <div v-show="settingsIndex===4" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
                                 <div class="flex items-start justify-between gap-4 mb-4">
                                     <div>
                                         <h3 class="text-lg font-bold text-gray-900">Resend 邮箱配置</h3>
@@ -1080,8 +952,8 @@
                                         <span v-if="emailSettings.api_key_source === 'admin'">（来自后台配置）</span>
                                     </div>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">Resend API Key</label>
-                                        <input v-model="emailSettings.api_key" type="password" autocomplete="off" placeholder="留空则保留当前 Key"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="emailSettings.api_key">Resend API Key</label>
+                                        <input id="emailSettings.api_key" v-model="emailSettings.api_key" type="password" autocomplete="off" placeholder="留空则保留当前 Key"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                     </div>
                                     <label class="flex items-center gap-2 text-sm text-gray-700">
@@ -1089,24 +961,24 @@
                                         清除后台保存的 Key，改用环境变量
                                     </label>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">发件邮箱</label>
-                                        <input v-model="emailSettings.from" type="email" placeholder="例如 noreply@rphub.cn"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="emailSettings.from">发件邮箱</label>
+                                        <input id="emailSettings.from" v-model="emailSettings.from" type="email" placeholder="例如 noreply@rphub.cn"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                     </div>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">站点公网地址</label>
-                                        <input v-model="emailSettings.public_base_url" type="url" placeholder="例如 https://forum.example.com"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="emailSettings.public_base_url">站点公网地址</label>
+                                        <input id="emailSettings.public_base_url" v-model="emailSettings.public_base_url" type="url" placeholder="例如 https://forum.example.com"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                     </div>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">管理员通知邮箱</label>
-                                        <textarea v-model="emailSettings.admin_emails" rows="3" placeholder="可填写多个 QQ 邮箱，用换行、逗号或分号分隔"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="emailSettings.admin_emails">管理员通知邮箱</label>
+                                        <textarea id="emailSettings.admin_emails" v-model="emailSettings.admin_emails" rows="3" placeholder="可填写多个 QQ 邮箱，用换行、逗号或分号分隔"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none resize-none"></textarea>
                                         <p class="text-xs text-gray-400 mt-1">有角色卡或 UI 模板进入待审核时，会提醒这里填写的 QQ 邮箱。</p>
                                     </div>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">评论邮件提醒屏蔽词</label>
-                                        <textarea v-model="emailSettings.comment_block_words" rows="3" placeholder="每行一个词；数字也可以；评论包含任意词时不发作者邮件"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="emailSettings.comment_block_words">评论邮件提醒屏蔽词</label>
+                                        <textarea id="emailSettings.comment_block_words" v-model="emailSettings.comment_block_words" rows="3" placeholder="每行一个词；数字也可以；评论包含任意词时不发作者邮件"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none resize-none"></textarea>
                                         <p class="text-xs text-gray-400 mt-1">默认包含“已严肃”、“严肃”和“12345”。评论里出现 12345 或全角 １２３４５ 都不会触发作者邮件提醒。</p>
                                     </div>
@@ -1117,7 +989,7 @@
                             </div>
 
                             <!-- STA1N API Settings -->
-                            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                            <div v-show="settingsIndex===5" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
                                 <div class="flex items-start justify-between gap-4 mb-4">
                                     <div>
                                         <h3 class="text-lg font-bold text-gray-900">STA1N API 配置</h3>
@@ -1137,18 +1009,18 @@
                                         </div>
                                     </div>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">STA1N API 地址</label>
-                                        <input v-model="newApiSettings.base_url" type="url" placeholder="例如 https://api.example.com"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="newApiSettings.base_url">STA1N API 地址</label>
+                                        <input id="newApiSettings.base_url" v-model="newApiSettings.base_url" type="url" placeholder="例如 https://api.example.com"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                     </div>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">管理用户 ID</label>
-                                        <input v-model="newApiSettings.admin_user_id" inputmode="numeric" placeholder="例如 1"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="newApiSettings.admin_user_id">管理用户 ID</label>
+                                        <input id="newApiSettings.admin_user_id" v-model="newApiSettings.admin_user_id" inputmode="numeric" placeholder="例如 1"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                     </div>
                                     <div>
-                                        <label class="block text-sm font-medium text-gray-700 mb-1">管理员 Token</label>
-                                        <input v-model="newApiSettings.admin_token" type="password" autocomplete="off" placeholder="留空则保留当前 Token"
+                                        <label class="block text-sm font-medium text-gray-700 mb-1" for="newApiSettings.admin_token">管理员 Token</label>
+                                        <input id="newApiSettings.admin_token" v-model="newApiSettings.admin_token" type="password" autocomplete="off" placeholder="留空则保留当前 Token"
                                             class="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none">
                                     </div>
                                     <label class="flex items-center gap-2 text-sm text-gray-700">
@@ -1162,9 +1034,9 @@
                             </div>
 
                             <!-- Data Management -->
-                            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                            <div v-show="settingsIndex===6" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
                                 <h3 class="text-lg font-bold text-gray-900 mb-2">数据管理</h3>
-                                <p class="text-sm text-gray-500 mb-4">导出全部数据库文件（.db），在新环境部署后导入即可延续使用。直接传输数据库文件，不会出现 JSON 序列化失败的问题。</p>
+                                <p class="text-sm text-gray-500 mb-4">导出完整的 .db 文件，可用于备份或迁移。请妥善保管其中的用户数据。</p>
                                 <div class="space-y-4">
                                     <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
                                         <button @click="exportData" :disabled="dataExporting" class="inline-flex items-center gap-2 bg-emerald-600 text-white px-6 py-2.5 rounded-xl hover:bg-emerald-700 transition text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed">
@@ -1207,7 +1079,7 @@
         </div>
 
         <!-- Toast Notifications -->
-        <div class="fixed top-6 left-1/2 transform -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none items-center">
+        <div role="status" aria-live="polite" class="admin-toast fixed top-6 left-1/2 transform -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none items-center">
             <transition-group name="list" tag="div" class="toast-stack flex flex-col items-center gap-2">
                 <div v-for="toast in toasts" :key="toast.id"
                     class="pointer-events-auto flex items-center px-6 py-3 rounded-full shadow-lg border bg-white text-gray-800 min-w-[300px] transform backdrop-blur-sm bg-opacity-95 toast-item"
@@ -1230,9 +1102,9 @@
     </div>
 
     <script>
-        const { createApp, ref, reactive, computed, onMounted } = Vue;
+        const { createApp, ref, reactive, computed, onMounted, nextTick, h } = Vue;
 
-        createApp({
+        const adminApp=createApp({
             setup() {
                 const API_BASE = '';
                 try { localStorage.removeItem('admin_token'); } catch(e) {}
@@ -1244,6 +1116,103 @@
                 const toasts = ref([]);
                 let toastIdSeed = 0;
 
+                const navItems = [
+                    {id:'dashboard', title:'管理概览', icon:'LayoutDashboard', load:loadDashboard},
+                    {id:'cards', title:'卡片管理', group:'内容与成员', icon:'Layers', load:loadAdminCards},
+                    {id:'comments', title:'评论管理', icon:'MessageSquare', load:loadAdminComments},
+                    {id:'users', title:'用户管理', icon:'Users', load:loadAdminUsers},
+                    {id:'redemptions', title:'提现记录', group:'交易', icon:'WalletCards', load:loadRedemptions},
+                    {id:'tips', title:'打赏记录', icon:'HandCoins', load:loadTips},
+                    {id:'ipbans', title:'IP 封禁', group:'系统', icon:'ShieldBan', load:loadIpBans},
+                    {id:'logs', title:'操作日志', icon:'ScrollText', load:loadLogs},
+                    {id:'settings', title:'系统设置', icon:'Settings', load:loadSettings}
+                ];
+                const settingsPanels=['站点设置','人机验证','展示窗','网站公告','邮件','STA1N API','数据管理'];
+                const settingsIndex=ref(0);
+                function selectPanel(index, event) {
+                    settingsIndex.value=index;
+                    event.currentTarget.scrollIntoView({block:'nearest', inline:'nearest'});
+                }
+                const currentTitle=computed(()=>navItems.find(page=>page.id===currentPage.value)?.title);
+                const checkingAuth=ref(true), revealPassword=ref(false);
+                const embeddedTheme=ref(!!window.ForumTheme?.followsParent);
+                const menuOpen=ref(null), menuClose=ref(null), main=ref(null), pageTitle=ref(null);
+                const desktop=matchMedia('(min-width: 960px)');
+                function openNav(){
+                    showMobileMenu.value=true;
+                    nextTick(()=>menuClose.value?.focus());
+                }
+                function hideNav(){
+                    if(!showMobileMenu.value) return;
+                    showMobileMenu.value=false;
+                    nextTick(()=>menuOpen.value?.focus());
+                }
+                function navigate(id, writeHistory=true) {
+                    if (!isAuthenticated.value) return;
+                    const entry=navItems.find(el=>el.id===id) || navItems[0];
+                    showMobileMenu.value=false;
+                    currentPage.value=entry.id;
+                    document.title=entry.title+' · 万相广场';
+                    if (writeHistory && location.hash!=='#'+entry.id) history.pushState(null,'','#'+entry.id);
+                    nextTick(()=>{
+                        main.value?.scrollTo(0,0);
+                        pageTitle.value?.focus({preventScroll:true});
+                    });
+                    entry.load();
+                }
+                function enterAdmin(){
+                    isAuthenticated.value=true;
+                    loginForm.password='';
+                    revealPassword.value=false;
+                    navigate(location.hash.slice(1), false);
+                    if (currentPage.value!=='dashboard') loadDashboard();
+                }
+                function openPending(){
+                    cardSearch.value='';
+                    cardStatusFilter.value='pending';
+                    cardPage.value=1;
+                    navigate('cards');
+                }
+                function findCard(name){
+                    cardSearch.value=name;
+                    cardStatusFilter.value='';
+                    cardPage.value=1;
+                    navigate('cards');
+                }
+                function inspectCard(card){
+                    const details=[
+                        card.pending_revision ? '这是待审的新版。通过后替换公开版，退回不影响公开版。' : '',
+                        card.description || '暂无描述',card.creator_notes,
+                        card.rejection_reason?'退回原因\n'+card.rejection_reason:'',
+                        '上传者　'+(card.uploader_username || '匿名')+'\n'+formatDate(card.created_at)
+                    ].filter(Boolean);
+                    inspect(card.name,details.join('\n\n'));
+                }
+                function inspect(title, text) {
+                    const dialog=document.createElement('dialog');
+                    dialog.className='rejection-dialog admin-inspect';
+                    dialog.setAttribute('aria-labelledby','inspect-title');
+                    dialog.innerHTML='<form method="dialog"><h2 id="inspect-title"></h2><p></p><footer><button autofocus>关闭</button></footer></form>';
+                    dialog.querySelector('h2').textContent=title;
+                    dialog.querySelector('p').textContent=text;
+                    document.body.append(dialog);
+                    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+                    dialog.showModal();
+                }
+                function askAction(title, message, action, {destructive=false, reason=false}={}) {
+                    const dialog=document.createElement('dialog');
+                    dialog.className='rejection-dialog admin-decision'+(destructive?' destructive':'');
+                    dialog.setAttribute('aria-labelledby','decision-title');
+                    dialog.setAttribute('aria-describedby','decision-desc');
+                    dialog.innerHTML='<form method="dialog"><h2 id="decision-title"></h2><p id="decision-desc"></p>'
+                        +(reason?'<label>封禁原因（选填）<textarea rows="3" name="reason"></textarea></label>':'')
+                        +'<footer><button type="button" autofocus>取消</button><button type="submit"></button></footer></form>';
+                    dialog.querySelector('h2').textContent=title;
+                    dialog.querySelector('p').textContent=message;
+                    dialog.querySelector('[type=submit]').textContent=action;
+                    return openReviewDialog(dialog, ()=>({reason:dialog.querySelector('textarea')?.value.trim() || ''}));
+                }
+
                 // Login
                 const loginForm = reactive({ password: '' });
                 const loginError = ref('');
@@ -1253,6 +1222,7 @@
                 const stats = ref({});
 
                 // Cards
+                let cardRequest=0, userRequest=0;
                 const cardData = ref({ cards: [], total: 0, totalPages: 0 });
                 const cardPage = ref(1);
                 const cardSearch = ref('');
@@ -1296,9 +1266,9 @@
                     const visits = stats.value.dailyVisits ?? [];
                     const days = [];
                     for (let i = 6; i >= 0; i--) {
-                        const d = new Date(); d.setDate(d.getDate() - i);
+                        const d = new Date(); d.setUTCDate(d.getUTCDate() - i);
                         const dateStr = d.toISOString().slice(0, 10);
-                        const label = (d.getMonth()+1) + '/' + d.getDate();
+                        const label = (d.getUTCMonth()+1) + '/' + d.getUTCDate();
                         const a = activity.find(x => x.day === dateStr);
                         const c = comments.find(x => x.day === dateStr);
                         const v = visits.find(x => x.day === dateStr);
@@ -1312,11 +1282,20 @@
                     }
                     return days;
                 });
-                const chartMax = computed(() => {
-                    if (!chartData.value.length) return 1;
-                    const max = Math.max(...chartData.value.flatMap(d => [d.uploads, d.downloads, d.comments, d.visits]));
-                    return max || 1;
-                });
+                const overview=computed(()=>[
+                    {key:'totalCards',label:'角色卡',icon:'Layers',extra:'recentCards',period:'近 7 天'},
+                    {key:'totalComments',label:'评论',icon:'MessageCircle',extra:'recentComments',period:'近 7 天'},
+                    {key:'totalUsers',label:'注册用户',icon:'Users',extra:'todayNewUsers',period:'今日'},
+                    {key:'totalVisits',label:'总访问量',icon:'Activity'},
+                    {key:'totalDownloads',label:'总下载量',icon:'Download'},
+                    {key:'totalLikes',label:'评论获赞',icon:'Heart'},
+                    {key:'todayNewCards',label:'今日新增卡片',icon:'CalendarDays'},
+                    {key:'loginAttempts',label:'24 小时登录失败',icon:'ShieldBan',alert:stats.value.loginAttempts>10}
+                ]);
+                const series={uploads:'上传',comments:'评论',downloads:'下载',visits:'访问'};
+                const seriesFilter=ref(''), chartIndex=ref(6);
+                const chartKeys=computed(()=>seriesFilter.value?[seriesFilter.value]:Object.keys(series));
+                const chartMax = computed(() => Math.max(1,...chartData.value.flatMap(d => chartKeys.value.map(key=>d[key]))));
 
                 // Settings
                 const siteSettings = reactive({
@@ -1377,7 +1356,7 @@
                     showcaseSaving.value = true;
                     try {
                         const pins = showcaseForm.pins.filter(Boolean).map(value => {
-                            const match = value.match(/\/card\/([^/?#]+)\/?(?:[?#].*)?$/);
+                            const match = value.match(/[\/#]card\/([^/?#]+)\/?(?:[?#].*)?$/);
                             return match ? decodeURIComponent(match[1]) : value;
                         });
                         const activity = showcaseForm.title ? showcaseForm : { title: '', url: '', start: '', end: '' };
@@ -1432,6 +1411,7 @@
                 }
 
                 async function handleLogin() {
+                    if (loginLoading.value || checkingAuth.value) return;
                     loginError.value = '';
                     loginLoading.value = true;
                     try {
@@ -1446,8 +1426,7 @@
                             return;
                         }
                         adminUser.value = data.user;
-                        isAuthenticated.value = true;
-                        loadDashboard();
+                        enterAdmin();
                     } catch (err) {
                         loginError.value = '网络错误，请重试';
                     } finally {
@@ -1459,6 +1438,10 @@
                     fetch(API_BASE + '/api/auth/logout', { method: 'POST' }).catch(() => {});
                     isAuthenticated.value = false;
                     adminUser.value = null;
+                    document.title='管理员登录 · 万相广场';
+                    currentPage.value='dashboard';
+                    revealPassword.value=false;
+                    loginForm.password='';
                     showMobileMenu.value = false;
                 }
 
@@ -1468,8 +1451,7 @@
                         if (resp.ok) {
                             const data = await resp.json();
                             adminUser.value = data.user;
-                            isAuthenticated.value = true;
-                            loadDashboard();
+                            enterAdmin();
                         } else {
                             handleLogout();
                         }
@@ -1481,25 +1463,32 @@
                 async function loadDashboard() {
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/stats', { headers: authHeaders() });
-                        if (resp.ok) stats.value = await resp.json();
+                        if (!resp.ok) throw Error();
+                        stats.value = await resp.json();
                     } catch (err) {
-                        console.error('Stats error:', err);
+                        showToast('统计暂时无法读取，请稍后刷新。', 'error');
                     }
                 }
 
                 async function loadAdminCards() {
+                    const ticket=++cardRequest;
                     try {
                         let url = API_BASE + `/api/admin/cards?page=${cardPage.value}&search=${encodeURIComponent(cardSearch.value)}`;
                         if (cardStatusFilter.value) url += `&status=${encodeURIComponent(cardStatusFilter.value)}`;
                         const resp = await fetch(url, { headers: authHeaders() });
-                        if (resp.ok) cardData.value = await resp.json();
+                        if (!resp.ok) throw Error();
+                        const data=await resp.json();
+                        if(ticket===cardRequest) cardData.value=data;
                     } catch (err) {
-                        console.error('Cards error:', err);
+                        if (ticket===cardRequest) showToast('卡片暂时无法读取，请重试。','error');
                     }
                 }
 
                 function getReviewStatusLabel(status) {
-                    return ({ pending: '待审核', approved: '已通过', rejected: '已拒绝', unreviewed: '无收益' })[status] || status;
+                    return ({ pending: '待审核', approved: '已通过', rejected: '已退回', unreviewed: '无收益' })[status] || status;
+                }
+                function awaitsReview(card) {
+                    return card.review_status === 'pending' || card.pending_revision?.status === 'pending';
                 }
 
                 const cardAudiences = [
@@ -1527,17 +1516,29 @@
                 }
 
                 async function reviewAdminCard(card, status, withNote = false) {
+                    const version = card.card_version;
+                    if (!version || !awaitsReview(card)) {
+                        loadAdminCards();
+                        return showToast('送审内容已变更，请重新查看', 'error');
+                    }
                     const decision = await cardReviewDecision(status, card.name, withNote);
                     if (!decision) return;
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/cards/' + card.id + '/review', {
                             method: 'PUT',
                             headers: authHeaders(),
-                            body: JSON.stringify({ status, ...decision })
+                            body: JSON.stringify({ status, ...decision, card_version: version })
                         });
                         const data = await resp.json().catch(() => ({}));
+                        if (resp.status === 409) {
+                            loadAdminCards();
+                            loadDashboard();
+                        }
                         if (!resp.ok) throw new Error(data.error || '审核失败');
-                        showToast(status === 'approved' ? '已通过审核' : '已拒绝该卡片', status === 'approved' ? 'success' : 'warning');
+                        const result = card.pending_revision
+                            ? (status === 'approved' ? '新版已通过，已替换公开版' : '新版已退回，原版仍公开')
+                            : (status === 'approved' ? '已通过审核' : '已退回该作品');
+                        showToast(result, status === 'approved' ? 'success' : 'warning');
                         loadAdminCards();
                         loadDashboard();
                     } catch (err) {
@@ -1567,7 +1568,9 @@
                 }
 
                 async function deleteAdminCard(card) {
-                    if (!confirm(`确定删除卡片 "${card.name}" 吗？`)) return;
+                    const message = card.pending_revision ? `「${card.name}」的公开版和待审稿都会被删除，删除后无法恢复。只处理新版请点退回。`
+                        : `确定删除「${card.name}」吗？删除后无法恢复。`;
+                    if (!await askAction('删除角色卡', message, '删除卡片', {destructive:true})) return;
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/cards/' + card.id, { method: 'DELETE', headers: authHeaders() });
                         if (resp.ok) {
@@ -1590,7 +1593,7 @@
                 }
 
                 async function deleteAdminComment(comment) {
-                    if (!confirm('确定删除这条评论吗？')) return;
+                    if (!await askAction('删除评论', comment.content || '确定删除这条评论吗？', '删除评论', {destructive:true})) return;
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/comments/' + comment.id, { method: 'DELETE', headers: authHeaders() });
                         if (resp.ok) {
@@ -1604,14 +1607,17 @@
                 }
 
                 async function loadAdminUsers() {
+                    const ticket=++userRequest;
                     try {
                         const resp = await fetch(API_BASE + `/api/admin/users?page=${userPage.value}&search=${encodeURIComponent(userSearch.value)}`, { headers: authHeaders() });
                         if (resp.ok) {
-                            userData.value = await resp.json();
+                            const data=await resp.json();
+                            if(ticket!==userRequest) return;
+                            userData.value=data;
                             syncUserDrafts(userData.value.users);
                         }
                     } catch (err) {
-                        console.error('Users error:', err);
+                        if(ticket===userRequest) showToast('用户暂时无法读取，请重试。','error');
                     }
                 }
 
@@ -1642,7 +1648,7 @@
                     const draft = userDraft(user);
                     const nextModerator = !user.is_moderator;
                     const actionText = nextModerator ? '设为前台审核员' : '取消前台审核员';
-                    if (!confirm(`确定要将用户「${user.username}」${actionText}吗？`)) return;
+                    if (!await askAction(actionText,`确定将用户「${user.username}」${actionText}吗？`, '确认修改')) return;
                     draft.moderating = true;
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/users/' + user.id + '/moderator', {
@@ -1664,12 +1670,12 @@
                 async function toggleUserBan(user) {
                     const draft = userDraft(user);
                     const nextBanned = !user.is_banned;
-                    let reason = '';
-                    if (nextBanned) {
-                        reason = prompt(`请输入封禁用户「${user.username}」的原因（可留空）：`) || '';
-                    } else if (!confirm(`确定解除用户「${user.username}」的封禁吗？`)) {
-                        return;
-                    }
+                    const action=nextBanned?'封禁用户':'解除封禁';
+                    const decision=await askAction(action,
+                        nextBanned?`确定封禁「${user.username}」吗？`:`确定解除「${user.username}」的封禁吗？`,
+                        action, {destructive:nextBanned, reason:nextBanned});
+                    if (!decision) return;
+                    const reason=decision.reason;
                     draft.banning = true;
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/users/' + user.id + '/ban', {
@@ -1753,6 +1759,9 @@
                 }
 
                 async function createIpBan() {
+                    if (ipBanSaving.value) return;
+                    if (!ipBanForm.ip_pattern.trim()) return showToast('请填写 IP 或网段','warning');
+                    if (!await askAction('封禁 IP',`确定封禁 ${ipBanForm.ip_pattern} 吗？`,'确认封禁',{destructive:true})) return;
                     ipBanSaving.value = true;
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/ip-bans', {
@@ -1775,7 +1784,7 @@
                 }
 
                 async function removeIpBan(ban) {
-                    if (!confirm(`确定解除 ${ban.ip_pattern} 的封禁吗？`)) return;
+                    if (!await askAction('解除 IP 封禁',`确定解除 ${ban.ip_pattern} 的封禁吗？`,'解除封禁')) return;
                     try {
                         const resp = await fetch(API_BASE + '/api/admin/ip-bans/' + ban.id, {
                             method: 'DELETE',
@@ -1799,14 +1808,14 @@
                         admin_login: '管理员登录', admin_delete_card: '管理员删卡',
                         admin_delete_comment: '管理员删评论',
                         admin_approve_card: '审核通过',
-                        admin_reject_card: '审核拒绝',
+                        admin_reject_card: '审核退回',
                         moderator_approve_card: '前台审核员通过',
-                        moderator_reject_card: '前台审核员拒绝',
+                        moderator_reject_card: '前台审核员退回',
                         moderator_delete_card: '前台审核员删卡',
                         admin_approve_ui_template: '模板审核通过',
-                        admin_reject_ui_template: '模板审核拒绝',
+                        admin_reject_ui_template: '模板审核退回',
                         moderator_approve_ui_template: '前台审核员通过模板',
-                        moderator_reject_ui_template: '前台审核员拒绝模板',
+                        moderator_reject_ui_template: '前台审核员退回模板',
                         admin_ban_ip: '封禁 IP',
                         admin_unban_ip: '解除 IP 封禁',
                         admin_ban_user: '封禁用户',
@@ -1821,7 +1830,7 @@
                         admin_update_ai_review_settings: '更新 AI 审核配置',
                         upload_ai_review_pending: '进入 AI 审核队列',
                         ai_review_allow: 'AI 审核放行',
-                        ai_review_reject: 'AI 审核拒绝',
+                        ai_review_reject: 'AI 审核退回',
                         bind_newapi_user: '绑定 STA1N API 用户',
                         unbind_newapi_user: '解绑 STA1N API 用户',
                         newapi_redeem: '提现',
@@ -2163,7 +2172,7 @@
                         return;
                     }
 
-                    if (!confirm('警告：导入将替换当前所有数据，服务会自动重启以加载新数据。\n\n建议先导出当前数据作为保险。\n\n确定要继续吗？')) {
+                    if (!await askAction('导入数据库', `导入「${file.name}」会覆盖全部现有数据并重启服务。建议先导出当前数据库备份。`, '覆盖并导入', {destructive:true})) {
                         return;
                     }
 
@@ -2205,23 +2214,29 @@
                 }
 
                 onMounted(() => {
-                    checkAuth();
+                    checkAuth().finally(()=>{checkingAuth.value=false});
+                    window.addEventListener('hashchange',()=>navigate(location.hash.slice(1),false));
+                    desktop.addEventListener('change',()=>{showMobileMenu.value=false});
                 });
 
                 // Appearance: theme.js owns the choice; the app only mirrors it for the switch.
                 const isDark = ref(document.documentElement.dataset.appTheme === 'dark');
                 window.addEventListener('forum-theme-change', event => {
                     isDark.value = event.detail === 'dark';
+                    embeddedTheme.value=!!window.ForumTheme?.followsParent;
                 });
                 const toggleTheme = () => window.ForumTheme.toggle();
 
                 return {
-                    isDark, toggleTheme,
+                    isDark, toggleTheme, embeddedTheme, revealPassword, checkingAuth,
+                    navItems, currentTitle, main, pageTitle, menuOpen, menuClose, navigate, openNav, hideNav,
+                    overview, series, seriesFilter, chartKeys, chartIndex, openPending, findCard, loadDashboard,
+                    settingsPanels, settingsIndex, selectPanel, inspect, inspectCard,
                     isAuthenticated, adminUser, currentPage, showMobileMenu, toasts,
                     loginForm, loginError, loginLoading, handleLogin, handleLogout,
                     stats, formatDate, formatCookieAmount, chartData, chartMax,
                     cardData, cardPage, cardSearch, cardStatusFilter, loadAdminCards, deleteAdminCard,
-                    getReviewStatusLabel, reviewAdminCard, downloadAdminCard, cardAudiences, setAdminCardAudience,
+                    getReviewStatusLabel, awaitsReview, reviewAdminCard, downloadAdminCard, cardAudiences, setAdminCardAudience,
                     commentData, commentPage, loadAdminComments, deleteAdminComment,
                     userData, userPage, userSearch, userDraft, loadAdminUsers, saveUserCredits, toggleUserBan, toggleUserModerator,
                     redemptionData, redemptionPage, redemptionSearch, redemptionStatusFilter, loadRedemptions, getRedemptionStatusLabel, getRedemptionStatusClass,
@@ -2233,7 +2248,17 @@
                     dataExporting, dataImporting, importResult, exportProgress, exportData, importData
                 };
             }
-        }).mount('#admin-app');
+        });
+        adminApp.component('ico', {
+            props: ['n'],
+            render(){
+                const shapes=lucide.icons[this.n]?.[2] || [];
+                return h('svg',{class:'adm-icon',viewBox:'0 0 24 24',width:20,height:20,fill:'none',stroke:'currentColor',
+                    'stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':true},
+                    shapes.map(([tag,attrs])=>h(tag,attrs)));
+            }
+        });
+        adminApp.mount('#admin-app');
     </script>
 </body>
 </html>

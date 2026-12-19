@@ -254,11 +254,14 @@ test('an author-only hide cannot skip ordinary review, and a cover change counts
     await hide(true);
     await request('PUT', card, author, { description: '傍晚的海边' });
     await hide(false);
-    await request('GET', card, player, undefined, 404);
-    assert.equal((await request('GET', card, author)).review_status, 'pending');
+    // 改动存成待审新版：玩家看到的仍是旧版，作者看到自己的新版在等审；有待审新版时先审新版再谈下架。
+    assert.notEqual((await request('GET', card, player)).description, '傍晚的海边');
+    const own = await request('GET', card, author);
+    assert.equal(own.review_status, 'approved');
+    assert.equal(own.pending_revision.status, 'pending');
     await request('PUT', hold, reviewer, { action: 'hold', reason }, 409);
     await hide(true);
-    await request('PUT', '/api/admin/cards/' + id + '/review', reviewer, { status: 'approved' });
+    await request('PUT', '/api/admin/cards/' + id + '/review', reviewer, { status: 'approved', card_version: own.card_version });
     await request('GET', card, player, undefined, 404);
     await hide(false);
     await request('PUT', hold, reviewer, { action: 'hold', reason: '请调整封面' });

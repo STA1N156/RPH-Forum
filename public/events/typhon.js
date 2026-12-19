@@ -55,7 +55,8 @@ const TyphonCup = {
                 ]
             },
         ];
-        const selectedTrack = Vue.ref(tracks[0]);
+        const requested = new URLSearchParams(location.search).get('track');
+        const selectedTrack = Vue.ref(tracks.find(t => t.art === requested) || tracks[0]);
         const awards = [
             ['第 1 名', '5,000', '300 元'],
             ['第 2 名', '3,000', '200 元'],
@@ -63,21 +64,53 @@ const TyphonCup = {
             ['第 4–5 名', '1,000', '50 元'],
             ['第 6–10 名', '500', '—']
         ];
+        const solo = [
+            ['最佳 RP 卡奖', '100 元'], ['最佳文风奖', '50 元'], ['最具创新奖', '50 元'], ['最佳人设奖', '50 元'], ['老大偏爱奖', '每名 50 元']
+        ];
+        // 赛程按北京时间判断现在走到哪一步：已过的变灰，当前这一步标「进行中」。
+        const phases = [
+            { at: '2026 年 11 月 28 日', start: '2026-11-28T00:00:00+08:00', text: '开放投稿，按赛区分批盲审。每个赛区满 8 件或满 14 天开评一批，7 天内出分。' },
+            { at: '评委评分结束后', start: '2026-11-28T00:00:00+08:00', text: '收到放行通知，即可用自己的账号把参赛卡发布到广场。', rolling: true },
+            { at: '2027 年 1 月 31 日 23:59', start: '2027-02-01T00:00:00+08:00', text: '截止投稿，以邮件发送时间为准。' },
+            { at: '2 月 1 日至 9 日', start: '2027-02-01T00:00:00+08:00', text: '完成收尾评分、仲裁与单项奖合议。' },
+            { at: '2 月 10 日至 13 日', start: '2027-02-10T00:00:00+08:00', text: '统分，拟获奖名单公示 3 天。' },
+            { at: '2027 年 2 月 14 日', start: '2027-02-14T00:00:00+08:00', text: '公布最终排名并发奖。获奖卡按第 1–3、4–6、7–10 名分批推荐，每批间隔 2 天；未进赛区前十的单人奖作品进入第一批。感谢 sta1n 提供奖品支持。' }
+        ];
+        const now = Date.now();
+        const deadline = Date.parse('2027-01-31T23:59:00+08:00');
+        // 按整天算还剩几天；最后一天显示「今天截稿」。
+        const daysLeft = Math.max(0, Math.floor((deadline - now) / 86400000));
+        const leftText = daysLeft ? '还有 ' + daysLeft + ' 天' : '今天截稿';
+        const open = now >= Date.parse(phases[0].start) && now <= deadline;
+        const current = phases.reduce((at, p, i) => (!p.rolling && now >= Date.parse(p.start) ? i : at), 0);
+        const phaseState = i => (i === current || (phases[i].rolling && open) ? 'now' : i < current ? 'past' : 'next');
+        const status = now > Date.parse('2027-02-14T00:00:00+08:00') ? '已出榜' : open ? '进行中' : now > deadline ? '评审中' : '即将开始';
+        const art = name => '/events/typhon/' + name + '.webp?v=12';
         const email = '819167238@qq.com';
+        const standalone = document.documentElement.dataset.eventPage === 'cup';
+        const posters = [
+            { art: 'cup', title: '提丰杯赛事总海报' },
+            ...tracks.map(t => ({ art: t.art, title: t.name + '赛区海报' }))
+        ];
+        const posterSrc = p => art(p.art + '-poster');
         const poster = Vue.ref(null);
         const posterDialog = Vue.ref(null);
+        const posterBody = Vue.ref(null);
+        const enlarged = Vue.ref(false);
         const copyStatus = Vue.ref('');
-        const entry = Vue.ref(null);
-        const rules = Vue.ref(null);
-        const jumpTo = (heading) => {
-            heading.focus({ preventScroll: true });
-            heading.scrollIntoView({ block: 'start' });
-        };
-        const showPoster = async (art, title) => {
-            poster.value = { url: '/events/typhon/' + art + '-poster.webp', title };
+        let feedbackTimer;
+
+        const showPoster = async art => {
+            poster.value = posters.find(p => p.art === art);
+            enlarged.value = false;
             await Vue.nextTick();
-            posterDialog.value.showModal();
-            posterDialog.value.scrollTop = 0;
+            if (!posterDialog.value) return;
+            if (!posterDialog.value.open) posterDialog.value.showModal();
+            posterBody.value.scrollTo(0, 0);
+        };
+        const stepPoster = step => {
+            const index = posters.findIndex(p => p.art === poster.value.art);
+            showPoster(posters[(index + step + posters.length) % posters.length].art);
         };
         const copyEmail = async () => {
             try {
@@ -86,81 +119,74 @@ const TyphonCup = {
             } catch {
                 copyStatus.value = '请选中上方邮箱复制';
             }
+            clearTimeout(feedbackTimer);
+            feedbackTimer = setTimeout(() => { copyStatus.value = ''; }, 3600);
         };
-        return { tracks, awards, email, poster, posterDialog, copyStatus, copyEmail, showPoster, entry, rules, jumpTo, selectedTrack };
+        Vue.onUnmounted(() => clearTimeout(feedbackTimer));
+        return {
+            standalone, tracks, selectedTrack, awards, solo, phases, phaseState, leftText, open, status, art, email,
+            copyStatus, copyEmail, poster, posterDialog, posterBody, enlarged, showPoster, stepPoster, posterSrc
+        };
     },
     template: `
     <main class="cup-page">
-        <a class="cup-back" href="/" @click.exact.prevent="$emit('leave')">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg>
-            返回广场
-        </a>
+        <a v-if="!standalone" class="cup-back" href="/" @click.exact.prevent="$emit('leave')">← 返回广场</a>
         <section class="cup-hero" aria-labelledby="cup-title">
-            <div class="cup-orbit" aria-hidden="true"></div>
+            <img class="cup-hero-art" src="/events/typhon/key-v3.webp" width="1472" height="704" fetchpriority="high" alt="">
             <div class="cup-hero-copy">
-                <p class="cup-organizer">RP HUB 官方赛事 <span>第一届</span></p>
+                <p class="cup-organizer"><span class="cup-status" :class="{ live: open }">{{ status }}</span>RP Hub 官方赛事 · 第一届</p>
                 <h1 id="cup-title">提丰杯</h1>
                 <p class="cup-subtitle">RP 卡创作大奖赛</p>
+                <p class="cup-hero-meta">三个赛区独立评审，各取前十 · 奖池 4 万+ 饼干与 2,100 元京东 E 卡</p>
                 <div class="cup-hero-actions">
-                    <button class="cup-jump" @click="jumpTo(rules)">比赛规则 <span aria-hidden="true">↓</span></button>
-                    <button class="cup-poster-link" @click="jumpTo(entry)">投稿方式</button>
-                    <button class="cup-poster-link" @click="showPoster('cup', '提丰杯赛事总海报')">赛事总海报 <span aria-hidden="true">↗</span></button>
+                    <a class="cup-jump" href="#entry-title">报名与交稿</a>
+                    <button class="cup-poster-link" type="button" @click="showPoster('cup')">看赛事海报</button>
                 </div>
             </div>
-            <img class="cup-hero-art" src="/events/typhon/cup.webp" fetchpriority="high" alt="">
         </section>
+        <nav class="cup-nav" aria-label="提丰杯目录">
+            <a href="#cup-rules-title">赛区与规则</a>
+            <a href="#entry-title">投稿方式</a>
+            <a href="#prize-title">奖池</a>
+            <a href="#schedule-title">赛程</a>
+            <p class="cup-countdown" v-if="open"><time datetime="2027-01-31T23:59+08:00">1 月 31 日截稿</time><b>{{ leftText }}</b></p>
+        </nav>
         <div class="cup-layout">
-            <section class="cup-divisions" aria-labelledby="tracks-title">
-                <h2 id="tracks-title">参赛赛区</h2>
-                <p class="cup-lede">每人限选一个赛区，提交一件作品。三个赛区独立评审，各取前十。</p>
-                <div class="cup-tracks">
-                    <button v-for="t in tracks" :key="t.art" class="cup-track" :class="'is-' + t.art"
-                            :aria-label="'查看' + t.name + '赛区海报'" @click="showPoster(t.art, t.name + '赛区海报')">
-                        <img :src="'/events/typhon/'+t.art+'.webp'" alt="">
-                        <span class="cup-track-body"><strong>{{ t.name }}</strong><span>{{ t.theme }}</span></span>
-                        <span class="cup-track-arrow" aria-hidden="true">↗</span>
+            <section class="cup-rules" aria-labelledby="cup-rules-title">
+                <h2 tabindex="-1" id="cup-rules-title">赛区与规则</h2>
+                <p class="cup-lede">每人限选一个赛区，提交一件活动期间新创的作品。三个赛区独立评审，各取前十。</p>
+                <div class="cup-rule-selector" role="group" aria-label="查看各赛区规则">
+                    <button v-for="t in tracks" :key="t.art" type="button" class="cup-track" :data-track="t.art"
+                        :aria-pressed="selectedTrack.art === t.art" aria-controls="track-rules" @click="selectedTrack = t">
+                        <img :src="art(t.art)" width="630" height="788" alt="" loading="lazy">
+                        <span class="cup-track-name"><strong>{{ t.name }}</strong><small>{{ t.theme }}</small></span>
                     </button>
                 </div>
-            </section>
-            <aside class="cup-entry" aria-labelledby="entry-title">
-                <h2 id="entry-title" ref="entry" tabindex="-1">报名与交稿</h2>
-                <div class="cup-ticket-date">
-                    <div><small>投稿截止</small><span>2027 年</span></div>
-                    <p><time datetime="2027-01-31T23:59">01.31 <small>23:59</small></time></p>
-                </div>
-                <div class="cup-ticket-main">
-                    <p class="cup-email">{{ email }}</p>
-                    <button class="cup-copy" @click="copyEmail"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>复制投稿邮箱</button>
-                    <small role="status" v-if="copyStatus">{{ copyStatus }}</small>
-                    <p>以邮件发送时间为准，投稿即报名。标题写「【提丰杯】＋赛区＋作品名」，例如：</p>
-                    <p class="cup-subject">【提丰杯】脑洞大开-午夜便利店守则</p>
-                    <details><summary>邮件正文与附件</summary>
-                        <ul><li>作者昵称与 ID、参赛赛区、作品名、作品简介。</li>
-                            <li>赛区补充说明、推荐模型与实测表现；注明非自制素材来源，IP 二创写明原作、角色出处与时间线。</li>
-                            <li>附原创与合规声明，确认作品为活动期间新创、仅投一区一件、素材已获所需授权并同意赛事规则。</li>
-                            <li>附上平台导出的 JSON 或 PNG。发送前确认能正常导入、开场白显示正常。</li>
-                        </ul>
-                    </details>
-                </div>
-                <div class="cup-ticket-foot">赛事交流 QQ 群 <b>1135775596</b></div>
-            </aside>
-            <section class="cup-rules" aria-labelledby="cup-rules-title">
-                <header class="cup-rule-heading"><h2 ref="rules" tabindex="-1" id="cup-rules-title">比赛规则</h2><span>第一届 · RP Hub 运营组</span></header>
-                <p class="cup-rule-intro">每人选一个赛区，交一件活动期间新创的作品。请在收到本批放行通知后再公开发布。</p>
-                <div class="cup-rule-selector" role="group" aria-label="查看各赛区规则">
-                    <button v-for="t in tracks" :key="t.art" type="button" :aria-pressed="selectedTrack.art === t.art" @click="selectedTrack = t">{{ t.name }}</button>
-                </div>
-                <div class="cup-rule-sheet" :class="'sheet-' + selectedTrack.art">
-                    <div class="cup-rule-overview"><div><h3>{{ selectedTrack.name }}赛区</h3><p>{{ selectedTrack.direction }}</p></div>
-                        <div class="cup-rule-length"><small>建议完成度参考线</small><strong>{{ selectedTrack.length }}</strong><span>{{ selectedTrack.scope }}</span></div>
+                <section id="track-rules" class="cup-rule-sheet" aria-labelledby="track-title">
+                    <div class="cup-track-head">
+                        <h3 id="track-title" aria-live="polite">{{ selectedTrack.name }}<small>{{ selectedTrack.theme }}</small></h3>
+                        <button class="cup-track-open" type="button" :aria-label="'查看' + selectedTrack.name + '赛区海报'"
+                             @click="showPoster(selectedTrack.art)">赛区海报</button>
                     </div>
-                    <p>{{ selectedTrack.note }}</p>
-                    <p class="cup-rule-footnote">字数仅供判断基础完成度，排名按下表评分。</p>
-                    <details class="cup-rubric"><summary>查看{{ selectedTrack.name }}评分表 <span>满分 100 分</span></summary>
-                        <table><caption class="sr-only">{{ selectedTrack.name }}评分表</caption><thead><tr><th scope="col">评分项</th><th scope="col">分值</th><th scope="col">评审看点</th></tr></thead>
-                        <tbody><tr v-for="row in selectedTrack.scores" :key="row[0]"><th scope="row">{{ row[0] }}</th><td>{{ row[1] }}</td><td>{{ row[2] }}</td></tr></tbody></table>
+                    <dl class="cup-track-facts">
+                        <div><dt>写什么</dt><dd>{{ selectedTrack.direction }}</dd></div>
+                        <div><dt>注意</dt><dd>{{ selectedTrack.note }}</dd></div>
+                        <div><dt>建议字数</dt><dd><b>{{ selectedTrack.length }}</b>（{{ selectedTrack.scope }}）<small>只用来判断基础完成度，排名按下表评分。</small></dd></div>
+                    </dl>
+                    <details class="cup-rubric" open>
+                        <summary>{{ selectedTrack.name }}评分表 <span>满分 100 分</span></summary>
+                        <table :aria-label="selectedTrack.name + '评分表'">
+                            <thead><tr><th scope="col">评分项</th><th scope="col">分值</th><th scope="col">评审看点</th></tr></thead>
+                            <tbody>
+                                <tr v-for="row in selectedTrack.scores" :key="row[0]">
+                                    <th scope="row">{{ row[0] }}</th><td><span class="cup-weight" :style="{ '--w': row[1] }">{{ row[1] }}</span></td><td>{{ row[2] }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
                     </details>
-                </div>
+                </section>
+                <h3 class="cup-common-title">通用规则</h3>
+                <p class="cup-lede">三个赛区都适用。请在收到本批放行通知后再公开发布。</p>
                 <div class="cup-common-rules">
                     <details><summary>参赛资格与定稿</summary><p>群内成员可参加，评委须回避参赛。以第一封邮件的赛区、作品和版本为准，后续重复投递无效。发出后不得改稿、换区或撤回。仅在核实附件损坏、无法导入时，可重传同一版本。</p></details>
                     <details><summary>原创、内容与合规</summary><p>三赛区均禁 R18。广场已发布的旧卡、抄袭盗卡、洗稿套壳、未授权搬运或改编、未经打磨的一键生成卡、低质量批量模板、缺少核心设定或无法互动的作品，均不进入评分。作品与投稿材料不得攻击他人或恶意引战。</p><p>违规一经核实将取消资格，已发布作品予以下架；严重违规可影响后续赛季参赛资格。评审期间以红包或利益交换接触评委，也会被取消资格。</p></details>
@@ -168,23 +194,85 @@ const TyphonCup = {
                     <details><summary>什么时候能发广场？</summary><p>收到通知前公开作品会破坏盲审，取消评奖资格。放行后用自己的账号发布，在简介注明「第一届提丰杯参赛作品」及匿名编号。可调整卡名、封面和简介，正文、角色设定和世界书须与交稿版本一致。</p><p>放行后 7 天内未发布视为放弃赛季内公开发布，仍保留评奖资格。放行通知仅告知可发布，分数和点评随最终榜单公布。</p></details>
                 </div>
             </section>
+            <aside class="cup-entry" aria-labelledby="entry-title">
+                <h2 id="entry-title" tabindex="-1">报名与交稿</h2>
+                <div class="cup-ticket-date">
+                    <span>投稿截止</span>
+                    <time datetime="2027-01-31T23:59+08:00">2027.01.31 <small>23:59</small></time>
+                    <em v-if="open">{{ leftText }}</em>
+                </div>
+                <div class="cup-ticket-main">
+                    <p class="cup-label">投稿邮箱</p>
+                    <p class="cup-email">{{ email }}</p>
+                    <button class="cup-copy" type="button" @click="copyEmail">
+                        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
+                        复制投稿邮箱
+                    </button>
+                    <small role="status">{{ copyStatus }}</small>
+                    <ol class="cup-steps">
+                        <li><b>选好赛区</b>每人一个赛区、一件作品，发出后不能改。</li>
+                        <li><b>写好标题</b>「【提丰杯】＋赛区＋作品名」，例如：<span class="cup-subject">【提丰杯】脑洞大开-午夜便利店守则</span></li>
+                        <li><b>附上作品</b>平台导出的 JSON 或 PNG，发送前确认能正常导入、开场白显示正常。</li>
+                    </ol>
+                    <details><summary>邮件正文要写的内容</summary>
+                        <ul><li>作者昵称与 ID、参赛赛区、作品名、作品简介。</li>
+                            <li>赛区补充说明、推荐模型与实测表现；注明非自制素材来源，IP 二创写明原作、角色出处与时间线。</li>
+                            <li>原创与合规声明：作品为活动期间新创、仅投一区一件、素材已获所需授权，并同意赛事规则。</li>
+                        </ul>
+                    </details>
+                </div>
+                <div class="cup-ticket-foot"><span>赛事交流 QQ 群</span><b>1135775596</b></div>
+            </aside>
             <section class="cup-prizes" aria-labelledby="prize-title">
-                <h2 id="prize-title">全赛事奖池</h2>
-                <div class="cup-prize-values"><p><b>4 万+</b> 饼干</p><p><b>2,100</b> 元京东 E 卡</p></div>
-                <p>另设五项全场单人奖，发放 KFC 礼品卡。排名奖与一项全场单人奖可兼得。</p>
-                <details><summary>全场单人奖</summary><p>最佳 RP 卡奖为 100 元 KFC 礼品卡；最佳文风奖、最具创新奖、最佳人设奖各 50 元。老大偏爱奖每名 50 元，名额由主办方确定，可空缺或增发。每件作品最多获一项单人奖，本届不设参与奖。</p></details>
-                <details><summary>各赛区排名奖</summary><table><thead><tr><th>每赛区名次</th><th>饼干 / 人</th><th>京东 E 卡 / 人</th></tr></thead><tbody>
-                    <tr v-for="row in awards" :key="row[0]"><td v-for="(value, i) in row" :key="i">{{ value }}</td></tr>
+                <h2 tabindex="-1" id="prize-title">全赛事奖池</h2>
+                <div class="cup-rewards">
+                    <div class="cup-prize-values">
+                        <p><small>饼干</small><b>4 万+</b></p>
+                        <p><small>京东 E 卡</small><b>2,100 元</b></p>
+                        <p class="cup-prize-note">另设五项全场单人奖，发放 KFC 礼品卡。排名奖与一项全场单人奖可以兼得。</p>
+                    </div>
+                    <img :src="art('cup')" width="630" height="788" alt="小R 捧着奖杯" loading="lazy">
+                </div>
+                <details open><summary>各赛区排名奖 <span>每个赛区各取前十</span></summary><table class="cup-award-table"><thead><tr><th>名次</th><th>饼干 / 人</th><th>京东 E 卡 / 人</th></tr></thead><tbody>
+                    <tr v-for="row in awards" :key="row[0]"><th scope="row">{{ row[0] }}</th><td>{{ row[1] }}</td><td>{{ row[2] }}</td></tr>
                 </tbody></table></details>
+                <details><summary>全场单人奖 <span>KFC 礼品卡</span></summary><table class="cup-award-table"><thead><tr><th>奖项</th><th>KFC 礼品卡 / 人</th></tr></thead><tbody>
+                    <tr v-for="row in solo" :key="row[0]"><th scope="row">{{ row[0] }}</th><td>{{ row[1] }}</td></tr>
+                </tbody></table><p>老大偏爱奖名额由主办方确定，可空缺或增发。每件作品最多获一项单人奖，本届不设参与奖。</p></details>
             </section>
             <section class="cup-schedule" aria-labelledby="schedule-title">
-                <h2 id="schedule-title">发布与开奖</h2>
-                <dl><dt>2026 年 11 月 28 日</dt><dd>开放投稿，按赛区分批盲审。</dd><dt>评委评分结束</dt><dd>收到通知后，即可自行将参赛卡发布至广场。</dd>
-                    <dt>2 月 1 日至 9 日</dt><dd>完成收尾评分、仲裁与单项奖合议。</dd><dt>2 月 10 日至 13 日</dt><dd>统分，拟获奖名单公示 3 天。</dd><dt>2027 年 2 月 14 日</dt><dd>公布最终排名并发奖。获奖卡按第 1–3、4–6、7–10 名分批推荐，每批间隔 2 天；未进赛区前十的单人奖作品进入第一批。感谢 sta1n 提供奖品支持。</dd></dl>
+                <h2 tabindex="-1" id="schedule-title">赛程</h2>
+                <ol>
+                    <li v-for="(p, i) in phases" :key="p.at" :class="phaseState(i)">
+                        <b>{{ p.at }}<small v-if="phaseState(i) === 'now'">进行中</small></b>
+                        <p>{{ p.text }}</p>
+                    </li>
+                </ol>
             </section>
         </div>
-        <dialog class="cup-lightbox" ref="posterDialog" aria-labelledby="cup-poster-title" @click.self="$event.currentTarget.close()">
-            <div v-if="poster"><header><strong id="cup-poster-title">{{ poster.title }}</strong><button autofocus aria-label="关闭海报" @click="$refs.posterDialog.close()">×</button></header><img :src="poster.url" :alt="poster.title"></div>
+        <footer class="event-footer" v-if="standalone">
+            <a href="/" @click.exact.prevent="$emit('leave')">← 返回广场</a>
+            <a href="/events/archive.html">往届赛事 →</a>
+            <a href="#top">回到顶部 ↑</a>
+        </footer>
+        <dialog class="cup-lightbox" ref="posterDialog" aria-labelledby="cup-poster-title"
+            @keydown.left.prevent="stepPoster(-1)" @keydown.right.prevent="stepPoster(1)"
+            @click.self="posterDialog.close()" @close="poster = null">
+            <div v-if="poster">
+                <header>
+                    <strong id="cup-poster-title" aria-live="polite">{{ poster.title }}</strong>
+                    <a class="cup-save" :href="posterSrc(poster)" :download="poster.title + '.webp'">保存图片</a>
+                    <button type="button" aria-label="上一张海报" @click="stepPoster(-1)">‹</button>
+                    <button type="button" aria-label="下一张海报" @click="stepPoster(1)">›</button>
+                    <button type="button" autofocus aria-label="关闭海报" @click="posterDialog.close()">×</button>
+                </header>
+                <div class="cup-poster-body" ref="posterBody">
+                    <button type="button" :aria-label="enlarged ? '缩小海报' : '放大海报'" :aria-pressed="enlarged" @click="enlarged = !enlarged">
+                        <img :key="poster.art" :src="posterSrc(poster)" :alt="poster.title" width="1200" height="2040">
+                    </button>
+                </div>
+                <p class="cup-poster-tip">点海报放大，左右键切换。四张：总海报和三个赛区。</p>
+            </div>
         </dialog>
     </main>`
 };

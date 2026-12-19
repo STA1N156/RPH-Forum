@@ -24,7 +24,7 @@ function askForRejection(scope, subject) {
     return openReviewDialog(dialog, () => {
         const text = reason.value.trim();
         if ([...text].length < (isCard ? 10 : 1)) {
-            reason.setCustomValidity(isCard ? '拒绝原因至少写 10 个字' : '请填写退回原因');
+            reason.setCustomValidity(isCard ? '退回原因至少写 10 个字' : '请填写退回原因');
             reason.reportValidity();
             return;
         }
@@ -76,4 +76,18 @@ function openReviewDialog(dialog, readDecision) {
         dialog.addEventListener('close', () => { dialog.remove(); resolve(decision); }, { once: true });
         dialog.showModal();
     });
+}
+
+// UI 模板的退回：原因可以不写（服务端允许空），写了作者能看到。和角色卡用同一种对话框。
+function askTemplateRejection(subject) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'rejection-dialog';
+    dialog.setAttribute('aria-labelledby', 'template-rejection-title');
+    dialog.innerHTML = `<form method="dialog">
+        <h2 id="template-rejection-title"></h2>
+        <label>退回原因<textarea name="reason" rows="3" maxlength="500" autofocus placeholder="可以不写；写了作者能看到"></textarea></label>
+        <footer><button type="button">取消</button><button type="submit">确认退回</button></footer>
+    </form>`;
+    dialog.querySelector('h2').textContent = '退回模板「' + subject + '」';
+    return openReviewDialog(dialog, () => ({ reason: dialog.querySelector('textarea').value.trim() }));
 }

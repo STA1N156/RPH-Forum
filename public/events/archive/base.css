@@ -1,50 +1,102 @@
+/* Shared navigation and reading defaults for standalone event pages. */
+/* 和广场同一套颜色（V12）：中性深灰底，紫色只用在可点的地方。 */
 :root {
-    color-scheme: light;
-    --surface: #fbfbfd;
-    --panel: #fff;
-    --ink: #202234;
-    --subtle: #596071;
-    --line: #dfe2e9;
-    --accent: #354ab4;
-    --muted-accent: #edf0fb;
-    --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, Georgia, serif;
-}
-:root[data-app-theme="dark"] {
     color-scheme: dark;
-    --surface: #171922;
-    --panel: #21232e;
-    --ink: #f4f2f7;
-    --subtle: #bdc1d1;
-    --line: #393d4d;
-    --accent: #afbaff;
-    --muted-accent: #2c3151;
+    --surface: #151516;
+    --panel: #1c1c1e;
+    --field: #262628;
+    --ink: #f2f1ee;
+    --subtle: #bdbab4;
+    --muted: #908d88;
+    --line: #ffffff17;
+    --accent: #ab9ff2;
+    --muted-accent: #ab9ff221;
+    --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, Georgia, serif;
+    --gutter: clamp(16px, 4vw, 52px);
+    --event-enter-x: 0px;
+}
+:root[data-app-theme="light"] {
+    color-scheme: light;
+    --surface: #f6f5f3;
+    --panel: #fff;
+    --field: #ecebe7;
+    --ink: #1e1d1b;
+    --subtle: #4f4c47;
+    --muted: #6f6b65;
+    --line: #0000001a;
+    --accent: #5a47c8;
+    --muted-accent: #5a47c816;
 }
 * { box-sizing: border-box; }
-body { margin: 0; color: var(--ink); background: var(--surface); font: 15px/1.5 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
-h1, h2, h3, p { margin: 0; }
-a { color: inherit; }
-button, input { font: inherit; }
-a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-[hidden] { display: none !important; }
-.wrap { width: min(1080px, calc(100% - 60px)); margin-inline: auto; }
-.masthead { background: var(--panel); border-bottom: 1px solid var(--line); }
-.masthead-inner, .brand, .back, .crumb { display: flex; align-items: center; }
-.masthead-inner { min-height: 64px; gap: 16px; }
-.brand { gap: 9px; font-size: 17px; font-weight: 680; }
-.brand svg { display: block; width: 30px; height: 30px; padding: 6px; border-radius: 9px; color: white; background: #4954bb; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.back, .crumb { min-height: 44px; color: var(--subtle); text-decoration: none; font-size: 13px; font-weight: 550; }
-.crumb::before { content: "/"; color: var(--subtle); opacity: .6; margin-right: 16px; }
-.back { margin-left: auto; gap: 8px; }
-.back span { font-size: 18px; }
-.back:hover, .crumb:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
-@media (max-width: 640px) {
-    .wrap { width: calc(100% - 32px); }
-    .masthead-inner { min-height: 54px; gap: 10px; }
-    .brand { gap: 7px; font-size: 15px; }
-    .brand svg { width: 26px; height: 26px; border-radius: 7px; }
-    .crumb::before { margin-right: 10px; }
+body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--surface);
+    font: 15px/1.65 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-text-size-adjust: 100%;
 }
-
+body:has(dialog[open]) { overflow: hidden; }
+p, h1, h2, h3, figure { margin: 0; }
+h2 { font-size: clamp(21px, 2.1vw, 26px); line-height: 1.4; }
+a { color: inherit; text-decoration: none; }
+button, input { font: inherit; color: inherit; }
+button { background: none; padding: 0; border: 0; }
+button, summary { cursor: pointer; }
+button, a, input, summary { -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+[hidden] { display: none !important; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.wrap { width: min(1160px, 100% - 2 * var(--gutter)); margin-inline: auto; }
+.masthead { background: var(--panel); border-bottom: 1px solid var(--line); }
+.masthead-inner, .masthead-inner a, .masthead-inner button { display: flex; align-items: center; }
+.masthead-inner { min-height: 66px; gap: 4px; font-size: 14px; }
+.masthead-inner a, .masthead-inner button { color: var(--subtle); justify-content: center; min-height: 44px; }
+.masthead-inner .brand { gap: 10px; font-size: 18px; font-weight: 700; color: var(--ink); margin-right: clamp(10px, 4vw, 42px); }
+.masthead-inner .tab { position: relative; align-self: stretch; padding: 0 clamp(10px, 2vw, 20px); font-weight: 550; }
+/* 返回上一级：在站点标志前面，箭头悬停时往左挪一点。 */
+.masthead-inner .masthead-back { gap: 4px; margin: 0 6px 0 -8px; padding: 0 12px 0 8px; border-radius: 22px; color: var(--ink); font-weight: 550; }
+.masthead-inner .masthead-back:hover { background: var(--muted-accent); color: var(--accent); }
+.masthead-back svg { transition: transform .2s cubic-bezier(.2,.8,.2,1); }
+.masthead-back:hover svg { transform: translateX(-3px); }
+.masthead-inner .tab[aria-current], .masthead-inner a:hover { color: var(--accent); }
+.tab[aria-current]::after { content: ""; position: absolute; inset: auto 18% 0; height: 3px; background: currentColor; border-radius: 2px 2px 0 0; }
+.masthead-inner button { width: 44px; border-radius: 11px; }
+.masthead-inner button:hover { background: var(--muted-accent); color: var(--accent); }
+#event-theme { margin-left: auto; }
+#event-theme[hidden] + button { margin-left: auto; }
+:root[data-app-theme="light"] .sun, :root[data-app-theme="dark"] .moon { display: none; }
+#event-feedback:not(:empty) {
+    position: fixed; z-index: 20; bottom: calc(28px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+    padding: 10px 20px; background: var(--ink); color: var(--surface); border-radius: 10px; font-size: 14px; white-space: nowrap;
+}
+dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--line); padding: 0; border-radius: 16px; }
+dialog::backdrop { background: #08080cc9; }
+#event-copy { width: min(400px, calc(100vw - 32px)); }
+#event-copy form { display: grid; gap: 14px; padding: 24px; }
+#event-copy input { width: 100%; background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 16px; }
+#event-copy button { min-height: 44px; color: var(--accent); background: var(--muted-accent); border-radius: 8px; }
+.event-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line);
+    padding: 12px 0 calc(20px + env(safe-area-inset-bottom)); margin-top: 40px; font-size: 14px; color: var(--subtle);
+}
+.event-footer a { display: inline-flex; min-height: 44px; align-items: center; gap: 7px; }
+.event-footer a:hover { color: var(--accent); }
+@media (max-width: 620px) {
+    .masthead-inner { gap: 0; min-height: 56px; }
+    .masthead-inner .brand { margin-right: 7px; width: 44px; justify-content: start; }
+    .masthead-inner .masthead-back { width: 44px; padding: 0; margin: 0 2px 0 -10px; justify-content: center; }
+    .masthead-back span { display: none; }
+    .brand span { display: none; }
+    .brand img { width: 32px; height: 32px; }
+    .masthead-inner .tab { padding: 0 10px; }
+}
+@media (max-width: 348px) {
+    .masthead-inner .tab { padding: 0 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+    a, button { transition: color .15s, background-color .15s, border-color .15s; }
+}
 /* Independent event pages can carry the selected artwork into the next page. */
 @media (prefers-reduced-motion: no-preference) {
     @view-transition { navigation: auto; }

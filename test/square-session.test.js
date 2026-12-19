@@ -1,0 +1,184 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+// 运行广场实际的请求、阅读器、通知和账号逻辑。登录记录、宿主和请求均为内存中的替身。
+function setup({ token = "first", blocked = [] } = {}) {
+  const events = {}, sent = [], imported = [], messages = [];
+  const response = (data) => ({ ok: true, json: async () => data });
+  const here = { origin: "https://test.invalid", pathname: "/", hash: "", reloads: 0,
+    reload() { this.reloads++; } };
+  const parent = {
+    postMessage(msg, origin) {
+      if (msg.type !== "RPH_FORUM_IMPORT_CARD") return;
+      imported.push(msg.requestId);
+      events.message({ source: parent, origin,
+        data: { type: "RPHUB_IMPORT_RESULT", requestId: msg.requestId, name: "海风" } });
+    },
+  };
+  const local = { user_token: token, "plaza-blocked-authors-v1": JSON.stringify(blocked) };
+  const ctx = vm.createContext({
+    URL, URLSearchParams, crypto, setTimeout, clearTimeout, setInterval() {},
+    Vue: { reactive: v => v }, parent, location: here,
+    localStorage: { getItem: key => local[key] ?? null },
+    document: { addEventListener(name, cb) { events[name] = cb; } },
+    addEventListener(name, cb) { events[name] = cb; },
+    fetch: async (url, opts) => {
+      sent.push([url.pathname, opts.method]);
+      return response({});
+    },
+  });
+  ctx.window = ctx;
+  for (const name of ["square-discovery", "square-collections", "square-hub", "square-notice", "square-reader"]) {
+    vm.runInContext(readFileSync(join(__dirname, "../public", name + ".js"), "utf8"), ctx, { filename: name });
+  }
+  const [hub, notice, reader, api] = vm.runInContext("[hubMixin, noticeMixin, SquareReader, SquareAPI]", ctx);
+  events.message({ source: parent, origin: "https://hub.invalid", data: { type: "RPHUB_IMPORT_READY" } });
+  const card = { id: "a", favorite_count: 4, reviewed_at: "v1" };
+  const app = {
+    ...hub.data(), ...notice.data(), ...hub.methods, ...notice.methods,
+    user: token ? { id: 1, download_credits: 1 } : null,
+    cards: [card], byId: new Map([[card.id, card]]), p: { saved: [] },
+    notify: msg => messages.push(msg),
+    toggle(ids, id) { ids.includes(id) ? ids.splice(ids.indexOf(id), 1) : ids.unshift(id); },
+  };
+  const page = {
+    ...reader.data(), ...reader.methods, card, data: { metrics: { ...card } }, user: app.user,
+    $nextTick() {},
+    $emit(k, v) {
+      if (k === "credits") app.setCredits(v);
+      if (k === "notify") app.notify(v);
+    },
+  };
+  for (const [component, obj] of [[hub, app], [reader, page]]) {
+    for (const [name, get] of Object.entries(component.computed)) Object.defineProperty(obj, name, { get });
+  }
+  hub.mounted.call(app);
+  return { app, api, page, ctx, card, here, events, local, sent, imported, messages, response };
+}
+
+test("工作台换号、退出、登录或从浏览器缓存恢复时，广场按新身份重新加载一次", () => {
+  for (const [start, next, event] of [
+    ["a", "b", "storage"], ["a", "", "storage"], ["", "b", "storage"],
+    ["a", "b", "pageshow"], ["a", "", "visibilitychange"],
+  ]) {
+    const { app, here, local, events } = setup({ token: start });
+    app.checkNotice = app.loadInbox = () => {};
+    app.startNotices();
+    events.storage({ key: "user_token" });
+    assert.equal(here.reloads, 0);
+    local.user_token = next;
+    events[event]({ key: "user_token", persisted: true });
+    events.storage({ key: "user_token" });
+    assert.equal(here.reloads, 1);
+  }
+});
+
+test("换号后即使 storage 事件尚未到达，旧页面也不能继续发评论、收藏或加载用户列表", async () => {
+  const { app, api, local, sent } = setup();
+  local.user_token = "second";
+  await app.accountAction("save", "a");
+  await assert.rejects(api.api("/api/cards/a/comments", { content: "一段测试评论" }), /登录状态已变更/);
+  await assert.rejects(api.page("/api/cards?mine=1"), /登录状态已变更/);
+  assert.equal(sent.length, 0);
+  assert.equal(app.savedIds.length, 0);
+});
+
+test("请求在途时退出，旧回执不再修改页面", async () => {
+  const { app, ctx, response, local, card } = setup();
+  const wait = Promise.withResolvers();
+  ctx.fetch = () => wait.promise;
+  const saving = app.accountAction("save", card.id);
+  local.user_token = "";
+  wait.resolve(response({ favorite: true, favorite_count: 5 }));
+  await saving;
+  assert.equal(card.favorite_count, 4);
+  assert.equal(app.savedIds.length, 0);
+});
+
+test("用掉最后一次额度后读取文件失败，原页立即免扣重试，第二次导入成功", async () => {
+  const { page, ctx, response, imported, messages } = setup();
+  let requests = 0;
+  ctx.fetch = async url => {
+    if (url.pathname.endsWith("/download"))
+      return response({ new_credits: 0, previously_downloaded: !!requests++, downloads_count: 8,
+        download_url: "/api/cards/a/download/file" });
+    return { ok: requests > 1, headers: { get: () => "1" }, arrayBuffer: async () => new ArrayBuffer(1) };
+  };
+  for (const cost of ["paid", "again"]) {
+    assert.equal(page.transferCost(), cost);
+    await page.transfer("import");
+    assert.equal(page.transferMode, "import");
+    await page.transfer("import");
+    assert.equal(page.user.download_credits, 0);
+    assert.equal(page.data.metrics.downloads_count, 8);
+  }
+  assert.match(messages[0], /读取卡片文件失败/);
+  assert.match(messages[1], /已将「海风」导入/);
+  assert.equal(imported.length, 1);
+});
+
+test("取卡过程中切换账号时不向宿主发送文件，记账失败时不能显示已获取", async () => {
+  const { api, card, page, local, imported, ctx, response } = setup();
+  ctx.fetch = async () => ({ ok: false, json: async () => ({ error: "暂不可用" }) });
+  await page.transfer("import");
+  await page.transfer("import");
+  assert.equal(page.transferCost(), "paid");
+  ctx.fetch = async url => url.pathname.endsWith("/download")
+    ? response({ download_url: "/api/cards/a/download/file" })
+    : { ok: true, headers: { get: () => "1" }, async arrayBuffer() {
+        local.user_token = "second";
+        return new ArrayBuffer(1);
+      } };
+  await assert.rejects(api.transfer(card, true), /登录状态已变更/);
+  assert.equal(imported.length, 0);
+});
+
+test("增删收藏后列表和详情使用服务端计数，较晚返回的旧详情和已读状态不能覆盖", async () => {
+  const { app, api, page, card } = setup();
+  const detail = Promise.withResolvers(), seen = Promise.withResolvers();
+  api.getCard = () => detail.promise;
+  api.api = async (path, _, method) => path.endsWith("/seen") ? seen.promise :
+    method === "DELETE" ? { favorite: false, favorite_count: 0 } : { favorite: true, favorite_count: 12 };
+  const loading = page.load(), checking = app.acknowledge(card);
+  await app.accountAction("save", card.id);
+  detail.resolve({ ...card, favorite_count: 6, metrics: { favorite_count: 6 } });
+  seen.resolve({ favorite: false });
+  await Promise.all([loading, checking]);
+  assert.equal(card.favorite_count, 12);
+  assert.equal(page.stats[2][2], 12);
+  assert.ok(app.savedIds.includes(card.id));
+  await app.accountAction("save", card.id);
+  assert.equal(card.favorite_count, 0);
+  assert.equal(page.stats[2][2], 0);
+  assert.equal(app.savedIds.length, 0);
+});
+
+test("屏蔽一个作者后，未入首页的其他作者作品仍在广场收藏里", async () => {
+  const { app, api } = setup({ blocked: [{ id: 7 }] });
+  api.api = async path => {
+    if (path === "/api/user/me") return { user: app.user };
+    if (!path.includes("favorites")) return [];
+    return { pageSize: 12, total: 2, page: 1, items: [
+      { id: "b", name: "秋", uploader_user_id: 7 }, { id: "c", name: "春", uploader_user_id: 9 },
+    ] };
+  };
+  app.loadMyWorks = () => {};
+  app.adopt = cards => app.cards.push(...cards);
+  await app.syncAccount();
+  assert.deepEqual(app.cards.map(c => c.id), ["a", "c"]);
+  assert.deepEqual(Array.from(app.otherSaved, c => c.id), ["b"]);
+});
+
+test("模板回复通知直达工作台评论，角色卡回复继续在广场内打开", async () => {
+  const { app, here } = setup();
+  await app.openMessage({ type: "reply", template_id: "t" });
+  const params = new URL(here.href, here.origin).searchParams;
+  assert.equal(params.get("open"), "template");
+  assert.equal(params.get("id"), "t");
+  assert.equal(params.get("section"), "comments");
+  app.openCardById = (id, comments) => [id, comments];
+  assert.deepEqual(await app.openMessage({ type: "reply", card_id: "a" }), ["a", true]);
+});

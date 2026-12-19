@@ -81,48 +81,82 @@ test('a bridge injected into the head observes the later body and reports expans
     assert.deepEqual(messages.at(-1), { type: 'slash_command', frameId: 'opening-1', content: '/echo 开场' });
 });
 
-test('native vertical scrolling survives card handlers while other gestures reach the card', () => {
+test('vertical swipes that the card cannot scroll are handed to the page, other gestures reach the card', () => {
     const document = new EventTarget();
     const events = new EventTarget();
     const bubble = [];
-    injectBridge({
+    const messages = [];
+    const context = {
         document, requestAnimationFrame() {},
+        parent: { postMessage(message) { messages.push({ ...message }); } },
+        getComputedStyle: () => ({ overflowY: 'auto' }),
         addEventListener(type, handler, options) {
             if (options === true || options?.capture) events.addEventListener(type, handler);
             else bubble.push([type, handler]);
         }
-    });
+    };
+    injectBridge(context);
     // A card registers its own capture handlers after the bridge, before the bubble phase.
     for (const type of ['wheel', 'touchstart', 'touchmove', 'click']) {
         events.addEventListener(type, event => {
-            event.reachedCard = !event.defaultPrevented;
+            event.reachedCard = true;
             if (type === 'wheel' || type === 'touchmove') event.preventDefault();
         });
     }
     for (const [type, handler] of bubble) events.addEventListener(type, handler);
-    function send(type, fields, reachesCard) {
-        const event = Object.assign(new Event(type, { cancelable: true }), fields);
+    function send(type, fields, reachesCard, cancelled = reachesCard && (type === 'wheel' || type === 'touchmove')) {
+        const { timeStamp, ...rest } = fields;
+        const event = Object.assign(new Event(type, { cancelable: true }), rest);
+        if (timeStamp !== undefined) Object.defineProperty(event, 'timeStamp', { value: timeStamp });
         events.dispatchEvent(event);
         assert.equal(Boolean(event.reachedCard), reachesCard, type);
-        assert.equal(event.defaultPrevented, reachesCard && (type === 'wheel' || type === 'touchmove'), type);
+        assert.equal(event.defaultPrevented, cancelled, type);
     }
+    const scrolls = () => messages.filter(m => m.type === 'rph_scroll').map(m => [m.dy, m.source]);
     const wheel = { deltaX: 1, deltaY: 60 };
     const touch = (clientX, clientY) => ({ clientX, clientY });
-    const start = { touches: [touch(20, 20)] };
-    const vertical = { touches: [touch(22, 80)] };
-    send('wheel', wheel, false);
+    const start = { touches: [touch(20, 80)] };
+
+    // Nothing inside can scroll: the bridge cancels the frame's own default and the page scrolls.
+    send('wheel', wheel, false, true);
+    send('wheel', { deltaX: 1, deltaY: 3, deltaMode: 1 }, false, true);
+    assert.deepEqual(scrolls(), [[60, 'wheel'], [48, 'wheel']]);
     send('wheel', { ...wheel, ctrlKey: true }, true);
     send('wheel', { deltaX: 60, deltaY: 1 }, true);
     send('touchstart', start, true);
-    send('touchmove', vertical, false);
+    assert.equal(messages.at(-1).type, 'rph_scroll_hold');
+    send('touchmove', { touches: [touch(21, 70)], timeStamp: 10 }, false, true);
+    send('touchmove', { touches: [touch(21, 40)], timeStamp: 26 }, false, true);
+    assert.deepEqual(scrolls().slice(2), [[10, 'touch'], [30, 'touch']]);
     send('touchmove', { touches: [touch(22, 80), touch(10, 30)] }, true);
+    send('touchend', { touches: [], timeStamp: 30 }, false, false);
+    assert.equal(messages.at(-1).type, 'rph_scroll_end');
+    assert.ok(messages.at(-1).velocity > 1, 'a quick swipe keeps gliding outside');
+    // The finger was dragging, so the click that follows does not press a card button.
+    send('click', { timeStamp: 40 }, false, true);
+    send('click', { timeStamp: 900 }, true, false);
     send('touchstart', start, true);
-    send('touchmove', { touches: [touch(80, 22)] }, true);
-    send('click', {}, true);
+    send('touchmove', { touches: [touch(20, 60)], timeStamp: 910 }, false, true);
+    send('touchend', { touches: [], timeStamp: 920 }, false, false);
+    send('touchstart', start, true);
+    send('touchend', { touches: [], timeStamp: 971 }, false, false);
+    send('click', { timeStamp: 980 }, true, false);
+    send('touchstart', start, true);
+    send('touchmove', { touches: [touch(80, 82)] }, true);
+
+    // A panel inside the card that can still move keeps the gesture; nothing is handed over.
+    Object.assign(events, { nodeType: 1, scrollHeight: 500, clientHeight: 200, scrollTop: 0, parentElement: null });
+    const before = messages.length;
+    send('wheel', wheel, false, false);
+    send('touchstart', start, true);
+    send('touchmove', { touches: [touch(21, 60)], timeStamp: 50 }, false, false);
+    assert.equal(messages.filter(m => m.type === 'rph_scroll').length, scrolls().length);
+    assert.equal(messages.slice(before).filter(m => m.type === 'rph_scroll').length, 0);
+
     document.fullscreenElement = {};
     send('wheel', wheel, true);
     send('touchstart', start, true);
-    send('touchmove', vertical, true);
+    send('touchmove', { touches: [touch(21, 60)] }, true);
 });
 
 test('template frame styles do not force vertical clipping at the root', () => {

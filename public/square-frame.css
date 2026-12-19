@@ -1,0 +1,161 @@
+/* Keep the same srcdoc browsing context while promoting the panel to the
+   dialog layer. No card reinitialisation when the reader changes width. */
+dialog.wx-frame[open] {
+  position: relative;
+  inset: auto;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+  background: transparent;
+  animation: none;
+  color: var(--fg, #f4f4fa);
+  color-scheme: inherit;
+  text-align: left;
+  font: inherit;
+}
+.wx-frame .wx-frame-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 10px;
+  min-height: 38px;
+}
+.wx-frame-bar > strong,
+.wx-frame-bar > select {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  font-family: inherit;
+  font-size: .94em;
+  line-height: 1.5;
+  font-weight: 550;
+  color: inherit;
+}
+.wx-frame .wx-frame-select {
+  width: auto;
+  background-color: var(--field, #20212d);
+  border: 1px solid var(--line, #a9abd421);
+  border-radius: 10px;
+  padding: 7px;
+  cursor: pointer;
+}
+.wx-frame-bar > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+  height: 38px;
+  min-width: 38px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  font: inherit;
+  font-size: .89em;
+  color: var(--dim, #babacd);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wx-frame-bar > .wx-frame-text { padding: 0 9px; }
+.wx-frame-bar > .wx-frame-expand {
+  color: var(--ac, #b2a6ff);
+  background: var(--sel, #9383ff23);
+}
+.wx-frame-bar > button:hover { background: var(--hover, #c8caff10); color: var(--fg, #fff); }
+.wx-frame-bar svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wx-frame-body { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.wx-frame .wx-frame-copy {
+  white-space: pre-wrap;
+  line-height: 1.96;
+  color: var(--dim, #babacd);
+  margin: 0;
+}
+.wx-frame-block + .wx-frame-block { margin-top: 16px; }
+.wx-frame iframe.executable-html-frame {
+  display: block;
+  width: 100%;
+  height: min(58dvh, 520px);
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: #fff;
+  color-scheme: inherit;
+  transition: none;
+}
+.wx-frame .wx-frame-block .wx-frame-prose { background: transparent; }
+.wx-frame .wx-frame-command {
+  position: sticky;
+  bottom: 6px;
+  z-index: 2;
+  display: block;
+  overflow-wrap: anywhere;
+  margin: 8px 0;
+  padding: 10px 14px;
+  background: var(--fg, #fff);
+  color: var(--bg, #11121a);
+  border-radius: 12px;
+  font-size: .92em;
+}
+dialog.wx-frame.wx-frame-wide[open] {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bar, #171822);
+}
+.wx-frame-wide .wx-frame-bar {
+  box-sizing: border-box;
+  flex: none;
+  gap: 9px;
+  margin: 0;
+  padding: calc(8px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));
+  border-bottom: 1px solid var(--line, #a9abd421);
+}
+.wx-frame-wide .wx-frame-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.wx-frame-wide .wx-frame-copy,
+.wx-frame-wide .wx-frame-block:has(.wx-frame-prose) {
+  width: min(calc(100% - 36px), 780px);
+  margin: 20px auto;
+}
+.wx-frame-wide .wx-frame-command { margin: 8px 16px; }
+@media(max-width:820px) {
+  .wx-frame .wx-frame-bar { gap: 3px; }
+  .wx-frame-bar > button { min-width: 42px; height: 44px; }
+  .wx-frame-bar > .wx-frame-text { padding-inline: 5px; }
+  .wx-frame .wx-frame-select { min-height: 44px; }
+  .rd-content > div > .wx-frame:not(.wx-frame-wide) > .wx-frame-body {
+    width: calc(100% + 2 * var(--space));
+    margin-inline: calc(-1 * var(--space));
+  }
+  .rd-content > div > .wx-frame:not(.wx-frame-wide) :is(.wx-frame-copy, .wx-frame-block:has(.wx-frame-prose)) {
+    padding-inline: var(--space);
+  }
+}

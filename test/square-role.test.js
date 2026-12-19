@@ -1,0 +1,222 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+const read = (name) => readFileSync(join(__dirname, "../public", name), "utf8");
+const Vue = vm.runInNewContext(read("vue.global.js") + "\nVue");
+const index = read("index.html");
+// 编译实际主页和空态，检查 Vue 最终渲染出的按钮和文案，无需启动浏览器或服务。
+const render = Vue.compile(
+  index.slice(index.indexOf('<section v-if="writer"'), index.lastIndexOf("</template>", index.indexOf("</main>"))),
+  { decodeEntities: (s) => s, isCustomElement: (tag) => tag === "ico", hoistStatic: false },
+);
+const text = ({ children }) =>
+  Array.isArray(children) ? Array.from(children, text).join("") : children || "";
+function profile(app) {
+  const tree = render(app, []);
+  const buttons = [];
+  function visit(node) {
+    if (node.type === "button") buttons.push(node);
+    if (Array.isArray(node.children)) node.children.forEach(visit);
+  }
+  visit(tree);
+  return {
+    text: text(tree),
+    buttons: buttons.map((b) => text(b).trim()),
+    click: (label) => buttons.find((b) => text(b).trim() === label).props.onClick(),
+  };
+}
+
+function setup({ viewer = 1, writer = 1, cards = 0, unreviewed = 0, info = {} } = {}) {
+  const ctx = vm.createContext({
+    Vue, URLSearchParams, location: { pathname: "/", hash: "" },
+    SquareDiscovery: { rules: () => ({ params: new URLSearchParams() }) },
+    addEventListener() {},
+  });
+  ctx.window = ctx.parent = ctx;
+  for (const name of ["square-hub.js", "square-remote.js", "square-notice.js"])
+    vm.runInContext(read(name), ctx, { filename: name });
+  const [hub, remote, notice, api] = vm.runInContext("[hubMixin, remoteMixin, noticeMixin, SquareAPI]", ctx);
+  const calls = [];
+  api.page = async (path) => {
+    const q = new URL(path, "https://local.invalid").searchParams;
+    calls.push(Object.fromEntries(q));
+    return { total: q.get("zone") ? unreviewed : cards };
+  };
+  const details = { id: writer, card_count: 0, unreviewed_count: 0, template_count: 0, follower_count: 0, ...info };
+  api.api = async () => ({ ...details });
+  const app = {
+    ...hub.data(), ...remote.data(), ...notice.data(),
+    user: viewer ? { id: viewer } : null,
+    writer: { id: writer, user: "小白" },
+    ready: true, tipsEnabled: true, results: [], p: { follows: [] },
+    tab: "", scrolled: false, sort: "", error: "",
+    chips: [["writer", "小白"]], mine: {}, modes: {}, sorts: [],
+    mateSrc: () => "", notify() {},
+    toggle(a, id) { a.includes(id) ? a.splice(a.indexOf(id), 1) : a.unshift(id); },
+    follow(id) { return this.accountAction("follow", id); },
+  };
+  for (const mixin of [hub, remote, notice]) {
+    for (const [k, fn] of Object.entries(mixin.computed))
+      Object.defineProperty(app, k, { get: fn });
+    for (const [k, fn] of Object.entries(mixin.methods)) app[k] = fn.bind(app);
+  }
+  return { app, api, calls, details, remote, location: ctx.location };
+}
+
+test("访客没有账号操作，未确定身份时不提前显示作者或玩家入口", async () => {
+  const { app } = setup({ viewer: null });
+  assert.equal(app.role, "guest");
+  assert.deepEqual(Array.from(app.hubEntries, ([k]) => k), ["blocks", "announcement", "rules", "templates"]);
+  app.user = { id: 1 };
+  await app.loadWriter();
+  assert.equal(app.role, "unknown");
+  assert.equal(app.roleName, "");
+  assert.equal(app.writerRole, "unknown");
+  assert.deepEqual(profile(app).buttons, []);
+  assert.doesNotMatch(profile(app).text, /作者作品|玩家|收到打赏/);
+});
+
+test("自己两个分区的卡和已公开模板都算，自己的非公开卡不因公开计数为零而被忽略", async () => {
+  for (const input of [{ cards: 2 }, { unreviewed: 1 }, { info: { template_count: 1 } }]) {
+    const { app, calls } = setup(input);
+    await Promise.all([app.loadMyWorks(), app.loadWriter()]);
+    assert.deepEqual(calls, [
+      { view: "list", mine: "1", owned: "1", limit: "1" },
+      { view: "list", mine: "1", owned: "1", limit: "1", zone: "unreviewed" },
+      // 认出身份以后再取一次自己的作品，数一数审核中、被退回的。
+      { mine: "1", owned: "1", limit: "100" },
+    ]);
+    assert.equal(app.role, "author");
+    assert.equal(app.writerRole, "author");
+    assert.deepEqual(Array.from(app.hubEntries.slice(0, 5), ([k]) => k),
+      ["my-page", "mine", "upload", "template-upload", "earnings"]);
+    assert.ok(profile(app).buttons.includes("创作收益"));
+    assert.doesNotMatch(profile(app).text, /投稿第一张卡|还没有发布作品/);
+  }
+});
+
+test("玩家自己的主页只保留投稿和编辑，他人主页只说明一次且不显示作品工具和统计", async () => {
+  for (const own of [true, false]) {
+    const { app } = setup({ writer: own ? 1 : 2 });
+    if (own) await app.loadMyWorks();
+    await app.loadWriter();
+    const view = profile(app);
+    assert.equal(app.writerRole, "player");
+    assert.equal(app.canTip, false);
+    assert.equal(app.ownTipsKey, 0);
+    assert.match(view.text, /玩家/);
+    assert.doesNotMatch(view.text, /作者作品|关注|打赏|收益|角色卡|去看看别的作品/);
+    assert.deepEqual(view.buttons, own ? ["投稿第一张卡", "编辑资料"] : []);
+    if (own) {
+      assert.equal(app.roleName, "玩家");
+      assert.ok(!app.hubEntries.some(([k]) => ["mine", "earnings", "my-page"].includes(k)));
+    } else assert.equal(view.text.match(/Ta 还没有公开的作品/g)?.length, 1);
+  }
+});
+
+test("分区请求失败或模板计数缺失时保留未知身份，重试恢复，晚到的旧结果不会覆盖新身份", async () => {
+  const { app, api, details } = setup();
+  const page = api.page;
+  await app.loadWriter();
+  api.page = async (path) => {
+    if (path.includes("zone=unreviewed")) throw Error("offline");
+    return { total: 0 };
+  };
+  await app.loadMyWorks();
+  assert.equal(app.role, "unknown");
+  assert.deepEqual(profile(app).buttons, ["重新加载"]);
+  api.page = page;
+  delete details.template_count;
+  await app.loadMyWorks();
+  assert.equal(app.role, "unknown");
+  details.template_count = 0;
+  let finish;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  api.page = () => pending;
+  const stale = app.loadMyWorks();
+  api.page = page;
+  await app.loadMyWorks();
+  assert.equal(app.role, "player");
+  finish({ total: 1 });
+  await stale;
+  assert.equal(app.role, "player");
+});
+
+test("他人资料加载失败时不出现作者操作或玩家标签，重试后按公开信息识别", async () => {
+  const { app, api } = setup({ writer: 2, info: { card_count: 1 } });
+  const get = api.api;
+  api.api = async () => { throw Error("offline"); };
+  await app.loadWriter();
+  assert.equal(app.writerRole, "unknown");
+  assert.equal(app.canTip, false);
+  assert.deepEqual(profile(app).buttons, ["重新加载"]);
+  assert.doesNotMatch(profile(app).text, /关注|玩家|打赏/);
+  api.api = get;
+  await app.loadWriter();
+  assert.equal(app.writerRole, "author");
+  assert.equal(app.canTip, true);
+  assert.ok(profile(app).buttons.includes("关注"));
+});
+
+test("只有模板的作者可直达其模板，刷新后保留关注，取消关注采用服务端人数", async () => {
+  const { app, api, remote, location } = setup({ writer: 2, info: { template_count: 2, following: true, follower_count: 9 } });
+  await app.loadWriter();
+  app.remoteFollows = [];
+  remote.watch.remoteFollows.call(app);
+  const view = profile(app);
+  assert.deepEqual(view.buttons, ["已关注", "打赏", "查看 UI 模板"]);
+  assert.doesNotMatch(view.text, /没有公开的作品|暂无可显示|公开角色卡|作者作品/);
+  view.click("查看 UI 模板");
+  const q = new URL(location.href, "https://local.invalid").searchParams;
+  assert.equal(q.get("open"), "author");
+  assert.equal(q.get("id"), "2");
+  assert.equal(q.get("section"), "templates");
+  const calls = [];
+  api.api = async (path, _, method) => {
+    calls.push([path, method]);
+    return { following: false, follower_count: 12 };
+  };
+  await view.click("已关注");
+  assert.deepEqual(calls, [["/api/authors/2/follow", "DELETE"]]);
+  assert.equal(app.writerInfo.following, false);
+  assert.equal(app.writerInfo.follower_count, 12);
+  assert.ok(profile(app).buttons.includes("关注"));
+});
+
+test("卡片计数头缺失、空白或不正确时，有作品的用户仍是作者", async () => {
+  let count;
+  const ctx = vm.createContext({
+    Vue, URL, URLSearchParams, location: { origin: "https://local.invalid" },
+    SquareDiscovery: { rules: () => ({ params: new URLSearchParams() }) },
+    addEventListener() {},
+    fetch: async () => ({
+      ok: true, headers: { get: () => count }, json: async () => [{ id: 1 }],
+    }),
+  });
+  ctx.window = ctx.parent = ctx;
+  const api = vm.runInContext(read("square-hub.js") + "\nSquareAPI", ctx);
+  for (count of [null, "", " ", "0", "-1", "NaN", "0.5", "15"]) {
+    assert.equal((await api.page("/api/cards?mine=1&limit=1")).total, count === "15" ? 15 : 1);
+  }
+});
+
+test("无收益区只在本人主页计入身份，公开模板仍可独立展示", async () => {
+  for (const viewer of [1, null]) {
+    const { app, details } = setup({ viewer, writer: 2, info: { unreviewed_count: 1 } });
+    await app.loadWriter();
+    assert.equal(app.writerRole, "player");
+    assert.deepEqual(profile(app).buttons, []);
+    assert.equal(app.canTip, false);
+    details.template_count = 1;
+    await app.loadWriter();
+    assert.equal(app.writerTemplatesOnly, true);
+    assert.deepEqual(profile(app).buttons, ["关注", "打赏", "查看 UI 模板"]);
+  }
+  const { app } = setup({ unreviewed: 1, info: { unreviewed_count: 1 } });
+  await Promise.all([app.loadMyWorks(), app.loadWriter()]);
+  assert.equal(app.writerRole, "author");
+  assert.match(profile(app).text, /无收益区/);
+});

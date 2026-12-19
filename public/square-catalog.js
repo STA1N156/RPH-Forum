@@ -1,0 +1,180 @@
+// Only the display copy is condensed. The original tags and list_copy remain intact.
+function prepareCatalog(data) {
+  // Local front-page picks use stable IDs so refreshing the sample won't change
+  // which cover is paired with a title. Missing picks simply drop out.
+  const picks = [
+    "21843571-13ee-4ac8-83fb-00e878c20211", // 天穹九层
+    "563c2f2a-a7c9-42c6-ac54-244d861bc289", // 在旧电脑里苏醒的未来 AI
+    "24178578-68c9-4f95-a050-923f91d92581", // 昆仑镜主与三界中转站
+    "4095021a-2a81-4a6f-85b0-3c47a8d19cc2", // 晓之夜歌
+    "c6cca55e-2926-47c2-86f4-51cb7eefb69f", // 都市修仙模拟器
+    "eeef34bd-a37f-47d6-9b8e-fc44831ca676", // 霜翼同行
+    "9f726789-c198-477d-85e3-701d663e4604", // 这是最好的时代，也是最坏的时代
+    "045edeba-c73f-4ee6-b477-d037eed24bbf", // 万界圆梦师
+    "69babf2e-9481-417a-977a-fe9eff72aeb7", // 龙族
+    "ec24ce1d-68eb-4c9e-adf3-8cb9d2de1061", // 你的世界
+    "b8cba4b8-1bc3-446b-8884-e4f110861db8", // 月亮计划大世界
+    "96867e8a-a6b6-473d-8ea3-a6d609584ea7", // 烛龙
+  ];
+  const adult =
+    /R[- ]?18|18\+|NSFW|性奴|调教|洗脑|强制爱|色情|性爱|淫|催眠|NTR|萝莉|肉卡|乱伦|黄油|聊骚|潜规则|魅魔|隐奸|背德|后宫|人妻/i;
+  const contact =
+    /https?:|\d{7,}|(?:投稿|反馈|朋友|聊天|进|加|测试|催更|交流|联系|勾搭)群|群聊|群号|加群|进群|联系方式|qq[:：]/i;
+  const users = new Set(data.map((c) => c.uploader_username?.toLowerCase()));
+  const colors = [
+    "#865571",
+    "#5260a0",
+    "#4f7971",
+    "#855e48",
+    "#596d8a",
+    "#705795",
+  ];
+  const dateFormat = new Intl.DateTimeFormat("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+  });
+
+  function excerpt(source, card) {
+    const clean = source
+      .replace(
+        /【(?:本卡性质|作品定位|卡片信息|游玩说明|作品说明|故事背景|世界|v[\d.]+[^】]*)】/gi,
+        "",
+      )
+      .replace(
+        /(?:[^。！？\n]{0,28}(?:加群|进群|反馈群|测试催更群|群聊|交流群|反馈请加))\s*[:：]?\s*\d{6,}/g,
+        " ",
+      )
+      .replace(/\s+/g, " ")
+      .trim();
+    const sentences = clean
+      .split(/(?<=[。！？])/u)
+      .map((s) => s.trim())
+      .filter(
+        (s) =>
+          s &&
+          !contact.test(s) &&
+          !adult.test(s) &&
+          !/^(?:v?\d+(?:\.\d+)+[：:\s]?|更新[：，]|修复|优化|感谢|关注|反馈|更多卡|【更新|建议使用电脑)/i.test(
+            s,
+          ),
+      );
+    const copy = sentences.join("");
+    if (copy.length >= 8 && !/^(?:ui)?修复/i.test(copy)) return copy;
+    const facts = [];
+    if (card.worldbook_entry_count)
+      facts.push("世界书 " + card.worldbook_entry_count + " 条");
+    if (card.ui_template_count)
+      facts.push("UI 模板 " + card.ui_template_count + " 个");
+    if (!facts.length && card.downloads_count)
+      facts.push(
+        "已下载 " + card.downloads_count.toLocaleString("zh-CN") + " 次",
+      );
+    return facts.join(" · ") || copy;
+  }
+
+  return data.map((c, i) => {
+    const user = c.uploader_username || "匿名";
+    const g = c.discovery_genre || "其他";
+    const rawText = c.list_copy?.excerpt || "";
+    const tags = c.tags || c.list_copy?.tags || [];
+    const labels = [
+      ...new Set(
+        [g, ...tags]
+          .map((t) => t.trim().replace(/^[#＃]+|[,，、]+$/g, ""))
+          .filter(
+            (t) =>
+              t !== "其他" &&
+              t !== c.name &&
+              !users.has(t.toLowerCase()) &&
+              t.length <= 12 &&
+              /[\p{L}]/u.test(t) &&
+              !adult.test(t) &&
+              !contact.test(t) &&
+              !/^(?:RP-?Hub|科技杯|古风杯|古代杯|v?[\d.]+)$/i.test(t),
+          ),
+      ),
+    ];
+    if (!labels.length) {
+      const vocabulary = [
+        "开放世界",
+        "角色扮演",
+        "世界书",
+        "沙盒",
+        "多结局",
+        "生存",
+        "废土",
+        "建造",
+        "纯爱",
+        "都市",
+        "慢热",
+        "工具",
+      ];
+      labels.push(
+        ...vocabulary.filter((t) => c.name.includes(t) || rawText.includes(t)),
+      );
+    }
+    const hay = [user, c.name, g, rawText, ...tags].join(" ").toLowerCase();
+    const pick = picks.indexOf(c.id);
+    const date = new Date(c.updated_at || c.created_at);
+    // Uncurated works stay available, including in search and the original feeds.
+    const order =
+      pick >= 0 ? pick : picks.length + i + (adult.test(hay) ? data.length : 0);
+    return {
+      ...c,
+      user,
+      g,
+      labels,
+      rawText,
+      hay,
+      order,
+      text: excerpt(rawText, c),
+      date: Number.isFinite(date.getTime()) ? dateFormat.format(date) : "",
+      cover: c.sample?"/samples/" + c.id + ".webp":"/api/cards/"+encodeURIComponent(c.id)+"/thumbnail?w=480",
+      ratio:c.ratio||0.72,
+      color: colors[user.codePointAt(0) % colors.length],
+    };
+  });
+}
+
+// Works that share themes with a card, for the bottom of its detail page.
+// Rarer shared tags count for more than common ones; the same setting, a UI
+// of its own and a comparable world book add a little. The author's other
+// works are left to the author page, so they are not repeated here.
+function similarWorks(card, cards, limit = 6) {
+  const seen = new Map();
+  for (const c of cards)
+    for (const t of new Set(c.labels || [])) seen.set(t, (seen.get(t) || 0) + 1);
+  const total = Math.max(cards.length, 1);
+  const mine = new Set(card.labels || []);
+  const size = (c) => Math.log10(1 + (c.worldbook_entry_count || 0));
+  const pool = cards.filter(
+    (c) =>
+      c.id !== card.id &&
+      !(card.uploader_user_id && c.uploader_user_id === card.uploader_user_id),
+  );
+  const ranked = pool
+    .map((c) => {
+      const shared = [...new Set(c.labels || [])]
+        .filter((t) => mine.has(t))
+        .map((t) => [t, Math.log(1 + total / (seen.get(t) || 1))])
+        .sort((x, y) => y[1] - x[1]);
+      let score = shared.reduce((n, [, w]) => n + w, 0);
+      if (card.g && card.g !== "其他" && c.g === card.g) score += 0.6;
+      if (card.ui_template_count && c.ui_template_count) score += 0.3;
+      score -= 0.15 * Math.abs(size(c) - size(card));
+      return { card: c, score, why: shared.slice(0, 2).map(([t]) => t) };
+    })
+    .filter((x) => x.why.length)
+    .sort((x, y) => y.score - x.score || (x.card.order ?? 0) - (y.card.order ?? 0))
+    .slice(0, limit);
+  // A card with rare tags may find few matches; fill from its setting.
+  if (ranked.length < limit && card.g && card.g !== "其他") {
+    const chosen = new Set(ranked.map((x) => x.card.id));
+    pool
+      .filter((c) => c.g === card.g && !chosen.has(c.id))
+      .sort((x, y) => (y.favorite_count || 0) - (x.favorite_count || 0))
+      .slice(0, limit - ranked.length)
+      .forEach((c) => ranked.push({ card: c, score: 0, why: [card.g] }));
+  }
+  return ranked;
+}

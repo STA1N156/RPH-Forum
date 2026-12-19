@@ -90,14 +90,18 @@
         window.addEventListener('pageswap', e => nameCover(sameSitePath(e.activation?.entry?.url), e.viewTransition));
         window.addEventListener('pagereveal', e => {
             const from = previousPath(previouslyRevealed || window.navigation?.activation?.navigationType === 'traverse');
+            window.eventFromPath = from;
             previouslyRevealed = true;
             if (e.viewTransition) nameCover(from, e.viewTransition);
             else enterFrom(from);
         });
     } else {
-        enterFrom(previousPath(false));
+        window.eventFromPath = previousPath(false);
+        enterFrom(window.eventFromPath);
         window.addEventListener('pageshow', e => {
-            if (e.persisted) enterFrom(previousPath(true));
+            if (!e.persisted) return;
+            window.eventFromPath = previousPath(true);
+            enterFrom(window.eventFromPath);
         });
     }
 })();

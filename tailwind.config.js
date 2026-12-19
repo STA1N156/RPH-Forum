@@ -7,7 +7,7 @@ const scale = (name, role) => Object.fromEntries(steps.map(step => [step, role
     : rgb(`${name}-${step}`)]));
 
 module.exports = {
-    content: ['./public/index.html', './public/admin.html'],
+    content: ['./public/index.html', './public/admin.html', './public/studio.html', './public/studio-core.js'],
     theme: {
         extend: {
             fontFamily: {

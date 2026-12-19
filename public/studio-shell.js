@@ -1,0 +1,654 @@
+// Account and publishing workspace. All mutations use the forum's original handlers.
+const StudioShell = (() => {
+  // 完整目录并进了广场的探索页：作品搜索和标签都在那里看，访客看不到 R18。
+  const toExplore = (q = "", tag = "") => {
+    const p = new URLSearchParams({ v: "5" });
+    if (q) p.set("q", String(q).slice(0, 100));
+    if (tag) p.set("tag", String(tag).slice(0, 40));
+    location.assign("/?" + p + "#explore");
+  };
+  // A first visit to the square defaults to dark. Both pages share ForumTheme
+  // thereafter. An RP-Hub host always has the final say.
+  try {
+    if (
+      !localStorage.getItem("forum-appearance") &&
+      !ForumTheme.followsParent
+    ) {
+      const prefs =
+        JSON.parse(localStorage.getItem("wanxiang-preview-1") || "{}") || {};
+      if (
+        Boolean(prefs.light) !==
+        (document.documentElement.dataset.appTheme === "light")
+      )
+        ForumTheme.toggle();
+    }
+  } catch {
+    /* Local storage can be disabled. */
+  }
+  const params = new URLSearchParams(location.search);
+  const intent = params.get("open") || "overview";
+  const section = params.get("section");
+  const id = params.get("id");
+  const itemKinds = ["card", "template", "author"];
+  const protectedViews = [
+    "mine",
+    "settings",
+    "messages",
+    "earnings",
+    "favorites",
+    "mytemplates",
+    "email",
+  ];
+  const validId = (value) => /^[a-z0-9_-]{1,96}$/i.test(value || "");
+  let vm;
+  let retry = null;
+  const localBack = (() => {
+    const fallback = "/?v=5";
+    const text = params.get("back") || fallback;
+    if (!/^\/(?!\/)/.test(text)) return fallback;
+    try {
+      const url = new URL(text, location.origin);
+      if (
+        url.origin !== location.origin ||
+        !["/", "/index.html"].includes(url.pathname)
+      )
+        return fallback;
+      if (!url.searchParams.has("v")) url.searchParams.set("v", "5");
+      return url.pathname + url.search + url.hash;
+    } catch {
+      return fallback;
+    }
+  })();
+  // Keep the native forum navigation between author, card and template while
+  // ensuring a reload always opens the same workspace, even from inside RP-Hub.
+  function path() {
+    const q = new URLSearchParams(location.search);
+    const type = q.get("open");
+    if (type === "cup") return "/events/typhon";
+    return itemKinds.includes(type) && validId(q.get("id"))
+      ? "/" + type + "/" + q.get("id")
+      : "/";
+  }
+  function address(open, value) {
+    const next = new URLSearchParams({ open });
+    if (value) next.set("id", value);
+    if (params.has("back")) next.set("back", localBack);
+    return "/studio.html?" + next;
+  }
+  function url(target) {
+    const [, kind, value] = target.split("/");
+    if (target === "/events/typhon") return address("cup");
+    if (itemKinds.includes(kind)) return address(kind, value);
+    return address(studio.page);
+  }
+  const icon = {
+    props: ["name"],
+    render() {
+      const data = lucide.icons[this.name] || lucide.icons.Circle;
+      return Vue.h(
+        "svg",
+        {
+          class: "st-icon",
+          fill: "none",
+          viewBox: "0 0 24 24",
+          "aria-hidden": "true",
+          stroke: "currentColor",
+          "stroke-width": 1.8,
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        },
+        data[2].map(([tag, attributes]) => Vue.h(tag, attributes)),
+      );
+    },
+  };
+  const studio = Vue.reactive({
+    page: "overview",
+    ready: false,
+    drawer: false,
+    passwordVisible: false,
+    sending: false,
+    intent,
+    section,
+    localBack,
+    // Review console: one tab per queue instead of a stack of folding panels.
+    modTab: "queue",
+    // 待审角色卡、UI 模板各几件：侧栏、分页签和类型切换上都显示，模板队列也不会被漏看。
+    reviewCounts: { cards: null, templates: null },
+    // 在作品详情里刚审完的那一件：详情底部换成「回到队列 / 审下一件」，不用自己关窗口再找。
+    lastReviewed: null,
+    // 审核员今天在这台设备上审了几件（北京时间算一天），审完一件提示里带上，队列顶上也写着。
+    reviewedToday: 0,
+    reviewed(status, kind = "card") {
+      const n = readReviewed() + 1;
+      try {
+        localStorage.setItem(reviewKey(), JSON.stringify({ day: reviewDay(), n }));
+      } catch {}
+      studio.reviewedToday = n;
+      const what = kind === "template" ? "这个模板" : "这部作品";
+      const head = status === "approved" ? "已通过，" + what + "和大家见面了" : "已退回，作者会看到你写的原因";
+      return [10, 20, 30, 50, 80, 100].includes(n)
+        ? head + "。今天已经审了 " + n + " 件，辛苦啦！"
+        : head + " · 今天第 " + n + " 件";
+    },
+    // 送审到现在多久了，排队久的一眼能看出来。
+    since(card) {
+      const t = Date.parse(card?.updated_at || card?.created_at || "");
+      if (!Number.isFinite(t)) return "";
+      const m = Math.max(0, Math.floor((Date.now() - t) / 60000));
+      if (m < 1) return "刚刚";
+      if (m < 60) return m + " 分钟前";
+      const h = Math.floor(m / 60);
+      return h < 24 ? h + " 小时前" : Math.floor(h / 24) + " 天前";
+    },
+    nextReview(currentId) {
+      if (!vm) return null;
+      return (
+        (vm.pagedCards || []).find(
+          (c) =>
+            c.id !== currentId &&
+            (c.review_status === "pending" || c.pending_revision?.status === "pending") &&
+            !c.moderation_state &&
+            c.uploader_user_id !== vm.currentUser?.id,
+        ) || null
+      );
+    },
+    get reviewTotal() {
+      const { cards, templates } = this.reviewCounts;
+      return (cards || 0) + (templates || 0);
+    },
+    modTabs: [
+      ["queue", "待审作品", "ClipboardCheck"],
+      ["archives", "补档申请", "FilePlus2"],
+      ["card-holds", "下架复核", "CirclePause"],
+      ["rejections", "今日退回", "History"],
+      ["preview-timeouts", "开场白超时", "Timer"],
+    ],
+    async modShow(name) {
+      studio.modTab = name;
+      if (name === "queue") return;
+      if (vm.contentSection !== "all") vm.contentSection = "all";
+      await Vue.nextTick();
+      vm.openReviewInbox(name);
+    },
+    tools: [
+      ["upload", "上传角色卡", "FileUp", "阅读须知、作者认证与投稿"],
+      [
+        "template-upload",
+        "上传 UI 模板",
+        "PanelsTopLeft",
+        "提交模板文件与预览",
+      ],
+      ["mine", "我的作品", "LibraryBig", "查看进度、编辑或管理可见性"],
+      ["favorites", "我的收藏", "Bookmark", "查看已收藏作品和版本更新"],
+    ],
+    more: [
+      ["settings", "个人设置", "UserRoundCog", "头像、用户名与评论邮件提醒"],
+      ["blocks", "屏蔽设置", "EyeOff", "标签、作品标题和作者"],
+      ["messages", "消息通知", "Bell", "审核、关注和评论动态"],
+      ["earnings", "创作收益", "Wallet", "热度收益、打赏与提现"],
+      ["announcement", "广场公告", "Megaphone", "查看近期变化与通知"],
+      ["rules", "推荐规则", "BookOpen", "了解作品如何获得推荐"],
+    ],
+    async submit() {
+      if (studio.sending) return;
+      studio.sending = true;
+      try {
+        await vm.handleUserAuth();
+      } finally {
+        studio.sending = false;
+      }
+    },
+    fromAuthorTemplates() {
+      return intent === "author" && section === "templates" &&
+        vm.currentTab === "author" && String(vm.viewingAuthor?.id) === id &&
+        path() === "/author/" + id &&
+        new URLSearchParams(location.search).get("section") === "templates";
+    },
+    leave() {
+      const ref = document.referrer;
+      try {
+        const from = new URL(ref);
+        if (
+          history.length > 1 &&
+          from.origin === location.origin &&
+          ["/", "/index.html"].includes(from.pathname) &&
+          !history.state?.rphFrom &&
+          (!params.has("back") || studio.fromAuthorTemplates())
+        ) {
+          history.back();
+          return;
+        }
+      } catch {}
+      // A dedicated return action must not send Back straight to a dismissed dialog.
+      if (studio.fromAuthorTemplates() && /^\d+$/.test(id))
+        return location.replace("/author/" + id);
+      if (params.has("back")) location.replace(localBack);
+      else location.assign(localBack);
+    },
+    go(name) {
+      studio.drawer = false;
+      vm.showUserMenu = false;
+      vm.showNotifications = false;
+      if (vm.showEmailBindModal) return;
+      // 完整目录已经并进广场的探索页（服务端分页，能翻遍全站），这里只做转跳。
+      if (name === "catalog") return toExplore(vm.searchQuery, vm.selectedTag);
+      if (
+        (protectedViews.includes(name) ||
+          (name === "template-upload" && !vm.isAdmin)) &&
+        !vm.isLoggedIn
+      ) {
+        retry = name;
+        vm.userAuthMode = "login";
+        vm.showUserAuthModal = true;
+        return;
+      }
+      retry = null;
+      if (["login", "register", "forgot"].includes(name)) {
+        if (vm.isLoggedIn) return studio.go("settings");
+        vm.userAuthMode = name;
+        vm.showUserAuthModal = true;
+        return;
+      }
+      if (
+        [
+          "reviews",
+          "archives",
+          "rejections",
+          "card-holds",
+          "preview-timeouts",
+        ].includes(name) &&
+        !vm.canModerate
+      ) {
+        vm.showAdminLogin = true;
+        return;
+      }
+      if (
+        ["archives", "rejections", "card-holds", "preview-timeouts"].includes(
+          name,
+        )
+      ) {
+        vm.openReviewInbox(name);
+        return;
+      }
+      const pages = [
+        "overview",
+        "mine",
+        "reviews",
+        "templates",
+        "mytemplates",
+        "catalog",
+      ];
+      if (pages.includes(name)) {
+        const fromDesk = studio.overview;
+        studio.page = name;
+        vm.searchQuery = "";
+        vm.selectedTag = "";
+        if (name === "reviews") studio.modTab = "queue";
+        if (name === "mine" || name === "reviews" || name === "mytemplates")
+          vm.openMine(name !== "reviews");
+        else vm.currentTab = "all";
+        vm.contentSection = ["templates", "mytemplates"].includes(name)
+          ? "uitemplates"
+          : "all";
+        // The desk and catalog use the same underlying tab, so switching
+        // between the two does not trigger the native tab watcher.
+        if (fromDesk && name === "catalog") vm.loadCatalog();
+        if (path() === "/") history.replaceState(null, "", address(name));
+        window.scrollTo({ top: 0, behavior: "instant" });
+        return;
+      }
+      const actions = {
+        upload: () => {
+          vm.contentSection = "all";
+          vm.handleUploadClick();
+        },
+        "template-upload": () => {
+          studio.page = "templates";
+          vm.currentTab = "all";
+          vm.contentSection = "uitemplates";
+          vm.handleUploadClick();
+        },
+        favorites: () => vm.openFavorites(),
+        settings: () => vm.openUserSettingsModal(),
+        email: () => vm.openEmailChange(),
+        earnings: () => vm.openNewApiModal(),
+        messages: () => Vue.nextTick(() => vm.toggleNotifications()),
+        blocks: () => vm.openBlockSettings(),
+        tags: () => vm.handleLogoClick(),
+        search: () => vm.openSearch(),
+        rules: () => vm.openRecommendationRules(),
+        announcement: () => {
+          vm.showAnnouncementModal = true;
+        },
+        admin: () => {
+          if (vm.isAdmin) studio.go("reviews");
+          else vm.showAdminLogin = true;
+        },
+        cup: () => vm.enterCup(),
+      };
+      actions[name]?.();
+    },
+    get overview() {
+      return (
+        this.page === "overview" &&
+        (!this.ready ||
+          !vm ||
+          (vm.currentTab === "all" &&
+            vm.contentSection === "all" &&
+            !vm.searchQuery &&
+            !vm.selectedTag))
+      );
+    },
+  });
+  const reviewDay = () =>
+    new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const reviewKey = () => "rph-reviewed-" + (vm?.currentUser?.id || (vm?.isAdmin ? "admin" : "guest"));
+  function readReviewed() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(reviewKey()));
+      return saved?.day === reviewDay() && Number.isInteger(saved.n) ? saved.n : 0;
+    } catch {
+      return 0;
+    }
+  }
+  // 审核员带 mine=1 取列表，服务端给的就是待审队列；总数在 X-Total-Count。管理员靠登录 cookie。
+  let reviewTimer = 0;
+  async function loadReviewCounts() {
+    if (!vm?.canModerate) return;
+    const headers = {};
+    const token = !vm.isAdmin && (() => {
+      try {
+        return localStorage.getItem("user_token");
+      } catch {
+        return "";
+      }
+    })();
+    if (token) headers.Authorization = "Bearer " + token;
+    const count = (path) =>
+      fetch(path, { headers, cache: "no-store", credentials: "same-origin" })
+        .then((r) => (r.ok ? Number(r.headers.get("X-Total-Count")) : NaN))
+        .then((n) => (Number.isFinite(n) ? n : null))
+        .catch(() => null);
+    const [cards, templates] = await Promise.all([
+      count("/api/cards?mine=1&zone=reviewed&limit=1"),
+      count("/api/ui-templates?mine=1&limit=1"),
+    ]);
+    studio.reviewCounts = { cards, templates };
+  }
+  function bind(instance) {
+    vm = instance;
+    // 详情里的作品从待审变成通过或退回，记下来，底部换成下一步的按钮。
+    // 新卡看审核状态，已公开作品的新版看新版的状态（通过后新版没了，退回后变成 rejected）。
+    const reviewState = (card) =>
+      card?.pending_revision?.status === "pending" ? "pending"
+        : card?.review_status === "approved" && card?.pending_revision?.status === "rejected" ? "rejected"
+          : card?.review_status;
+    vm.$watch(
+      () => [vm.selectedCard?.id, reviewState(vm.selectedCard)],
+      ([id, status], before) => {
+        if (!id) return (studio.lastReviewed = null);
+        const [oldId, oldStatus] = before || [];
+        if (vm.canModerate && id === oldId && oldStatus === "pending" && ["approved", "rejected"].includes(status))
+          studio.lastReviewed = { id, status };
+        else if (id !== oldId) studio.lastReviewed = null;
+      },
+    );
+    vm.$watch(
+      () => [vm.currentUser?.id, vm.isAdmin],
+      () => (studio.reviewedToday = readReviewed()),
+      { immediate: true },
+    );
+    // 进审核队列、审完一件（列表长度变了）、换身份时都重新数一遍。
+    vm.$watch(
+      () => [vm.canModerate, studio.page, vm.currentListLength, vm.isReviewQueue],
+      ([can]) => {
+        if (!can) return (studio.reviewCounts = { cards: null, templates: null });
+        clearTimeout(reviewTimer);
+        reviewTimer = setTimeout(loadReviewCounts, 250);
+      },
+      { immediate: true },
+    );
+    vm.$watch(
+      () => [vm.showUserAuthModal, vm.showEmailBindModal, vm.isLoggedIn],
+      ([auth, bind, logged]) => {
+        if (auth || bind) return;
+        const target = retry;
+        retry = null;
+        if (logged && target) Vue.nextTick(() => studio.go(target));
+        else if (
+          logged &&
+          ["login", "register", "forgot"].includes(intent) &&
+          params.has("back")
+        )
+          studio.leave();
+      },
+    );
+    vm.$watch(
+      () => [vm.userAuthMode, vm.showUserAuthModal],
+      () => {
+        studio.passwordVisible = false;
+      },
+    );
+    vm.$watch(
+      () => vm.contentSection,
+      (section) => {
+        if (!studio.ready || !["all", "uitemplates"].includes(section)) return;
+        if (vm.currentTab === "all" && studio.page !== "overview")
+          studio.page = section === "uitemplates" ? "templates" : "catalog";
+        else if (vm.currentTab === "mine" && !vm.isReviewQueue)
+          studio.page = section === "uitemplates" ? "mytemplates" : "mine";
+        else return;
+        if (path() === "/" && !vm.showUploadModal)
+          history.replaceState(null, "", address(studio.page));
+      },
+    );
+    vm.$watch(
+      () => [vm.searchQuery, vm.selectedTag],
+      ([q, tag]) => {
+        if ((q || tag) && studio.page === "overview") toExplore(q, tag);
+      },
+    );
+    vm.$watch(
+      () => vm.currentTab,
+      (tab) => {
+        if (tab === "mine")
+          studio.page = vm.isReviewQueue
+            ? "reviews"
+            : vm.contentSection === "uitemplates"
+              ? "mytemplates"
+              : "mine";
+        else if (
+          tab === "all" &&
+          ["mine", "reviews", "mytemplates"].includes(studio.page)
+        )
+          studio.page = "overview";
+      },
+    );
+    // Native <dialog> elements already provide their own focus containment.
+    // Keep stacked non-native forms (settings > email, reader > edit) accessible too.
+    const layers = [
+      ["showEmailBindModal", "#st-email-title"],
+      ["showUserAuthModal", "#st-auth-title"],
+      ["showAdminLogin", "#st-admin-title"],
+      ["showTemplateEditModal", ".st-edit"],
+      ["showEditModal", ".st-edit"],
+      ["showUserSettingsModal", ".st-settings"],
+    ];
+    const activePanel = () => {
+      const layer = layers.find(([key]) => vm[key]);
+      if (layer)
+        return document.querySelector(layer[1])?.closest('[role="dialog"]');
+      if (studio.drawer) return document.querySelector(".st-rail.shown");
+    };
+    let previousFocus;
+    vm.$watch(
+      () =>
+        layers.find(([key]) => vm[key])?.[0] || (studio.drawer ? "drawer" : ""),
+      async (key, prior) => {
+        if (!prior) previousFocus = document.activeElement;
+        await Vue.nextTick();
+        if (document.querySelector("dialog[open]")) return;
+        const panel = activePanel();
+        if (!panel) {
+          if (previousFocus?.isConnected)
+            previousFocus.focus({ preventScroll: true });
+          return;
+        }
+        const first = panel.querySelector("input:not([type=file],[disabled])");
+        const target = vm.windowWidth > 820 && first ? first : panel;
+        if (target === panel) panel.tabIndex = -1;
+        target.focus({ preventScroll: true });
+      },
+    );
+    document.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || document.querySelector("dialog[open]"))
+        return;
+      if (event.key === "Tab") {
+        const panel = activePanel();
+        if (!panel) return;
+        const controls = Array.from(
+          panel.querySelectorAll(
+            'a[href],button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),iframe,[tabindex="0"]',
+          ),
+        ).filter((el) => el.getClientRects().length);
+        if (!controls.length) return;
+        const first = controls[0],
+          last = controls[controls.length - 1],
+          active = document.activeElement;
+        if (
+          !panel.contains(active) ||
+          (event.shiftKey
+            ? active === first || active === panel
+            : active === last)
+        ) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+        return;
+      }
+      if (event.key !== "Escape") return;
+      if (vm.showEmailBindModal) {
+        if (vm.emailChangeMode) vm.showEmailBindModal = false;
+        return;
+      }
+      if (vm.showAnnouncementModal) {
+        vm.closeAnnouncement();
+        return;
+      }
+      if (vm.showUserAuthModal) {
+        if (!studio.sending) vm.showUserAuthModal = false;
+        return;
+      }
+      if (vm.showAdminLogin) {
+        vm.showAdminLogin = false;
+        return;
+      }
+      if (vm.showR18Modal) {
+        vm.showR18Modal = false;
+        return;
+      }
+      if (vm.showHeatEditModal) {
+        vm.showHeatEditModal = false;
+        return;
+      }
+      if (vm.showSearchModal) {
+        vm.closeSearch();
+        return;
+      }
+      if (vm.showTagLibrary) {
+        vm.showTagLibrary = false;
+        return;
+      }
+      if (vm.showEditModal) {
+        if (!vm.isEditUploading) vm.showEditModal = false;
+        return;
+      }
+      if (vm.showTemplateEditModal) {
+        if (!vm.isTemplateEditSaving) vm.showTemplateEditModal = false;
+        return;
+      }
+      if (vm.showUserSettingsModal && !vm.userSettingsSaving) {
+        vm.showUserSettingsModal = false;
+        return;
+      }
+      if (
+        vm.showNewApiModal &&
+        !vm.newApiSaving &&
+        !vm.newApiUnbinding &&
+        !vm.newApiRedeeming
+      ) {
+        vm.showNewApiModal = false;
+        return;
+      }
+      if (vm.showTipModal && !vm.tipSubmitting) {
+        vm.showTipModal = false;
+        return;
+      }
+      vm.showUserMenu = false;
+      vm.showNotifications = false;
+      studio.drawer = false;
+    });
+  }
+  async function start() {
+    studio.ready = true;
+    if (vm.showEmailBindModal) {
+      const done = vm.$watch(
+        () => vm.showEmailBindModal,
+        (open) => {
+          if (!open) {
+            done();
+            if (vm.isLoggedIn) start();
+          }
+        },
+      );
+      return;
+    }
+    if (!itemKinds.includes(intent)) {
+      if (intent !== "cup" && !params.has("review")) {
+        studio.go(intent);
+        const q = (params.get("q") || "").trim().slice(0, 100);
+        if (intent === "catalog") toExplore(q);
+      }
+      return;
+    }
+    if (!validId(id)) return;
+    if (studio.fromAuthorTemplates()) {
+      vm.contentSection = "uitemplates";
+    }
+    if (intent === "template") {
+      studio.page = "templates";
+      vm.contentSection = "uitemplates";
+    }
+    await Vue.nextTick();
+    if (section === "comments" && (vm.selectedCard || vm.selectedTemplate))
+      vm.scrollToComments();
+    else if (section === "edit" && vm.selectedCard)
+      vm.startEditCard(vm.selectedCard);
+    else if (section === "edit" && vm.selectedTemplate)
+      vm.startEditTemplate(vm.selectedTemplate);
+    else if (section === "tip" && vm.selectedCard?.uploader_user_id) {
+      const authorId = vm.selectedCard.uploader_user_id;
+      await vm.openAuthor(authorId);
+      const ready = () =>
+        vm.currentTab === "author" &&
+        vm.viewingAuthor?.id === authorId &&
+        Boolean(vm.viewingAuthor?.username);
+      if (ready()) {
+        if (vm.canTipAuthor) vm.openTipModal();
+        return;
+      }
+      const done = vm.$watch(ready, (visible) => {
+        if (!visible) return;
+        done();
+        if (vm.canTipAuthor) vm.openTipModal();
+      });
+      setTimeout(done, 10000);
+    } else if (["download", "import"].includes(section)) {
+      const button = document.querySelector(
+        '[data-transfer="' + section + '"]:not([disabled])',
+      );
+      button?.focus({ preventScroll: true });
+    }
+  }
+  return { studio, icon, bind, start, path, url };
+})();
