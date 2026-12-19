@@ -79,19 +79,27 @@ const noticeMixin = (() => {
           ["templates", "PanelsTopLeft", "UI 模板"],
           ["overview", "LayoutDashboard", "工作台"],
         ];
+        const earnings = ["earnings", "Wallet", "作者收益"];
         const author = [
           ["my-page", "BookUser", "我的作者主页"],
           ["mine", "FolderOpen", "管理作品"],
           ["upload", "CloudUpload", "投稿作品"],
           ["template-upload", "FileCode2", "发布模板"],
-          ["earnings", "Wallet", "作者收益"],
+          earnings,
         ];
         const desk = this.moderator ? [["reviews", "ShieldCheck", "审核队列"]] : [];
         if (this.role === "author") return [...desk, ...author, ...common];
-        if (this.moderator) return [...desk, ...common];
+        // 收益记录可能在最后一件作品下架或删除后仍然存在，审核员也要能直达。
+        if (this.canViewEarnings) return [...desk, earnings, ...common];
         if (this.role === "guest")
           return common.filter(([k]) => !["messages", "settings", "overview"].includes(k));
         return common;
+      },
+      canViewEarnings() {
+        const u = this.user;
+        return !!u && (this.role === "author" || this.moderator || this.myWorksError ||
+          u.has_earnings_history || !!u.newapi_user_id || Number(u.newapi_redeemed_cookies) > 0 ||
+          Number(u.newapi_penalty_cookies) > 0);
       },
       roleName() {
         if (this.moderator) return "审核员";

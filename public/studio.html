@@ -7,13 +7,21 @@
         // existing authorization checks before showing personalized content.
         let firstSession = (() => {
             const admin = fetch('/api/auth/me', { cache: 'no-store' }).catch(() => null);
-            let token;
-            try { token = localStorage.getItem('user_token'); } catch {}
+            const marker = () => {
+                try { return localStorage.getItem('plaza-account-change-v1'); } catch { return null; }
+            };
+            const version = marker();
+            const read = () => {
+                try { return localStorage.getItem('user_token') || ''; } catch { return ''; }
+            };
+            const token = read();
             const readUser = value => fetch('/api/user/me', {
                 cache: 'no-store', headers: { Authorization: 'Bearer ' + value }
             });
             const user = token && readUser(token).catch(() => null);
-            return { admin, user: value => value === token ? user : readUser(value) };
+            // 恢复登录与预取请求共用同一次读取。若加载期间换了账号，再取当前值。
+            return { admin, initial: () => version === marker() ? token : read(),
+                user: value => value === token ? user : readUser(value) };
         })();
     </script>
     <script src="/theme.js?v=20261011-dark"></script>
@@ -448,13 +456,14 @@
         <typhon-cup v-if="cupOpen" aria-labelledby="cup-title" tabindex="-1" @leave="cupOpen = false"></typhon-cup>
         <!-- Main Content -->
         <main v-else :inert="Boolean(selectedCard||selectedTemplate)" :class="{ 'discovery-home': isDiscoveryList, 'author-catalog': currentTab === 'author', 'plaza-home': currentTab === 'all' }" class="site-main flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full">
+            <p v-if="isLoggedIn && !studio.loginStored" class="earn-note is-warn" role="alert">已登录，但浏览器未能保存登录状态。刷新或离开工作台后需要重新登录。请检查是否允许网站存储数据。</p>
             <section v-if="studio.overview" class="st-home">
               <div class="st-profile">
                 <div class="st-me">
                   <user-avatar v-if="currentUser" :user-id="currentUser.id" :name="currentUser.username" :avatar-at="currentUser.avatar_updated_at"></user-avatar>
                   <img v-else src="/wanxiang.svg?v=3" width="60" height="60" alt="">
                   <div><h1>{{currentUser?.username || (isAdmin?'管理员':'创作中心')}}</h1>
-                    <span v-if="currentUser">{{isCertifiedAuthor?'认证作者':'广场用户'}} · 剩余下载额度 {{downloadCredits ?? '—'}} 次</span>
+                    <span v-if="currentUser">{{canModerate?'审核员':isCertifiedAuthor?'已通过投稿认证':'广场用户'}} · 剩余下载额度 {{downloadCredits ?? '—'}} 次</span>
                     <span v-else-if="isAdmin">管理投稿与作品审核</span>
                     <span v-else>登录后即可管理投稿、收藏和消息。</span>
                   </div>
@@ -1989,12 +1998,16 @@
         <div v-if="showNewApiModal" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" @click.self="showNewApiModal = false">
             <div class="modal-panel earn-panel w-full max-w-md max-h-[90vh] overflow-y-auto bg-white shadow-2xl animate-scale-in">
                 <div class="earn-head">
-                    <h3>提现收益</h3>
+                    <h3>创作收益</h3>
                     <button @click="showNewApiModal = false" class="modal-close" aria-label="关闭">
                         <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
                     </button>
                 </div>
                 <div v-if="newApiRewardLoading" class="earn-loading">正在读取收益…</div>
+                <div v-else-if="rewardError" class="earn-loading" role="alert">
+                    <p>{{rewardError}}</p>
+                    <button type="button" class="earn-button" @click="openNewApiModal">重新加载收益</button>
+                </div>
                 <div v-else class="earn-body">
                     <section class="earn-hero">
                         <span class="earn-hero__label">可提现</span>
@@ -2030,7 +2043,9 @@
 
                     <section class="earn-field">
                         <div class="earn-field__head"><label>收到的打赏</label><span v-if="newApiReward.tip_cookies > 0">累计 {{ formatCookieAmount(newApiReward.tip_cookies) }}🍪</span></div>
-                        <ul v-if="receivedTips.length" class="earn-tips">
+                        <p v-if="tipsLoading" class="earn-note">正在读取打赏记录…</p>
+                        <p v-else-if="tipsError" class="earn-note" role="alert">打赏记录暂时没能加载。<button type="button" class="st-link" @click="loadReceivedTips">重试</button></p>
+                        <ul v-else-if="receivedTips.length" class="earn-tips">
                             <li v-for="tip in receivedTips" :key="tip.id">
                                 <user-avatar class="earn-tips__avatar" :user-id="tip.tipper_id" :name="tip.tipper_name || '?'" :avatar-at="tip.tipper_avatar_at"></user-avatar>
                                 <div><b>{{ tip.tipper_name || '已注销用户' }}</b><p v-if="tip.message" class="earn-tips__note">{{ tip.message }}</p><time>{{ formatNoticeTime(tip.completed_at) }}</time></div>

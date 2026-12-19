@@ -32,6 +32,12 @@
   place-items: center;
   border-radius: 50%;
 }
+.wx-account i > b {
+  font-style: normal;
+  font-size: 17px;
+  font-weight: 650;
+  text-transform: uppercase;
+}
 .wx-account > svg {
   margin-left: auto;
   color: var(--muted);

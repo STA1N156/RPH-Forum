@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="/square-sections.css?v=10" />
     <link rel="stylesheet" href="/square-draw.css?v=11" />
     <link rel="preload" href="fonts/ma-shan-zheng-cup.ttf" as="font" type="font/ttf" crossorigin />
-    <script defer src="/square-motion.js?v=10"></script>
+    <script defer src="/square-motion.js?v=20261219.2"></script>
     <script defer src="/vue.global.js"></script>
     <script defer src="/lucide-plaza.js"></script>
     <script defer src="/square-catalog.js?v=7"></script>
@@ -27,13 +27,13 @@
     <script defer src="/square-collections.js?v=8"></script>
     <script defer src="/square-hub.js?v=20261219.1"></script>
     <script defer src="/discovery-history.js?v=20261219"></script>
-    <script defer src="/square-remote.js?v=20261219.1"></script>
-    <script defer src="/square-notice.js?v=20261219.1"></script>
+    <script defer src="/square-remote.js?v=20261219.2"></script>
+    <script defer src="/square-notice.js?v=20261219.2"></script>
     <link rel="stylesheet" href="/square-frame.css?v=7">
     <link rel="stylesheet" href="/square-hub.css?v=20261219.1">
     <link rel="stylesheet" href="/square-polish.css?v=15">
     <link rel="stylesheet" href="/square-onboard.css?v=15">
-    <link rel="stylesheet" href="/square-remote.css?v=20261219.1">
+    <link rel="stylesheet" href="/square-remote.css?v=20261219.2">
     <script defer src="/square-mate.js?v=6"></script>
     <script defer src="/square-onboard.js?v=21"></script>
     <script defer src="/square-reader.js?v=20261219.1"></script>
@@ -81,7 +81,7 @@
             </section>
           </nav>
           <button class="wx-account" @click="open('我的空间')" :title="user?.username||'登录与工作台'">
-              <i><ico n="UserRound"></ico></i><span>{{user?.username||'登录 / 注册'}}<small>{{user?(roleName?roleName+' · 我的空间':'我的空间'):'访问工作台'}}</small></span>
+              <i><b v-if="user" aria-hidden="true">{{Array.from(user.username||'我')[0]}}</b><ico v-else n="UserRound"></ico></i><span>{{user?.username||'登录 / 注册'}}<small>{{user?(roleName?roleName+' · 我的空间':'我的空间'):'访问工作台'}}</small></span>
               <ico n="ChevronRight"></ico>
           </button>
           <footer>
@@ -112,7 +112,7 @@
                 ref="search"
                 type="search"
                 v-model="term"
-                :placeholder="width<375?'搜作品或作者':'搜索作品、作者或标签'"
+                :placeholder="moderator&&width<=415?'搜索':width<375?'搜作品或作者':'搜索作品、作者或标签'"
                 aria-label="搜索作品、作者或标签"
                 @focus="suggest=true"
                 @click="suggest=true"
@@ -136,8 +136,9 @@
               <template v-if="term.trim()">
                 <b v-if="searchHits.length" class="wx-suggest-head">作品</b>
                 <button v-for="c in searchHits" class="hit" @click="detail(c,'搜索')">
-                  <img v-if="p.images" :src="c.cover" alt="" />
+                  <img v-if="p.images" decoding="async" :src="coverAt(c.cover,240)" alt="" />
                   <span>{{c.name}}</span>
+                  <span v-if="c.featured" class="wx-featured">精选</span>
                   <small>{{c.user}}</small>
                 </button>
                 <template v-if="suggestAuthors.length">
@@ -268,7 +269,7 @@
                 </button>
               </nav>
               <p v-if="error">{{error}}</p>
-              <p v-else-if="!ready">正在加载作品…</p>
+              <p v-else-if="!catalogReady&&!ready">正在加载作品…</p>
               <template v-else>
                 <section v-for="k in ['newest','releases']" :key="k" class="rail" :id="k" :aria-label="sectionNames[k]">
                   <div class="rail-title">
@@ -290,27 +291,30 @@
                   <div v-if="k==='newest'" class="arrival-grid" :style="{'--slots':newCount}">
                     <div v-for="c in highlights[k]" :key="c.id" class="arrival" :data-id="c.id">
                       <button class="front-link" @click="readGroup(c,highlights[k],k)" :title="c.name">
-                        <span v-if="p.images" class="tile-art"><img :src="c.cover" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
+                        <span v-if="c.featured" class="wx-featured" :class="{'on-cover':p.images}">精选</span>
+                        <span v-if="p.images" class="tile-art"><img decoding="async" :src="coverAt(c.cover,width<=700?352:480)" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
                         <b>{{c.name}}</b>
                       </button>
                       <div class="line-meta">
                         <button @click="author(c)">{{c.user}}</button>
                         <time :datetime="c.first_approved_at||c.created_at">{{shelfDate(c,k)}}</time>
                       </div>
+                      <square-stats :card="c"></square-stats>
                     </div>
                     <button class="arrival-more mobile" @click="browse(k)"><ico n="ArrowRight"></ico>查看全部</button>
                   </div>
                   <div v-else class="release-grid">
                     <div v-for="c in highlights[k]" :key="c.id" class="release" :data-id="c.id">
                       <button class="release-open" :title="c.name" @click="readGroup(c,highlights[k],k)">
-                        <img v-if="p.images" loading="lazy" :src="c.cover" alt="" />
+                        <img v-if="p.images" loading="lazy" decoding="async" :src="coverAt(c.cover,240)" alt="" />
                         <span class="row-text">
-                          <b>{{c.name}}</b>
+                          <b><span v-if="c.featured" class="wx-featured">精选</span>{{c.name}}</b>
                           <span v-if="p.summary" class="row-preview">{{c.text}}</span>
                           <span class="line-meta">
                             <span>{{c.user}}</span>
                             <time :datetime="c.latest_rank_at">{{shelfDate(c,k)}} 更新</time>
                           </span>
+                          <square-stats :card="c"></square-stats>
                         </span>
                       </button>
                       <button
@@ -361,8 +365,8 @@
                             :data-id="c.id"
                           >
                             <em>{{i+1}}</em>
-                            <img v-if="p.images" :src="c.cover" loading="lazy" alt="" />
-                            <span class="rank-copy"><b>{{c.name}}</b><small>{{c.user}}</small></span>
+                            <img v-if="p.images" decoding="async" :src="coverAt(c.cover,240)" loading="lazy" alt="" />
+                            <span class="rank-copy"><b>{{c.name}}</b><small><span v-if="c.featured" class="wx-featured">精选</span>{{c.user}}</small><square-stats :card="c"></square-stats></span>
                           </button>
                         </div>
                       </div>
@@ -389,13 +393,15 @@
                   <div v-else class="arrival-grid wx-rec-grid" :class="{busy:recHome.busy}" style="--slots:6">
                     <div v-for="c in recHome.items" :key="c.id" v-rec="c" class="arrival" :data-id="c.id">
                       <button class="front-link" @click="readGroup(c,recHome.items,'随机推荐')" :title="c.name">
-                        <span v-if="p.images" class="tile-art"><img :src="c.cover" alt="" loading="lazy" /><small v-if="c.recommendation_reason" class="wx-reason">{{c.recommendation_reason}}</small></span>
+                        <span v-if="c.featured" class="wx-featured" :class="{'on-cover':p.images}">精选</span>
+                        <span v-if="p.images" class="tile-art"><img decoding="async" :src="coverAt(c.cover,width<=700?352:480)" alt="" loading="lazy" /><small v-if="c.recommendation_reason" class="wx-reason">{{c.recommendation_reason}}</small></span>
                         <b>{{c.name}}</b>
                       </button>
                       <div class="line-meta">
                         <button @click="author(c)">{{c.user}}</button>
                         <span v-if="!p.images&&c.recommendation_reason" class="wx-reason-text">{{c.recommendation_reason}}</span>
                       </div>
+                      <square-stats :card="c"></square-stats>
                     </div>
                     <button class="arrival-more mobile" @click="browse('')"><ico n="ArrowRight"></ico>查看全部</button>
                   </div>
@@ -427,9 +433,11 @@
                       :title="c.name"
                       :data-id="c.id"
                     >
-                      <span class="tile-art" v-if="p.images"><img :src="c.cover" loading="lazy" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
+                      <span v-if="c.featured" class="wx-featured" :class="{'on-cover':p.images}">精选</span>
+                      <span class="tile-art" v-if="p.images"><img decoding="async" :src="coverAt(c.cover,width<=700?352:480)" loading="lazy" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
                       <b>{{c.name}}</b>
                       <small>{{c.user}}</small>
+                      <square-stats :card="c"></square-stats>
                     </button>
                   </div>
                 </section>
@@ -514,10 +522,11 @@
               <p v-if="failedShelves.includes(ranking)&&!boardRows.length" class="wx-rec-note wx-shelf-fail">这份榜单暂时没取到<button @click="retryShelf(ranking)" :disabled="retryingShelf===ranking">{{retryingShelf===ranking?'正在重试…':'重试'}}</button></p>
               <button class="board-entry" v-for="(c,i) in boardRows" @click="readGroup(c,boardRows,ranking)" :data-id="c.id" :class="{podium:i<3}">
                 <em>{{i+1}}</em>
-                <img v-if="p.images" :src="c.cover" loading="lazy" alt="" />
+                <img v-if="p.images" decoding="async" :src="coverAt(c.cover,240)" loading="lazy" alt="" />
                 <div>
                   <b>{{c.name}}</b>
-                  <small>{{c.user}}<template v-if="c.worldbook_entry_count"> · 世界书 {{fmt(c.worldbook_entry_count)}}</template><template v-if="c.ui_template_variable_count"> · 变量 {{c.ui_template_variable_count}}</template></small>
+                  <small><span v-if="c.featured" class="wx-featured">精选</span>{{c.user}}<template v-if="c.worldbook_entry_count"> · 世界书 {{fmt(c.worldbook_entry_count)}}</template><template v-if="c.ui_template_variable_count"> · 变量 {{c.ui_template_variable_count}}</template></small>
+                  <square-stats :card="c"></square-stats>
                 </div>
                 <ico n="ChevronRight"></ico>
               </button>
@@ -527,7 +536,11 @@
                 <div class="wx-author-main">
                   <span class="wx-author-avatar" :style="{background:results[0]?.color||'#596d8a'}"><img v-if="writerAvatar" :src="writerAvatar" alt="" /><template v-else>{{Array.from(writer.user)[0]}}</template></span>
                   <div class="wx-author-copy">
-                    <h1>{{writer.user}}<i v-if="writerRole==='player'" class="wx-role player">玩家</i><small v-if="ownPage">这是你的主页</small></h1>
+                    <h1>{{writer.user}}
+                      <span v-if="writerInfo?.featured_count>0&&writerInfo.id===writer.id" class="wx-featured">精选作者</span>
+                      <i v-else-if="writerRole==='player'" class="wx-role player">玩家</i>
+                      <small v-if="ownPage">这是你的主页</small>
+                    </h1>
                     <form v-if="ownPage&&bioDraft!==null" class="wx-bio-form" @submit.prevent="saveBio">
                       <textarea v-model="bioDraft" maxlength="200" rows="3" aria-label="个人简介" placeholder="介绍一下自己和你的作品吧"></textarea>
                       <small>{{bioDraft.length}}/200</small>
@@ -688,13 +701,14 @@
                 <div v-for="(col,index) in columns" :key="index" class="column">
                   <article v-for="c in col" :key="c.id" :data-id="c.id" v-rec="c">
                     <div class="picture" v-if="p.images">
-                      <button class="cover" @click="detail(c)" :aria-label="c.name">
+                      <button class="cover" @click="detail(c)" :aria-label="c.name" :aria-description="c.featured?'精选':null">
                         <img
                           :loading="readingIndices.get(c.id)<5?'eager':'lazy'"
                           :style="{aspectRatio:p.mode==='瀑布'?c.ratio:null}"
-                          :src="c.cover"
+                          decoding="async" :src="coverAt(c.cover,p.mode==='列表'?240:width<=700&&p.phone>=3?352:480)"
                           alt=""
                         />
+                        <span v-if="c.featured" class="wx-featured on-cover">精选</span>
                         <span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span>
                         <span class="peek">{{c.text}}</span>
                       </button>
@@ -709,7 +723,7 @@
                       <ico n="Bookmark"></ico>
                     </button>
                     <div class="copy">
-                      <button class="name" @click="detail(c)" :title="c.name"><small v-if="c.has_update" class="wx-fresh">有更新</small>{{c.name}}</button>
+                      <button class="name" @click="detail(c)" :title="c.name"><span v-if="!p.images&&c.featured" class="wx-featured">精选</span><small v-if="c.has_update" class="wx-fresh">有更新</small>{{c.name}}</button>
                       <div class="by">
                         <button @click="author(c)">
                           <i :style="{background:c.color}">{{Array.from(c.user)[0]}}</i>
@@ -722,20 +736,7 @@
                       <div class="labels">
                         <button v-for="tag in c.labels.slice(0,3)" @click="pick(tag)">{{tag}}</button>
                       </div>
-                      <div class="stats">
-                        <span title="浏览">
-                          <ico n="Eye"></ico>
-                          {{fmt(c.views_count)}}
-                        </span>
-                        <span title="评论">
-                          <ico n="MessageCircle"></ico>
-                          {{fmt(c.comment_count)}}
-                        </span>
-                        <span title="收藏">
-                          <ico n="Bookmark"></ico>
-                          {{fmt(c.favorite_count)}}
-                        </span>
-                      </div>
+                      <square-stats :card="c"></square-stats>
                     </div>
                   </article>
                 </div>
@@ -823,7 +824,7 @@
                   <button class="primary" @click="studio(user?'settings':'login')">{{user?'设置':'登录'}}</button>
                   <button v-if="!user" @click="studio('register')">注册</button>
                 </div>
-                <button v-if="role==='player'" class="wx-become" @click="studio('upload')"><ico n="CloudUpload"></ico><span><b>投稿第一张卡</b><small>发布以后你就是作者，有自己的作者主页，别人可以关注、打赏你</small></span><ico n="ChevronRight"></ico></button>
+                <button v-if="role==='player'&&!canViewEarnings" class="wx-become" @click="studio('upload')"><ico n="CloudUpload"></ico><span><b>投稿第一张卡</b><small>发布以后你就是作者，有自己的作者主页，别人可以关注、打赏你</small></span><ico n="ChevronRight"></ico></button>
                 <button v-if="user&&myWorksError" class="wx-become" @click="loadMyWorks"><ico n="RefreshCw"></ico><span>身份加载失败，点击重试</span></button>
                 <div class="hub-links"><button v-for="[k,icon,label] in hubEntries" @click="hubEntry(k)"><ico :n="icon"></ico>{{label}}<b v-if="k==='messages'&&inbox.unread" class="wx-dot">{{inbox.unread}}</b><b v-if="k==='reviews'&&reviewTotal" class="wx-dot">待审 {{reviewTotal}}</b></button></div>
                 <button class="xr-guide" @click="startGuide('welcome')"><img src="/mascot/r3/face.webp?v=1" alt="" width="44" height="44"><span><b>跟小R逛一圈</b><small>12 步，想从哪儿看都行</small></span><ico n="ChevronRight"></ico></button>

@@ -95,3 +95,42 @@ test("inline jQuery openers receive the pinned library before their own script",
   assert.ok(!frameDocument({html:'<b>plain</b>'},"plain").includes('jquery-3.7.1.min.js'));
   assert.equal(require('node:crypto').createHash('sha256').update(asset('jquery-3.7.1.min.js')).digest('base64'),'/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=');
 });
+
+test("full HTML introductions retain the hidden excerpt, layout, scripts and isolated scroll bridge", () => {
+  const html = '<!doctype html><html lang="zh-CN"><head><style>.container{color:teal}</style></head>' +
+    '<body><p hidden>摘要</p><section class="container"><button onclick="fit()">展开</button></section>' +
+    '<script>function fit(){} new ResizeObserver(fit).observe(document.body);fit();</script></body></html>';
+  const intro = component.descriptionBlocks(html);
+  assert.equal(intro.length, 1);
+  assert.equal(intro[0].html, html);
+  const host = { intro, generation: 0 };
+  host.blocks = component.computed.blocks.call(host);
+  assert.equal(component.computed.label.call(host), "作品简介");
+  const [{ srcdoc }] = component.computed.frames.call(host);
+  assert.equal((srcdoc.match(/<head>/g) || []).length, 1);
+  assert.ok(srcdoc.includes(html.slice(html.indexOf("<style>"))));
+  assert.ok(srcdoc.includes("rph_scroll"));
+  assert.ok(srcdoc.indexOf("rph_iframe_resize") < srcdoc.indexOf("function fit()"));
+  assert.ok(!srcdoc.includes(".reality-panel"), "don't override the author's own container sizes");
+  assert.match(component.template, /referrerpolicy="no-referrer" credentialless/);
+  assert.doesNotMatch(component.template, /allow-same-origin|allow-top-navigation|v-html/);
+});
+
+test("old introduction blocks and mixed Markdown keep their boundaries", () => {
+  const parse = component.descriptionBlocks;
+  const body = '<div style="color:red">正文</div>';
+  assert.equal(parse(body)[0].html, body);
+  assert.equal(parse('&lt;div style=&quot;color:red&quot;&gt;正文&lt;/div&gt;')[0].html, body);
+  for (const lang of ["html", "xml", ""]) {
+    const blocks = parse("**说明**\n\n```" + lang + "\n" + body + "\n```\n\n尾声");
+    assert.equal(blocks.length, 3);
+    assert.match(blocks[0].html, /<strong>说明<\/strong>/);
+    assert.equal(blocks[1].html, body);
+    assert.match(blocks[2].html, /尾声/);
+  }
+  for (const basic of [
+    "", "普通简介", "**提示**\n\n![图](https://example.org/a.png)\n[出处](https://example.org/)",
+    '<img src="picture.webp" alt="图">', "<details><summary>故事</summary>背景</details>",
+    "```js\n<div>只显示代码</div>\n```", "用 `<style>` 表示样式",
+  ]) assert.equal(parse(basic), null, basic);
+});

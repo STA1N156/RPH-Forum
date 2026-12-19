@@ -418,6 +418,12 @@ const remoteMixin = (() => {
             if (!fresh.some((x) => x.id === raw.id)) fresh.push(raw);
             continue;
           }
+          // 同一张卡可能先从首页或收藏加入，后续列表带回的精选状态也要生效。
+          if (raw.is_featured != null) {
+            c.is_featured = raw.is_featured;
+            if (raw.review_status) c.review_status = raw.review_status;
+            c.featured = isFeaturedCard(c);
+          }
           if (raw.recommendation_version)
             Object.assign(c, {
               recommendation_reason: raw.recommendation_reason,

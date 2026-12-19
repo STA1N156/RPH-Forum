@@ -114,6 +114,11 @@
   }
 }
 @media (max-width: 820px) {
+  #app header:has(.wx-review) .search {
+    min-width: 0;
+    position: static;
+    flex: 1 1 0;
+  }
   #app .wx-review {
     height: 36px;
     padding: 0 9px;
@@ -121,6 +126,11 @@
   #app .wx-review span {
     display: none;
   }
+}
+@media (max-width: 415px) {
+  #app header:has(.wx-review) .search form > svg { display: none; }
+  #app header:has(.wx-review) .search input { text-overflow: ellipsis; }
+  #app .wx-review { padding: 0 5px; gap: 3px; }
 }
 #app .wx-shelf-fail {
   margin: 4px 0 10px;
@@ -169,6 +179,60 @@
 #app .wx-found-authors i {
   background: var(--field);
   color: var(--dim);
+}
+
+/* 作品和作者沿用同一枚金色菱形标记。封面左上留给精选，右上仍可点收藏。 */
+#app .wx-featured {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid #8a6d33;
+  border-radius: 6px;
+  background: #201b12;
+  color: #f4d389;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  vertical-align: middle;
+  pointer-events: none;
+}
+#app .wx-featured::before {
+  content: "";
+  width: .68em;
+  height: .94em;
+  background: currentColor;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+#app.light .wx-featured:not(.on-cover) {
+  border-color: #dfbf7d;
+  background: #fff2d4;
+  color: #744808;
+}
+#app .arrival,
+#app .picks .front-link {
+  position: relative;
+}
+#app .wx-featured.on-cover {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+}
+#app :is(small, .row-text b, .name) > .wx-featured {
+  margin-right: 6px;
+  vertical-align: 1px;
+  padding: 1px 5px;
+}
+#app .front-link > .wx-featured:not(.on-cover) {
+  margin-bottom: 5px;
+}
+#app :is(.wx-author-copy h1, .rd-keywords) .wx-featured {
+  font-size: 12px;
+  padding: 4px 8px;
+  align-self: center;
 }
 
 /* ---------- 首页随机推荐 ---------- */

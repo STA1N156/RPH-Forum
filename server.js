@@ -1432,7 +1432,10 @@ function getAccountProfile(userId) {
     return db.prepare(`
         SELECT id, username, email, email_verified, newapi_user_id, newapi_redeemed_cookies, newapi_penalty_cookies,
                comment_email_notifications, download_credits, token_version, is_moderator, is_certified_author,
-               created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at
+               created_at, is_banned, ban_reason, avatar_updated_at, username_changed_at,
+               (newapi_retained_heat > 0 OR EXISTS (
+                   SELECT 1 FROM author_tips WHERE author_user_id = users.id AND status = 'success'
+               )) AS has_earnings_history
         FROM users WHERE id = ?
     `).get(userId);
 }
@@ -1444,6 +1447,7 @@ function buildUserResponse(user) {
         email: user.email || '',
         email_verified: Number(user.email_verified || 0),
         newapi_user_id: user.newapi_user_id || '',
+        has_earnings_history: Boolean(user.has_earnings_history),
         newapi_redeemed_cookies: floorToTwoDecimals(Math.max(0, Number(user.newapi_redeemed_cookies || 0))),
         newapi_penalty_cookies: floorToTwoDecimals(Math.max(0, Number(user.newapi_penalty_cookies || 0))),
         comment_email_notifications: Number(user.comment_email_notifications || 0) === 1 ? 1 : 0,
@@ -3642,7 +3646,7 @@ app.get('/api/user/favorites', authenticateUser, (req, res) => {
     const total = db.prepare('SELECT COUNT(*) AS n FROM card_favorites WHERE user_id = ?').get(req.user.id).n;
     const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
     const rows = db.prepare(`SELECT f.card_id AS id, cc.name, cc.updated_at, cc.uploader_user_id, u.username AS uploader_username,
-        cc.creator_notes, cc.worldbook_entry_count, cc.ui_template_count, cc.ui_template_variable_count,
+        cc.creator_notes, cc.is_featured, cc.worldbook_entry_count, cc.ui_template_count, cc.ui_template_variable_count,
         ${catalogGenreSql} AS discovery_genre,
         strftime('%Y-%m-%dT%H:%M:%SZ', f.created_at) AS saved_at,
         cc.id IS NOT NULL AND f.unread_approval IS NOT NULL AS has_update,

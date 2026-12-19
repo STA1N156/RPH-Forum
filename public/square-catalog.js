@@ -1,3 +1,37 @@
+// 精选是服务端的作品属性，不能根据当前榜单、作者或标签名推断。
+function isFeaturedCard(card) {
+  return Number(card.is_featured) === 1 && card.review_status !== "unreviewed";
+}
+
+// 沿用原广场的卡面热度。收藏只影响榜单名次，卡面不重复加分。
+function cardHeat(card) {
+  if (Number.isFinite(card.heat_score)) return card.heat_score;
+  const comments = card.comment_heat_count ?? card.comment_count;
+  if (![card.views_count, comments, card.downloads_count].every(Number.isFinite)) return null;
+  return Math.round(card.views_count + comments * 2 + card.downloads_count * 2.5);
+}
+
+function cardStats(card, favorites = card.favorite_count) {
+  return [
+    ["Flame", "热度", cardHeat(card)],
+    ["MessageCircle", "评论", card.comment_count],
+    ["Bookmark", "收藏", !card.review_status || card.review_status === "approved" ? favorites : null],
+  ];
+}
+
+function formatCardMetric(n) {
+  if (n < 10000) return String(n);
+  const scale = n >= 100000000 ? 100000000 : 10000;
+  return Number((n / scale).toFixed(n / scale >= 100 ? 0 : 1)) + (scale === 10000 ? "万" : "亿");
+}
+
+// 从当前显示的地址派生，分级占位图、本机样本和外部地址均保持原样。
+function coverAt(src, width) {
+  if (width !== 240 && width !== 352) return src;
+  return typeof src === "string" && src.startsWith("/api/cards/") ?
+    src.replace(/\/thumbnail\?w=480$/, "/thumbnail?w=" + width) : src;
+}
+
 // Only the display copy is condensed. The original tags and list_copy remain intact.
 function prepareCatalog(data) {
   // Local front-page picks use stable IDs so refreshing the sample won't change
@@ -121,6 +155,7 @@ function prepareCatalog(data) {
       pick >= 0 ? pick : picks.length + i + (adult.test(hay) ? data.length : 0);
     return {
       ...c,
+      featured: isFeaturedCard(c),
       user,
       g,
       labels,

@@ -174,8 +174,6 @@ footer,
 .heading,
 .modes,
 .chips,
-.stats,
-.stats span,
 .by,
 .labels,
 .tail,
@@ -884,18 +882,50 @@ article,
   background: var(--sel);
   color: var(--ac);
 }
-.stats {
+/* 与详情共用热度口径，窄卡只缩间距，必要时整项换行。 */
+#app .wx-card-stats {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px clamp(5px, 6%, 16px);
+  margin-top: 5px;
   color: var(--muted);
-  font-size: 0.88em;
-  gap: 18px;
-  padding-top: 13px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  overflow: visible;
 }
-.stats span {
-  gap: 5px;
+#app .copy .wx-card-stats {
+  margin-top: 11px;
 }
-.stats svg {
-  width: 15px;
-  height: 15px;
+#app .ranking-page .board-entry > div {
+  flex: 1;
+}
+#app .rank-copy .wx-card-stats {
+  margin-top: 1px;
+}
+#app .wx-card-stats > span {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  font-size: inherit;
+  white-space: nowrap;
+  overflow: visible;
+}
+#app .wx-card-stats svg {
+  width: 1.12em;
+  height: 1.12em;
+  margin: 0;
+  flex: none;
+  color: inherit;
+}
+@container (max-width: 150px) {
+  #app .wx-card-stats > span {
+    font-size: 11px;
+    gap: 2px;
+  }
 }
 .peek {
   display: none;
@@ -1169,10 +1199,6 @@ dialog::backdrop,
   .toolbar {
     gap: 8px;
   }
-  .stats {
-    gap: 9px;
-    font-size: 12px;
-  }
   .labels button {
     padding: 3px 5px;
   }
@@ -1188,9 +1214,6 @@ dialog::backdrop,
 }
 @media (max-width: 1030px) {
   .tabs svg {
-    display: none;
-  }
-  .stats span:nth-child(2) {
     display: none;
   }
   .name {
@@ -1546,17 +1569,6 @@ dialog::backdrop,
   .labels button:nth-child(3) {
     display: none;
   }
-  .stats {
-    font-size: 11px;
-    gap: 10px;
-    padding-top: 9px;
-  }
-  .stats span {
-    gap: 3px;
-  }
-  .stats svg {
-    width: 13px;
-  }
   .save {
     top: 0;
     right: 0;
@@ -1611,9 +1623,6 @@ dialog::backdrop,
   }
   .tabs {
     gap: 12px;
-  }
-  .stats {
-    gap: 6px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1748,12 +1757,6 @@ footer .theme {
   .shelf:not(.water):not(.list):not(.plain) article {
     margin-bottom: 22px;
   }
-  .stats {
-    gap: 12px;
-  }
-  .stats span:nth-child(2) {
-    display: flex;
-  }
   .by button {
     min-height: 32px;
   }
@@ -1763,14 +1766,6 @@ footer .theme {
   }
   .labels button {
     padding: 5px 7px;
-  }
-}
-@media (max-width: 379px) {
-  .stats {
-    gap: 6px;
-  }
-  .stats span:nth-child(2) {
-    display: none;
   }
 }
 .hero {

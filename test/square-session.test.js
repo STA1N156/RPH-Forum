@@ -20,7 +20,7 @@ function setup({ token = "first", blocked = [] } = {}) {
   };
   const local = { user_token: token, "plaza-blocked-authors-v1": JSON.stringify(blocked) };
   const ctx = vm.createContext({
-    URL, URLSearchParams, crypto, setTimeout, clearTimeout, setInterval() {},
+    URL, URLSearchParams, crypto, AbortController, setTimeout, clearTimeout, setInterval() {},
     Vue: { reactive: v => v }, parent, location: here,
     localStorage: {
       getItem: key => local[key] ?? null,
@@ -38,7 +38,7 @@ function setup({ token = "first", blocked = [] } = {}) {
   const studio = readFileSync(join(__dirname, "../public/studio-core.js"), "utf8");
   const changeLogin = vm.runInContext("const userTokenStorage = localStorage; (" +
     studio.match(/function storeLoginChange\(value\) \{[\s\S]*?\n\}/)[0] + ")", ctx);
-  for (const name of ["square-discovery", "square-collections", "square-hub", "square-notice", "square-reader"]) {
+  for (const name of ["square-catalog", "square-discovery", "square-collections", "square-hub", "square-notice", "square-reader"]) {
     vm.runInContext(readFileSync(join(__dirname, "../public", name + ".js"), "utf8"), ctx, { filename: name });
   }
   const [hub, notice, reader, api] = vm.runInContext("[hubMixin, noticeMixin, SquareReader, SquareAPI]", ctx);

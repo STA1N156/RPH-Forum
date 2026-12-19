@@ -42,6 +42,8 @@ const StudioShell = (() => {
   const validId = (value) => /^[a-z0-9_-]{1,96}$/i.test(value || "");
   let vm;
   let retry = null;
+  let enteredForAuth = false;
+  const authEntry = ["login", "register", "forgot"].includes(intent);
   const localBack = (() => {
     const fallback = "/?v=5";
     const text = params.get("back") || fallback;
@@ -107,6 +109,7 @@ const StudioShell = (() => {
     drawer: false,
     passwordVisible: false,
     sending: false,
+    loginStored: true,
     intent,
     section,
     localBack,
@@ -355,15 +358,7 @@ const StudioShell = (() => {
   let reviewTimer = 0;
   async function loadReviewCounts() {
     if (!vm?.canModerate) return;
-    const headers = {};
-    const token = !vm.isAdmin && (() => {
-      try {
-        return localStorage.getItem("user_token");
-      } catch {
-        return "";
-      }
-    })();
-    if (token) headers.Authorization = "Bearer " + token;
+    const headers = vm.isAdmin ? {} : vm.userAuthHeaders();
     const count = (path) =>
       fetch(path, { headers, cache: "no-store", credentials: "same-origin" })
         .then((r) => (r.ok ? Number(r.headers.get("X-Total-Count")) : NaN))
@@ -413,14 +408,17 @@ const StudioShell = (() => {
       ([auth, bind, logged]) => {
         if (auth || bind) return;
         const target = retry;
+        const fromLogin = enteredForAuth;
         retry = null;
-        if (logged && target) Vue.nextTick(() => studio.go(target));
-        else if (
-          logged &&
-          ["login", "register", "forgot"].includes(intent) &&
-          params.has("back")
-        )
-          studio.leave();
+        enteredForAuth = false;
+        if (!logged) return;
+        // 只处理用户刚完成的登录。恢复已有会话不跳转，原本要打开的面板优先。
+        if (target) return Vue.nextTick(() => studio.go(target));
+        if (!fromLogin) return;
+        const back = new URL(localBack, location.origin);
+        if (studio.loginStored && back.hash && back.hash !== "#home") return studio.leave();
+        // 从首页登录后留在工作台，用户名和收益等操作立即可见。
+        studio.go("overview");
       },
     );
     vm.$watch(
@@ -601,6 +599,11 @@ const StudioShell = (() => {
           }
         },
       );
+      return;
+    }
+    if (authEntry) {
+      enteredForAuth = !vm.isLoggedIn;
+      studio.go(enteredForAuth ? intent : "overview");
       return;
     }
     if (!itemKinds.includes(intent)) {

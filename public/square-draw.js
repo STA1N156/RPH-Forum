@@ -266,7 +266,7 @@ const SquareDraw = (() => {
             <div class="wx-draw-info">
               <small class="wx-draw-genre" v-if="result[0].g">{{result[0].g}}</small>
               <strong>{{result[0].name}}</strong>
-              <small>{{result[0].user}}</small>
+              <small><span v-if="result[0].featured" class="wx-featured">精选</span>{{result[0].user}}</small>
               <span class="wx-draw-copy">{{result[0].text}}</span>
               <div class="wx-draw-next">
                 <button class="wx-draw-view" @click="$emit('read',result[0],result)">查看作品<ico n="ArrowRight"></ico></button>
@@ -281,7 +281,7 @@ const SquareDraw = (() => {
                 <span class="wx-draw-back" aria-hidden="true"><img src="/wanxiang.svg?v=3" alt=""></span>
               </span>
               <span class="wx-draw-info">
-                <strong>{{card.name}}</strong><small>{{card.user}}</small>
+                <strong>{{card.name}}</strong><small><span v-if="card.featured" class="wx-featured">精选</span>{{card.user}}</small>
                 <span v-if="!images" class="wx-draw-copy">{{card.text}}</span>
               </span>
             </button>

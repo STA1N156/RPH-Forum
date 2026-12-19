@@ -98,7 +98,7 @@ const CommentComposer = {
 // Safe localStorage wrapper (handles Tracking Prevention blocking)
 const safeStorage = {
     getItem(key) { try { return localStorage.getItem(key); } catch(e) { return null; } },
-    setItem(key, val) { try { localStorage.setItem(key, val); } catch(e) {} },
+    setItem(key, val) { try { localStorage.setItem(key, val); return true; } catch(e) { return false; } },
     removeItem(key) { try { localStorage.removeItem(key); } catch(e) {} }
 };
 try { localStorage.removeItem('admin_token'); } catch(e) {}
@@ -106,9 +106,11 @@ try { sessionStorage.removeItem('admin_token'); } catch(e) {}
 const userTokenStorage = safeStorage;
 // 只在登录状态实际变更时通知其他页面。标记不含账号信息，也不用于鉴权。
 function storeLoginChange(value) {
-    if (value) userTokenStorage.setItem('user_token', value);
-    else userTokenStorage.removeItem('user_token');
+    if (value) {
+        if (userTokenStorage.setItem('user_token', value) === false) return false;
+    } else userTokenStorage.removeItem('user_token');
     userTokenStorage.setItem('plaza-account-change-v1', Date.now() + '-' + Math.random());
+    return true;
 }
 
 const CardTransferProgress = {
@@ -1245,7 +1247,7 @@ const app = createApp({
         const adminLoginError = ref('');
 
         // User Auth (regular users, separate from admin)
-        const userToken = ref(userTokenStorage.getItem('user_token') || '');
+        const userToken = ref(firstSession.initial());
         const currentUser = ref(null);
         const isLoggedIn = computed(() => !!currentUser.value);
         const canModerate = computed(() => isAdmin.value || Boolean(currentUser.value?.is_moderator));
@@ -1282,6 +1284,10 @@ const app = createApp({
         const bindEmailCooldown = ref(0);
         const showNewApiModal = ref(false);
         const newApiRewardLoading = ref(false);
+        const rewardError = ref('');
+        const tipsError = ref(false);
+        const tipsLoading = ref(false);
+        let rewardRequest = 0, tipsRequest = 0;
         const newApiSaving = ref(false);
         const newApiUnbinding = ref(false);
         const newApiRedeeming = ref(false);
@@ -1723,7 +1729,7 @@ const app = createApp({
                 }
                 userToken.value = data.token;
                 currentUser.value = data.user;
-                storeLoginChange(data.token);
+                StudioShell.studio.loginStored = storeLoginChange(data.token);
                 showUserAuthModal.value = false;
                 userAuthForm.username = '';
                 userAuthForm.email = '';
@@ -1735,7 +1741,7 @@ const app = createApp({
                     return;
                 }
                 if (userAuthMode.value === 'register') {
-                showToast('注册成功！赠送 2 次下载机会', 'success');
+                    showToast('注册成功！赠送 2 次下载机会', 'success');
                     turnstileState.verified = false;
                 } else {
                     showToast('登录成功', 'success');
@@ -1795,7 +1801,7 @@ const app = createApp({
                 if (!resp.ok) throw new Error(data.error || '绑定失败');
                 userToken.value = data.token;
                 currentUser.value = data.user;
-                storeLoginChange(data.token);
+                StudioShell.studio.loginStored = storeLoginChange(data.token);
                 bindEmailForm.email = '';
                 bindEmailForm.emailCode = '';
                 showToast(emailChangeMode.value ? '邮箱已更换，旧邮箱不能再用于登录' : '邮箱绑定成功', 'success');
@@ -1908,30 +1914,43 @@ const app = createApp({
 
         const loadNewApiReward = async () => {
             if (!userToken.value) return;
+            const seq = ++rewardRequest, account = currentUser.value?.id;
             newApiRewardLoading.value = true;
+            rewardError.value = '';
             try {
                 const resp = await fetch(API_BASE + '/api/user/newapi/reward', {
-                    headers: userAuthHeaders()
+                    headers: userAuthHeaders(), cache: 'no-store'
                 });
                 const data = await resp.json().catch(() => ({}));
-                if (!resp.ok) throw new Error(data.error || '加载提现收益失败');
+                if (seq !== rewardRequest || currentUser.value?.id !== account) return;
+                if (!resp.ok || !Number.isFinite(data?.available_cookies))
+                    throw new Error(data?.error || '收益暂时没能加载，请重试');
                 Object.assign(newApiReward, data);
                 newApiForm.userId = data.newapi_user_id || currentUser.value?.newapi_user_id || '';
                 newApiForm.cookies = clampCookieAmount(newApiForm.cookies, data.available_cookies);
             } catch (err) {
-                showToast(err.message || '加载提现收益失败', 'error');
+                if (seq === rewardRequest && currentUser.value?.id === account)
+                    rewardError.value = err.message || '收益暂时没能加载，请重试';
             } finally {
-                newApiRewardLoading.value = false;
+                if (seq === rewardRequest) newApiRewardLoading.value = false;
             }
         };
 
         const receivedTips = ref([]);
         const loadReceivedTips = async () => {
+            const seq = ++tipsRequest, account = currentUser.value?.id;
+            receivedTips.value = [];
+            tipsLoading.value = true;
+            tipsError.value = false;
             try {
                 const resp = await fetch(API_BASE + '/api/user/tips', { headers: userAuthHeaders(), cache: 'no-store' });
-                if (resp.ok) receivedTips.value = (await resp.json()).items || [];
-            } catch (err) {
-                console.error('Load tips error:', err);
+                const data = await resp.json();
+                if (!resp.ok || !Array.isArray(data?.items)) throw new Error();
+                if (seq === tipsRequest && currentUser.value?.id === account) receivedTips.value = data.items;
+            } catch {
+                if (seq === tipsRequest && currentUser.value?.id === account) tipsError.value = true;
+            } finally {
+                if (seq === tipsRequest) tipsLoading.value = false;
             }
         };
 
@@ -5979,7 +5998,7 @@ const app = createApp({
             handleUserAuth, handleUserLogout, sendAuthEmailCode,
             showEmailBindModal, emailChangeMode, openEmailChange, bindEmailForm, bindEmailError, bindEmailMessage, bindEmailSending, bindEmailCooldown, sendBindEmailCode, handleBindEmail,
             showNewApiModal, newApiRewardLoading, newApiSaving, newApiUnbinding, newApiRedeeming, newApiReward, newApiForm,
-            openNewApiModal, bindNewApiUser, unbindNewApiUser, redeemNewApiQuota, formatCookieAmount,
+            openNewApiModal, rewardError, tipsError, tipsLoading, loadReceivedTips, bindNewApiUser, unbindNewApiUser, redeemNewApiQuota, formatCookieAmount,
             showUserSettingsModal, userSettingsSaving, userSettingsForm, openUserSettingsModal, saveUserSettings,
             authTurnstileRef, bindTurnstileRef, turnstileState, resetTurnstile,
             // R18

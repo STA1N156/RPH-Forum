@@ -79,6 +79,23 @@
   // Run `update` inside a view transition. `from` names the element in the
   // current state, `to` the element that should carry the name afterwards.
   function morph(update, { from = null, to = null, kind = "open" } = {}) {
+    // 手机上来回切卡只移动新卡的封面和标题。避免同时截取整个页面、
+    // 全屏弹窗和开场白 iframe 的前后两份画面。
+    if (innerWidth <= 820 && (kind === "next" || kind === "prev")) {
+      return Promise.resolve(update()).then((result) => {
+        if (!calm.matches) {
+          const hero = document.querySelector("dialog.rd-window[open] .rd-hero");
+          hero?.animate?.(
+            [
+              { transform: kind === "next" ? "translateX(22px)" : "translateX(-22px)", opacity: 0.76 },
+              { transform: "none", opacity: 1 },
+            ],
+            { duration: 210, easing: SETTLE_EASE },
+          );
+        }
+        return result;
+      });
+    }
     if (!canMorph() || running) return Promise.resolve(update());
     let source = pick(from);
     if (source && !onScreen(source)) source = null;

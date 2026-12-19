@@ -220,3 +220,20 @@ test("无收益区只在本人主页计入身份，公开模板仍可独立展�
   assert.equal(app.writerRole, "author");
   assert.match(profile(app).text, /无收益区/);
 });
+
+test("审核员和有历史收益的用户没有在架作品也能直接查看收益，不误开作者权限", async () => {
+  for (const profile of [{ is_moderator: 1 }, { has_earnings_history: true }, { newapi_redeemed_cookies: 1 }, { newapi_user_id: '123' }]) {
+    const { app, location } = setup();
+    Object.assign(app.user, profile);
+    await app.loadMyWorks();
+    assert.equal(app.role, "player");
+    assert.equal(app.hubEntries.filter(([k]) => k === "earnings").length, 1);
+    assert.ok(!app.hubEntries.some(([k]) => k === "mine"));
+    app.hubEntry("earnings");
+    assert.equal(new URL(location.href, "https://test.invalid").searchParams.get("open"), "earnings");
+  }
+  const { app } = setup({ cards: 1 });
+  app.user.is_moderator = 1;
+  await app.loadMyWorks();
+  assert.equal(app.hubEntries.filter(([k]) => k === "earnings").length, 1);
+});

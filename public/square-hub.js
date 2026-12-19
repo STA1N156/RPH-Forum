@@ -172,11 +172,11 @@ const SquareAPI = (() => {
     const list = (await shelf(key)).filter((c) => publicCard(c, signedIn));
     return prepareCatalog(list).map((c, i) => ({ card: c, rank: i + 1 }));
   }
-  async function getCard(id) {
-    const c = await api("/api/cards/" + encodeURIComponent(id));
+  async function getCard(id, signal) {
+    const c = await api("/api/cards/" + encodeURIComponent(id), undefined, "GET", signal);
     if (labData && sampleIds.has(id)) {
       try {
-        c._display = await api("/lab/public/" + encodeURIComponent(id));
+        c._display = await api("/lab/public/" + encodeURIComponent(id), undefined, "GET", signal);
       } catch {
         c.previewUnavailable = true;
       }
@@ -305,6 +305,7 @@ const hubMixin = {
     },
   },
   methods: {
+    coverAt(src, width) { return coverAt(src, width); },
     studio(open, id, section) {
       if (this.detailOpen) this.rememberDetail();
       location.href = SquareAPI.href(open, id, section);
@@ -317,6 +318,7 @@ const hubMixin = {
       try {
         this.user = (await SquareAPI.api("/api/user/me")).user;
         this.loadMyWorks();
+        this.r18Viewer = SquareR18.viewer();
         const page = await SquareCollections.load(SquareAPI.api, {
           filters: SquareAPI.rules.params,
           r18: true,
@@ -351,8 +353,6 @@ const hubMixin = {
           entries.get(c.id).has_update = c.has_update;
         }
         if (added.length) this.adopt(added);
-        // 年龄确认按账号记，和原广场共用同一条记录。
-        this.r18Viewer = SquareR18.viewer();
         this.remoteSaved = page.savedIds;
         this.remoteFollows = page.followedIds;
       } catch (e) {

@@ -76,6 +76,7 @@ const app = createApp({
     p: preferences(),
     cards: [],
     ready: false,
+    catalogReady: false,
     error: "",
     externalCard: "",
     // 面板里一层层点进去的来处，用来返回上一级。
@@ -213,6 +214,8 @@ const app = createApp({
     savedViews: {},
     canBack: false,
     navIndex: 0,
+    // 只在当前页面内递增。返回再前进时，历史序号可以相同，旧请求却已经过期。
+    navigationVersion: 0,
     page: 1,
     end: 1,
     target: 1,
@@ -636,6 +639,7 @@ const app = createApp({
     },
     // 面板里点进另一个面板（我的空间 → 消息、推荐规则……）时记下来处，标题栏左边出现返回。
     open(name, { returning = false } = {}) {
+      this.navigationVersion++;
       const from = this.panel?.open && !this.detailOpen ? this.modal : "";
       if (!returning) {
         if (from && from !== name && name !== "作品详情") this.panelTrail = [...this.panelTrail, from];
@@ -736,8 +740,13 @@ const app = createApp({
       if (dismiss) history.go(-1 - (dismiss.depth || 0));
     },
     async restoreDetail(detail) {
-      if (detail?.id && !this.byId.has(detail.id)) await this.ensureCards([detail.id]);
-      const card = this.byId.get(detail?.id);
+      if (!detail?.id || history.state?.detail?.id !== detail.id) return;
+      if (!this.byId.has(detail.id)) {
+        const version = this.navigationVersion;
+        await this.ensureCards([detail.id]);
+        if (version !== this.navigationVersion || history.state?.detail?.id !== detail.id) return;
+      }
+      const card = this.byId.get(detail.id);
       if (!card) return;
       this.sequence = detail.sequence.filter((id) => this.byId.has(id));
       this.origin = detail.origin;
@@ -816,6 +825,8 @@ const app = createApp({
     },
     clear() {
       const sort = this.sort;
+      // 作者主页属于探索。退出作者筛选时也要更新地址，否则刷新或登录后会回到作者页。
+      if (this.writer && this.tab === "探索") return this.route("探索", { sort });
       Object.assign(this, defaultView(), { term: "", sort });
       this.reset();
     },
@@ -856,9 +867,12 @@ const app = createApp({
       };
     },
     route(name, changes = null, back = false) {
+      if (!back) this.navigationVersion++;
       this.suggest = this.drawer = false;
       const fromDetail = this.detailOpen && this.panel.open;
       if (fromDetail && !back) this.rememberDetail();
+      // 路由已经决定目标。异步 close 事件不能再把离开旧详情当作手动关闭，额外后退一次。
+      if (this.detailOpen) this.modal = "";
       if (this.panel.open) this.panel.close();
       this.rememberView();
       const previous = this.view();
@@ -1068,6 +1082,7 @@ const app = createApp({
       (linkedSort || requested === "featured" ? "探索" : "") ||
       "广场";
     const prior = history.state;
+    const initialVersion = this.navigationVersion;
     this.tab = start;
     if (start === "探索") {
       if (linkedSort) this.sort = linkedSort;
@@ -1084,6 +1099,7 @@ const app = createApp({
       if (Number.isSafeInteger(prior.navIndex)) this.navIndex = prior.navIndex;
     }
     window.addEventListener("popstate", (e) => {
+      const version = ++this.navigationVersion;
       const state = e.state;
       const previousTab = this.tab;
       const tab =
@@ -1110,6 +1126,7 @@ const app = createApp({
       }
       const sweep = dir && tab !== previousTab && !document.querySelector(".ob") && motion?.swap;
       const after = () => {
+        if (version !== this.navigationVersion) return;
         if (state?.detail) this.restoreDetail(state.detail);
         else if (!state?.square) this.openSharedCard();
       };
@@ -1120,6 +1137,7 @@ const app = createApp({
       motion
         .swap(
           () => {
+            if (version !== this.navigationVersion) return;
             go();
             return nextTick();
           },
@@ -1136,6 +1154,8 @@ const app = createApp({
     window.addEventListener("keydown", this.shortcut);
     try {
       // 作品目录和账号分开：目录取不到时照样登录、显示消息和次数。
+      // 读取账号与榜单并行，封面不必等到收藏、关注全部翻页完毕才开始加载。
+      const account = this.syncAccount().catch(() => {});
       let catalogOk = true;
       try {
         const list = await SquareAPI.catalog();
@@ -1147,7 +1167,8 @@ const app = createApp({
         this.mate.mood = "sorry";
       }
       this.lab = SquareAPI.isolated();
-      await this.syncAccount().catch(() => {});
+      this.catalogReady = catalogOk;
+      await account;
       if (catalogOk) {
         // 继续浏览的那一部、上次抽到的卡可能不在首页榜单里，按 id 补取。
         let lastDraw = [];
@@ -1160,13 +1181,15 @@ const app = createApp({
       }
     } finally {
       this.ready = true;
-      if (prior?.square && prior.view?.tab === this.tab) {
+      // 首次加载期间可能已经切到别处，此时不再恢复先前的阅读位置或弹窗。
+      const untouched = initialVersion === this.navigationVersion;
+      if (untouched && prior?.square && prior.view?.tab === this.tab) {
         if (prior.anchor) {
           this.reading.views.set(this.tab, prior.anchor);
           this.restoreView();
         }
         if (prior.detail) this.restoreDetail(prior.detail);
-      } else await this.routeFromLink();
+      } else if (untouched) await this.routeFromLink();
       // First visit: 小R's welcome. Returning visitors: an offer to pick up where they left off.
       window.SquareOnboard?.maybeStart(this);
       // 新公告和消息：导览开着时公告先不弹，等下一轮检查。
@@ -1197,6 +1220,21 @@ else app.directive("rec", {});
 app.component("square-reader", SquareReader);
 app.component("square-discussion", SquareDiscussion);
 app.component("square-frame", window.SquareFrame);
+app.component("square-stats", {
+  props: ["card"],
+  computed: {
+    entries() {
+      return cardStats(this.card).filter(([, , n]) => Number.isFinite(n));
+    },
+  },
+  methods: { format(n) { return formatCardMetric(n); } },
+  template: `
+    <span v-if="entries.length" class="wx-card-stats">
+      <span v-for="[icon,label,n] in entries" :key="icon" :title="label+' '+n" :aria-label="label+' '+n">
+        <ico :n="icon"/>{{format(n)}}
+      </span>
+    </span>`,
+});
 app.component("ico", {
   props: ["n"],
   render() {

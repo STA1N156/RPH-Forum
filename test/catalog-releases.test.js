@@ -449,6 +449,7 @@ test('favorite cards expose the same tag and cover metadata as the catalog only 
         VALUES (?, ?, ?, CURRENT_TIMESTAMP, '#西幻#剧情 一段备注，详见 https://example.org/map#route', 41, 1, 9, ?)`);
     for (const [id, status] of [['public-work', 'approved'], ['returned-work', 'rejected']]) {
         add.run(id, id, status, member);
+        db.prepare("UPDATE character_cards SET is_featured=1 WHERE id=?").run(id);
         db.prepare('INSERT INTO card_favorites (user_id, card_id) VALUES (?, ?)').run(member, id);
     }
     const login = await fetch(base + '/api/user/login', {
@@ -466,6 +467,8 @@ test('favorite cards expose the same tag and cover metadata as the catalog only 
     const unavailable = items.find(item => item.id === 'returned-work');
     assert.equal(work.uploader_user_id, member);
     assert.equal(unavailable.uploader_user_id, null);
+    assert.equal(work.is_featured, 1);
+    assert.equal(unavailable.is_featured, null);
     assert.deepEqual(work.tags, ['西幻', '剧情']);
     assert.equal(work.discovery_genre, '西幻');
     assert.equal(work.worldbook_entry_count, 41);

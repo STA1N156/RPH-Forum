@@ -53,6 +53,28 @@
     return output;
   }
 
+  // 只有详情里的完整简介才可进入预览。纯文字、普通图片和 Markdown 留在正文。
+  // 旧版还接受整段转义的 HTML，以及带前言、后记的 HTML/XML 代码块。
+  // marked 会给普通代码围栏加 <code class="language-…">，不能因此把示例当成前端。
+  const richMarkup = /<(?:!doctype|html|head|body|div|section|article|aside|header|footer|main|style|script|svg|canvas|iframe|table|button|input|form|video|audio|picture|link)\b|<(?!code\b)[a-z][^<>]*\s(?:style|class|on[a-z]+|data-slash|srcdoc)\s*=/i;
+  function descriptionBlocks(source) {
+    let raw = String(source || "").trim();
+    if (/^&lt;(?:!doctype|html|head|body|div|span|section|article|style|script|table|img|iframe)\b/i.test(raw)) {
+      const entities = { lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'", amp: "&" };
+      raw = raw.replace(/&(lt|gt|quot|apos|#39|amp);/g, (_, name) => entities[name]);
+      if (blockStart.test(raw)) return [{ html: raw }];
+    }
+    if (!fence.test(raw) && !richMarkup.test(raw)) return null;
+    // 不让 Markdown 解析器改写完整文档中脚本里的反引号或换行。
+    if (raw.search(documentStart) === 0 && /<\/html>$/i.test(raw)) return [{ html: raw }];
+    try {
+      const blocks = openingBlocks(raw);
+      return blocks.some(b => !b.markdown || richMarkup.test(b.html)) ? blocks : null;
+    } catch {
+      return null;
+    }
+  }
+
   function templates(display) {
     return UiTemplatePreview.extractItems(display?.uiTemplates || []);
   }
@@ -95,7 +117,14 @@
     body > :last-child { margin-bottom:0; }
   </style>`;
 
-  function frameDocument({ html, markdown }, frameId) {
+  // 简介沿用旧版文档的基本排版，不套用 UI 模板对 .container、#app 等的尺寸限制。
+  const descriptionStyle = `<style>
+    :where(html,body) { margin:0; padding:0; width:100%; overflow-wrap:anywhere; box-sizing:border-box; }
+    :where(*, *::before, *::after) { box-sizing:inherit; }
+    :where(img,video,canvas,svg,table,pre) { max-width:100%; }
+    :where(pre) { white-space:pre-wrap; }
+  </style>`;
+  function frameDocument({ html, markdown }, frameId, description = false) {
     const script = (fn) =>
       `<script>(${fn.toString()})(${JSON.stringify(frameId)})<\/script>`;
     // Match the forum's pinned optional dependency without making plain prose
@@ -107,7 +136,7 @@
       '<meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<meta name="referrer" content="no-referrer">' +
       PreviewFrame.gestureStyle +
-      UiTemplatePreview.frameStyle +
+      (description ? descriptionStyle : UiTemplatePreview.frameStyle) +
       (markdown ? markdownStyle : documentStyle) +
       script(PreviewFrame.installBridge) +
       script(escapeBridge) +
@@ -158,9 +187,11 @@
 
   const component = {
     name: "SquareFrame",
+    descriptionBlocks,
     emits: ["escape"],
     props: {
       display: Object,
+      intro: Array,
       mode: { type: String, default: "opening" },
       fallback: { type: String, default: "" },
     },
@@ -180,11 +211,13 @@
         return this.isTemplate ? templates(this.display) : [];
       },
       label() {
+        if (this.intro) return "作品简介";
         return this.isTemplate
           ? this.items[this.active]?.name || "UI 模板"
           : "开场白";
       },
       blocks() {
+        if (this.intro) return this.intro;
         try {
           if (!this.isTemplate) return openingBlocks(this.display?.first_mes);
           const html = renderTemplate(this.items[this.active]);
@@ -204,7 +237,7 @@
           return {
             id,
             markdown: block.markdown,
-            srcdoc: frameDocument(block, id),
+            srcdoc: frameDocument(block, id, !!this.intro),
           };
         });
       },
