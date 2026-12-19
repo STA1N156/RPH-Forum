@@ -386,6 +386,37 @@ test("搜索和筛选用独立总数，缺失计数单独重试，列表失败�
   assert.match(html, /v-else-if="isReviewQueue && reviewListError"[\s\S]*?@click="retryReviewList"/);
 });
 
+test("同账号刷新余额不取消审核队列，换号仍立即取消", async () => {
+  const Vue = vm.runInNewContext(read("vue.global.js") + "\nVue");
+  const q = queue(false, Vue);
+  const auth = q.watchers.find(w => String(w.source).includes("[vm.canModerate, vm.isAdmin, vm.currentUser?.id]"));
+  const account = Vue.ref(q.viewer.currentUser);
+  Object.defineProperty(q.viewer, "currentUser", { get: () => account.value });
+  const stop = Vue.watch(auth.source, auth.handler, { flush: "sync" });
+  try {
+    const first = q.fetchCards({ page: 1 });
+    const cards = q.call("cards");
+    const templates = q.call("ui-templates", 1);
+    account.value = { ...account.value, download_credits: 43 };
+    assert.equal(cards.options.signal.aborted, false);
+    assert.equal(templates.options.signal.aborted, false);
+    templates.finish(0);
+    cards.finish(17, [{ id: "kept" }]);
+    await first;
+    assert.equal(q.browser.cards.value[0].id, "kept");
+    assert.equal(q.studio.reviewCounts.cards, 17);
+    const second = q.fetchCards({ page: 2 });
+    const next = q.call("cards");
+    account.value = { id: 102 };
+    assert.equal(next.options.signal.aborted, true);
+    next.finish(17, [{ id: "stale" }]);
+    await second;
+    assert.equal(q.studio.reviewCounts.cards, null);
+  } finally {
+    stop();
+  }
+});
+
 test("未完成计数时退出审核身份，迟到的结果不得重新显示审核数量", async () => {
   const q = queue();
   const first = q.fetchCards({ page: 1 });

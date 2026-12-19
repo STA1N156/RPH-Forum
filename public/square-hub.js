@@ -36,6 +36,31 @@ const SquareAPI = (() => {
     checkAccount();
     return pageToken ? { Authorization: "Bearer " + pageToken } : {};
   }
+  async function logout() {
+    checkAccount();
+    if (!pageToken) return false;
+    // 和工作台一样只清用户的资源 Cookie。成功是 204 空响应，不能按 JSON 解析。
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch(new URL("/api/user/logout", location.origin), {
+        method: "POST", signal: controller.signal,
+      });
+      if (res.status !== 204) throw Error("退出失败");
+    } finally {
+      clearTimeout(timer);
+    }
+    checkAccount();
+    // 旧工作台可能只写登录凭据，变更通知也可能还在排队。不能清掉刚登录的新账号。
+    const current = localStorage.getItem("user_token");
+    if (current && current !== pageToken) return ensureAccount({ key: "user_token", newValue: current });
+    localStorage.removeItem("user_token");
+    try { localStorage.removeItem("r18_confirmed"); } catch {}
+    try { localStorage.setItem(changeKey, Date.now() + "-" + Math.random()); } catch {}
+    // 当前标签页不会收到自己触发的 storage 事件。
+    ensureAccount({ key: "user_token", newValue: null });
+    return true;
+  }
   // 列表和账号同步都可能卡在响应头之后。计时覆盖正文，切换筛选时仍听调用方的取消信号。
   async function requestJson(url, options) {
     const bounded = (!options.method || options.method === "GET") &&
@@ -349,6 +374,7 @@ const SquareAPI = (() => {
     page,
     authors,
     token,
+    logout,
     ensureAccount,
     href,
     isolated,

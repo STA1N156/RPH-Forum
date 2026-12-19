@@ -152,6 +152,50 @@ test("标签、频道、首页查看全部和周期榜切换不会混用旧查�
   assert.equal(app.filters.tags[0], "春&秋");
 });
 
+test("首页只露出三个周期榜，总榜和收藏最多在排行榜内切换，刷新和详情返回保留榜单", async () => {
+  const read = name => readFileSync(join(__dirname, "../public", name), "utf8");
+  const html = read("index.html");
+  const Vue = vm.runInNewContext(read("vue.global.js") + "\nVue");
+  const tabs = html.match(/<div class="board-tabs"[\s\S]+?<\/div>/)[0];
+  const render = Vue.compile(tabs, { decodeEntities: x => x });
+  const { app, mounted, location, sync, history } = page("/?v=5#home");
+  await mounted;
+  assert.deepEqual(Array.from(app.homeCharts), ["daily", "weekly", "monthly"]);
+  assert.ok(!Object.hasOwn(app.sectionNames, "hot") && !Object.hasOwn(app.sectionNames, "favorites"));
+  assert.equal((html.match(/v-for="k in homeCharts"/g) || []).length, 2);
+  app.browse("weekly");
+  for (const [key, label] of [["hot", "总榜"], ["favorites", "收藏最多"], ["daily", "今日"]]) {
+    const buttons = () => render(app, []).children[0].children;
+    const old = app.browseAddress;
+    const target = buttons().find(b => b.children.trim() === label);
+    target.props.onClick();
+    sync(app.browseAddress, old);
+    assert.equal(app.tab, "排行榜");
+    assert.equal(app.ranking, key);
+    assert.equal(location.hash, "#charts");
+    assert.equal(location.searchParams.get("ranking"), key === "daily" ? null : key);
+    assert.equal(location.searchParams.has("sort"), false);
+    assert.equal(buttons().filter(b => b.props["aria-selected"]).length, 1);
+    const refreshed = page(location.href);
+    await refreshed.mounted;
+    assert.equal(refreshed.app.ranking, key);
+    const c = { id: "card-" + key };
+    app.readGroup(c, [c], app.rankLabel(key));
+    assert.equal(location.searchParams.get("from"), "charts");
+    history.back();
+    assert.equal(location.hash, "#charts");
+    assert.equal(app.tab, "排行榜");
+    assert.equal(app.ranking, key);
+  }
+  const late = Promise.withResolvers();
+  const early = page("/?v=5#charts", null, undefined, undefined, () => late.promise);
+  early.app.selectChart("favorites");
+  assert.equal(early.location.searchParams.get("ranking"), "favorites");
+  late.resolve([]);
+  await early.mounted;
+  assert.equal(early.app.ranking, "favorites");
+});
+
 test("标签搜索进入详情，经工作台返回并关闭详情仍在原筛选", async () => {
   const { app, api, mounted } = page("/?v=5&tag=A%2BB&q=港#explore");
   await mounted;

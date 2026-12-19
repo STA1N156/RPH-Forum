@@ -135,8 +135,7 @@
 #app .ranking-card {
   background: var(--bar);
 }
-#app :is(.rank-link svg:first-child, .rank-list .board-entry:first-child em),
-#app .ranking-page .board-entry:nth-of-type(-n + 3) em {
+#app :is(.rank-link svg:first-child, .rank-list .board-entry:first-child em) {
   color: var(--ac);
 }
 #app .tile-art,
@@ -364,9 +363,33 @@ html:not(.wx-settled) #app .plaza > :is(.rail:nth-of-type(4), .end-home) {
   }
 }
 
-/* 榜单：今日、本周、本月；前三名加重 */
+/* 五个榜单使用同一套名次样式，仅前三名加重。 */
 #app .ranking-page .board-tabs button {
   min-width: 76px;
+}
+@media (max-width: 520px) {
+  #app .ranking-page .board-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr) 1.5fr;
+    gap: 4px;
+  }
+  #app .ranking-page .board-tabs button {
+    min-width: 0;
+    padding-inline: 2px;
+  }
+}
+#app .favorite-board .wx-card-stats .wx-heat {
+  color: inherit;
+  font-weight: inherit;
+}
+#app .favorite-board .wx-card-stats .wx-favorite {
+  order: -1;
+  color: var(--ac);
+  font-weight: 700;
+}
+#app .favorite-board .wx-favorite svg {
+  fill: currentColor;
+  fill-opacity: .18;
 }
 #app .ranking-page .board-entry.podium {
   padding-block: 16px;

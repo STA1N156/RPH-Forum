@@ -231,6 +231,16 @@ const remoteMixin = (() => {
     },
     computed: {
       remoteSpec() {
+        if (this.pagedRanking) {
+          // 只继承长期屏蔽和访客限制，不带探索关键词、作者、无收益区等条件。
+          const p = baseParams();
+          p.set("zone", "reviewed");
+          p.set("ranking", "1");
+          p.set("sort", this.ranking);
+          const params = p.toString();
+          return { key: params, params, sort: this.ranking, exact: true,
+            keep: c => c.review_status === "approved" };
+        }
         if (this.tab !== "探索") return null;
         return buildSpec(this.view(), {
           seed: this.exploreSeed,
@@ -415,7 +425,7 @@ const remoteMixin = (() => {
     },
     methods: {
       // 服务端来的作品登记进 cards，同一部作品只留一个对象。返回登记后的对象。
-      adopt(list) {
+      adopt(list, fromRanking = false) {
         const known = this.byId;
         const fresh = [];
         for (const raw of list || []) {
@@ -425,6 +435,8 @@ const remoteMixin = (() => {
             if (!fresh.some((x) => x.id === raw.id)) fresh.push(raw);
             continue;
           }
+          // 首页面板或旧列表可能持有旧收藏数。名次和显示数要取自同一份榜单。
+          if (fromRanking && Number.isInteger(raw.favorite_count)) c.favorite_count = raw.favorite_count;
           // 同一张卡可能先从首页或收藏加入，后续列表带回的精选状态也要生效。
           if (raw.is_featured != null) {
             c.is_featured = raw.is_featured;
@@ -470,7 +482,9 @@ const remoteMixin = (() => {
             continue;
           }
           SquareR18.unlock(old);
+          const rankedCount = this.pagedRanking && this.remote.items.includes(old) ? old.favorite_count : null;
           Object.assign(old, c);
+          if (Number.isInteger(rankedCount)) old.favorite_count = rankedCount;
           if (!this.r18ok) SquareR18.lock(old);
         }
         if (fresh.length) this.cards.push(...fresh);
@@ -573,14 +587,14 @@ const remoteMixin = (() => {
               r.total = page.total;
               r.offset += page.items.length;
               const seen = new Set(r.items.map((c) => c.id));
-              const adopted = this.adopt(page.items);
+              const adopted = this.adopt(page.items, this.pagedRanking);
               const kept = adopted.filter((c) => this.remoteSpec.keep(c) && !seen.has(c.id));
               r.dropped += adopted.length - kept.length;
               if (kept.length) r.items.push(...kept);
               if (page.items.length < STEP || r.offset >= page.total) r.done = true;
             }
           } catch (e) {
-            if (e.name !== "AbortError" && this.remote.key === key)
+            if (!ctl.signal.aborted && e.name !== "AbortError" && this.remote.key === key)
               r.error = e.message || "作品加载失败";
           } finally {
             if (!ctl.signal.aborted && this.remote.key === key) r.busy = false;

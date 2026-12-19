@@ -9,7 +9,7 @@ const Vue = vm.runInNewContext(read("vue.global.js") + "\nVue");
 const index = read("index.html");
 // 编译实际主页和空态，检查 Vue 最终渲染出的按钮和文案，无需启动浏览器或服务。
 const render = Vue.compile(
-  index.slice(index.indexOf('<section v-if="writer"'), index.lastIndexOf("</template>", index.indexOf("</main>"))),
+  index.slice(index.indexOf('<section v-if="writer"'), index.lastIndexOf("</template>", index.indexOf('<div ref="tail"'))),
   { decodeEntities: (s) => s, isCustomElement: (tag) => tag === "ico", hoistStatic: false },
 );
 const text = ({ children }) =>
@@ -37,9 +37,10 @@ function setup({ viewer = 1, writer = 1, cards = 0, unreviewed = 0, info = {} } 
     addEventListener() {},
   });
   ctx.window = ctx.parent = ctx;
-  for (const name of ["square-hub.js", "square-remote.js", "square-notice.js"])
+  for (const name of ["square-hub.js", "square-remote.js", "square-notice.js", "square-sections.js"])
     vm.runInContext(read(name), ctx, { filename: name });
   const [hub, remote, notice, api] = vm.runInContext("[hubMixin, remoteMixin, noticeMixin, SquareAPI]", ctx);
+  const sections = vm.runInContext("sectionsMixin", ctx);
   const calls = [];
   api.page = async path => { calls.push(path); throw Error("不应读取整页作品"); };
   const details = { id: writer, card_count: 0, unreviewed_count: 0, template_count: 0, follower_count: 0, ...info };
@@ -60,7 +61,7 @@ function setup({ viewer = 1, writer = 1, cards = 0, unreviewed = 0, info = {} } 
     toggle(a, id) { a.includes(id) ? a.splice(a.indexOf(id), 1) : a.unshift(id); },
     follow(id) { return this.accountAction("follow", id); },
   };
-  for (const mixin of [hub, remote, notice]) {
+  for (const mixin of [hub, remote, notice, sections]) {
     for (const [k, fn] of Object.entries(mixin.computed))
       Object.defineProperty(app, k, { get: fn });
     for (const [k, fn] of Object.entries(mixin.methods)) app[k] = fn.bind(app);

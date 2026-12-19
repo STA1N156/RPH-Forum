@@ -7,9 +7,10 @@ const sectionNames = {
   monthly: "本月热门",
   featured: "精选",
 };
-// Boards are period charts only: today, this week and this month.
-const charts = ["daily", "weekly", "monthly"];
-const chartNames = { daily: "今日", weekly: "本周", monthly: "本月" };
+// 首页只展示三个周期榜。总榜、收藏榜在进入对应榜单时才请求。
+const homeCharts = ["daily", "weekly", "monthly"];
+const charts = [...homeCharts, "hot", "favorites"];
+const chartNames = { daily: "今日", weekly: "本周", monthly: "本月", hot: "总榜", favorites: "收藏最多" };
 const legacySections = {
   新作: "newest",
   更新: "releases",
@@ -25,6 +26,7 @@ const sectionDate = new Intl.DateTimeFormat("zh-CN", {
 const sectionsMixin = {
   data: () => ({
     sectionNames,
+    homeCharts,
     charts,
     chartNames,
     shortcuts: {
@@ -51,6 +53,12 @@ const sectionsMixin = {
   computed: {
     catalogPage() {
       return !["广场", "抽卡", "赛事", "排行榜"].includes(this.tab);
+    },
+    pagedRanking() {
+      return this.tab === "排行榜" && (this.ranking === "hot" || this.ranking === "favorites");
+    },
+    pagedList() {
+      return this.pagedRanking || (this.catalogPage && (!this.writer?.id || (this.writerIsAuthor && !this.writerTemplatesOnly)));
     },
     ordered() {
       return Object.fromEntries(
@@ -94,8 +102,13 @@ const sectionsMixin = {
       }
       return rows;
     },
+    boardOffset() {
+      return this.pagedRanking && !this.p.flow ? (this.page - 1) * this.batch : 0;
+    },
     boardRows() {
-      return this.ordered[charts.includes(this.ranking) ? this.ranking : charts[0]];
+      if (!this.pagedRanking)
+        return this.ordered[homeCharts.includes(this.ranking) ? this.ranking : homeCharts[0]];
+      return this.remote.items.slice(this.boardOffset, (this.p.flow ? this.end : this.page) * this.batch);
     },
   },
   methods: {
@@ -138,6 +151,14 @@ const sectionsMixin = {
       else if (charts.includes(k)) this.route("排行榜", { ranking: k });
       else this.route("探索", { feed: k });
     },
+    selectChart(k) {
+      if (!charts.includes(k)) return;
+      this.navigationVersion++;
+      this.ranking = k;
+      this.reset();
+      // 首页与账号尚在加载时，地址监听还没启动，切榜也要同步当前历史项。
+      if (!this.ready) history.replaceState(this.pageState(), "", viewAddress(this.view()));
+    },
     readGroup(c, rows, source = "") {
       this.sequence = rows.map((x) => x.id);
       this.origin = source;
@@ -167,6 +188,8 @@ const sectionsMixin = {
       }
     },
     rankLabel(k) {
+      if (k === "hot") return "热度总榜";
+      if (k === "favorites") return chartNames.favorites;
       return sectionNames[k] || sectionNames[charts[0]];
     },
   },

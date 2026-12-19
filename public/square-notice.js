@@ -53,6 +53,8 @@ const noticeMixin = (() => {
     data: () => ({
       r18Viewer: SquareR18.viewer(),
       r18Card: null,
+      signingOut: false,
+      logoutError: "",
       notice: { title: "", content: "", version: "", key: "", countdown: 0 },
       noticeShown: false,
       inbox: { items: [], unread: 0, busy: false },
@@ -80,6 +82,7 @@ const noticeMixin = (() => {
           ["templates", "PanelsTopLeft", "UI 模板"],
           ["overview", "LayoutDashboard", "工作台"],
         ];
+        if (this.user) common.push(["logout", "LogOut", "退出账号"]);
         const earnings = ["earnings", "Wallet", "作者收益"];
         const author = [
           ["my-page", "BookUser", "我的作者主页"],
@@ -133,6 +136,30 @@ const noticeMixin = (() => {
       },
     },
     methods: {
+      askLogout() {
+        if (!this.user || this.signingOut || !SquareAPI.ensureAccount()) return;
+        this.logoutError = "";
+        this.$refs.logout.showModal();
+      },
+      cancelLogout() {
+        if (!this.signingOut) this.$refs.logout.close();
+      },
+      async confirmLogout() {
+        if (!this.user || !this.$refs.logout.open || this.signingOut) return;
+        this.signingOut = true;
+        this.logoutError = "";
+        try {
+          if (await SquareAPI.logout()) {
+            this.user = null;
+            this.r18Viewer = "";
+            this.$refs.logout.close();
+          }
+        } catch {
+          this.logoutError = "退出失败，请重试";
+        } finally {
+          this.signingOut = false;
+        }
+      },
       // 打开 R18 作品前：访客去登录，已登录但没确认过年龄的先看提示。
       needsR18(c) {
         return !!(c?.is_r18 && !this.r18ok);
@@ -202,6 +229,7 @@ const noticeMixin = (() => {
       },
       // 我的空间里的入口：消息、公告、自己的作品页在广场里打开，其余去工作台。
       hubEntry(k) {
+        if (k === "logout") return this.askLogout();
         if (k === "admin-console" && this.admin) return location.assign("/admin");
         if (k === "messages" && this.user) return this.openInbox();
         if (k === "announcement") {

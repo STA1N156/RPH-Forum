@@ -404,8 +404,9 @@
   width: 54px;
   height: 65px;
 }
-.ranking-page .board-entry:nth-of-type(-n + 3) em {
-  color: #de9a51;
+.ranking-page .board-entry em {
+  width: 3.5ch;
+  font-variant-numeric: tabular-nums;
 }
 @media (min-width: 821px) and (max-height: 860px) {
   aside nav {

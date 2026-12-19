@@ -564,7 +564,9 @@ const StudioShell = (() => {
     // 换身份立即作废旧请求。列表翻页和搜索不需要重复取两个总数。
     vm.$watch(
       () => [vm.canModerate, vm.isAdmin, vm.currentUser?.id],
-      () => {
+      (next, previous) => {
+        // 刷新下载余额会替换整个用户对象，同一账号和权限下保留正在加载的队列。
+        if (previous && next.every((value, i) => value === previous[i])) return;
         vm.setReviewVisibility?.(false, false);
         for (const kind of ["cards", "templates"]) cancelReviewCount(kind);
         studio.reviewCounts = { cards: null, templates: null };

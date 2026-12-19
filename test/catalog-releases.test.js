@@ -844,6 +844,24 @@ test('review queues count only eligible works and keep personal and public lists
         const blocked = await request('cards', mod, { view: 'list', sort: 'newest', shelf: 1, blocked_authors: JSON.stringify([authorId]) });
         assert.deepEqual((await blocked.json()).map(c => c.id), ['live','returned']);
     });
+    await t.test('paginated rankings always count published works and keep the moderator catalog separate', async () => {
+        for (const sort of ['hot', 'favorites', 'daily', 'weekly', 'monthly']) {
+            const list = { zone: 'reviewed', sort, view: 'list', limit: 2 };
+            const board = { ...list, ranking: 1 };
+            const ordinary = await request('cards', mod, list);
+            const expected = (await (await request('cards', {}, { ...list, limit: 10 })).json()).map(row => row.id);
+            assert.equal(expected.length, 3);
+            for (const headers of [mod, author, admin, {}]) {
+                await page('cards', headers, board, expected.slice(0, 2), 3);
+                await page('cards', headers, { ...board, offset: 2 }, expected.slice(2), 3);
+            }
+            const again = await request('cards', mod, list);
+            assert.equal(again.headers.get('X-Total-Count'), ordinary.headers.get('X-Total-Count'));
+            assert.equal(again.headers.get('X-Total-Count'), sort === 'favorites' ? '3' : '6');
+        }
+        await page('cards', mod, { sort: 'hot', view: 'list', ranking: 1,
+            blocked_authors: JSON.stringify([authorId]) }, ['live', 'returned']);
+    });
     await t.test('a reviewed draft and template leave both the list and the count immediately', async () => {
         db.prepare("UPDATE card_revisions SET status = 'rejected' WHERE card_id = 'rework'").run();
         db.prepare("UPDATE ui_templates SET review_status = 'rejected' WHERE id = 'watch'").run();

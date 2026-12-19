@@ -349,12 +349,12 @@
                     </button>
                   </div>
                   <div class="board-choices">
-                    <button v-for="k in charts" :class="{on:mobileChart===k}" @click="mobileChart=k">
+                    <button v-for="k in homeCharts" :class="{on:mobileChart===k}" @click="mobileChart=k">
                       {{chartNames[k]}}
                     </button>
                   </div>
                   <div class="panels">
-                    <div v-for="k in charts" :class="['ranking-card','key-'+k,{current:mobileChart===k}]">
+                    <div v-for="k in homeCharts" :class="['ranking-card','key-'+k,{current:mobileChart===k}]">
                       <div class="rank-head">
                         <button class="rank-link" @click="browse(k)">
                           <ico :n="shortcuts[k]"></ico>
@@ -520,30 +520,35 @@
             <section v-else-if="tab==='排行榜'" class="ranking-page">
               <div class="wx-page-title">
                 <h1>排行榜</h1>
-                <p><span>按读者互动计分</span></p>
+                <p v-if="!pagedRanking || !remote.error || boardRows.length"><span>{{pagedRanking?countLabel:'按读者互动计分'}}</span></p>
               </div>
-              <div class="board-tabs" role="tablist" aria-label="榜单周期">
-                <button v-for="k in charts" role="tab" :aria-selected="k===ranking" :class="{on:k===ranking}" @click="ranking=k;reset()">
+              <div class="board-tabs" role="tablist" aria-label="选择榜单">
+                <button v-for="k in charts" :key="k" role="tab" :aria-selected="k===ranking" :class="{on:k===ranking}" @click="selectChart(k)">
                   {{chartNames[k]}}
                 </button>
-                <button @click="route('探索',{sort:'热度总榜'})">总榜</button>
               </div>
               <h2>{{rankLabel(ranking)}}</h2>
-              <p class="board-info">
-                {{({daily:'近 24 小时',weekly:'近 7 天',monthly:'近 30 天'})[ranking]}}的读者互动：浏览 1 分、评论 2 分、下载 2.5 分，新收藏每人 6 分 · 前 {{boardRows.length}} 名
+              <p v-if="ranking==='favorites'" class="board-info">按当前收藏人数从多到少排列，人数相同时新作品在前。</p>
+              <p v-else-if="ranking==='hot'" class="board-info">按累计热度和读者收藏数排名，每位收藏作品的读者为排名加 6 分。</p>
+              <p v-else class="board-info">
+                {{chartWindows[ranking]}}的读者互动，浏览 1 分、评论 2 分、下载 2.5 分，新收藏每人 6 分<template v-if="boardRows.length"> · 前 {{boardRows.length}} 名</template>
               </p>
-              <p v-if="pendingShelves.includes(ranking)" class="wx-rec-note" role="status">正在加载…</p>
+              <p v-if="pagedRanking && remote.error && (!p.flow || !boardRows.length)" class="wx-rec-note wx-shelf-fail" role="alert">这份榜单暂时没取到<button @click="remoteRetry">重试</button></p>
+              <p v-else-if="pendingShelves.includes(ranking) || (pagedRanking && !boardRows.length && !remote.done)" class="wx-rec-note" role="status">正在加载…</p>
               <p v-else-if="failedShelves.includes(ranking)&&!boardRows.length" class="wx-rec-note wx-shelf-fail">这份榜单暂时没取到<button @click="retryShelf(ranking)" :disabled="retryingShelves.has(ranking)">{{retryingShelves.has(ranking)?'正在重试…':'重试'}}</button></p>
-              <button class="board-entry" v-for="(c,i) in boardRows" @click="readGroup(c,boardRows,ranking)" :data-id="c.id" :class="{podium:i<3}">
-                <em>{{i+1}}</em>
-                <img v-if="p.images" decoding="async" :src="coverAt(c.cover,240)" loading="lazy" alt="" />
-                <div>
-                  <b>{{c.name}}</b>
-                  <small><span v-if="c.featured" class="wx-featured">精选</span>{{c.user}}<template v-if="c.worldbook_entry_count"> · 世界书 {{fmt(c.worldbook_entry_count)}}</template><template v-if="c.ui_template_variable_count"> · 变量 {{c.ui_template_variable_count}}</template></small>
-                  <square-stats :card="c"></square-stats>
-                </div>
-                <ico n="ChevronRight"></ico>
-              </button>
+              <p v-else-if="!boardRows.length" class="wx-rec-note">暂无上榜作品</p>
+              <div class="board-list" :class="{'favorite-board':ranking==='favorites'}">
+                <button class="board-entry" v-for="(c,i) in boardRows" :key="c.id" @click="readGroup(c,boardRows,rankLabel(ranking))" :data-id="c.id" :class="{podium:boardOffset+i<3}">
+                  <em>{{boardOffset+i+1}}</em>
+                  <img v-if="p.images" decoding="async" :src="coverAt(c.cover,240)" loading="lazy" alt="" />
+                  <div>
+                    <b>{{c.name}}</b>
+                    <small><span v-if="c.featured" class="wx-featured">精选</span>{{c.user}}<template v-if="c.worldbook_entry_count"> · 世界书 {{fmt(c.worldbook_entry_count)}}</template><template v-if="c.ui_template_variable_count"> · 变量 {{c.ui_template_variable_count}}</template></small>
+                    <square-stats :card="c"></square-stats>
+                  </div>
+                  <ico n="ChevronRight"></ico>
+                </button>
+              </div>
             </section>
             <template v-else>
               <section v-if="writer" class="wx-author" aria-label="个人主页">
@@ -606,7 +611,7 @@
                   </ul>
                 </div>
               </section>
-              <template v-if="!writer?.id||(writerIsAuthor&&!writerTemplatesOnly)">
+              <template v-if="pagedList">
               <div v-if="ownPage&&writerInfo&&(writerInfo.unreviewed_count||zone)" class="wx-zone" role="group" aria-label="作品分区">
                 <button :aria-pressed="zone===''" @click="setZone('')">公开作品<small>{{writerInfo.card_count}}</small></button>
                 <button :aria-pressed="zone==='unreviewed'" @click="setZone('unreviewed')">无收益区<small>{{writerInfo.unreviewed_count}}</small></button>
@@ -754,7 +759,9 @@
                   </article>
                 </div>
               </div>
-              <div ref="tail" class="tail" v-if="results.length">
+              </template>
+            </template>
+              <div ref="tail" class="tail" v-if="pagedList&&results.length">
                 <template v-if="!p.flow">
                   <button :disabled="page===1" @click="jump(page-1)">上一页</button>
                   <button @click="open('跳转到指定页')">{{page}} / {{pages}}</button>
@@ -769,12 +776,10 @@
                 <button v-else-if="end<pages" @click="end++">加载更多</button>
                 <small v-else>已显示全部 {{results.length}} 部作品</small>
               </div>
-              </template>
-            </template>
           </div>
         </main>
         <div class="float" v-if="scrolled&&!drawer">
-          <button v-if="catalogPage&&pages>1" @click="open('跳转到指定页')" title="跳转页码">{{page}} / {{pages}}</button>
+          <button v-if="pagedList&&pages>1" @click="open('跳转到指定页')" title="跳转页码">{{page}} / {{pages}}</button>
           <button @click="main.scrollTo({top:0,behavior:'smooth'})" aria-label="回到顶部">
             <ico n="ArrowUp"></ico>
           </button>
@@ -787,6 +792,7 @@
         </div>
         <dialog
           ref="panel"
+          :data-card-id="detailOpen ? item?.id : null"
           @click.self="dismiss"
           @cancel="cancelOverlay"
           @close="closePanel"
@@ -838,7 +844,13 @@
                 </div>
                 <button v-if="role==='player'&&!canViewEarnings" class="wx-become" @click="studio('upload')"><ico n="CloudUpload"></ico><span><b>投稿第一张卡</b><small>发布以后你就是作者，有自己的作者主页，别人可以关注、打赏你</small></span><ico n="ChevronRight"></ico></button>
                 <button v-if="user&&myWorksError" class="wx-become" @click="loadMyWorks"><ico n="RefreshCw"></ico><span>身份加载失败，点击重试</span></button>
-                <div class="hub-links"><button v-for="[k,icon,label] in hubEntries" @click="hubEntry(k)"><ico :n="icon"></ico>{{label}}<b v-if="k==='messages'&&inbox.unread" class="wx-dot">{{inbox.unread}}</b><b v-if="k==='reviews'&&reviewTotal" class="wx-dot">待审 {{reviewTotal}}</b></button></div>
+                <div class="hub-links">
+                  <button v-for="[k,icon,label] in hubEntries" :key="k" :aria-haspopup="k==='logout'?'dialog':null" @click="hubEntry(k)">
+                    <ico :n="icon"></ico>{{label}}
+                    <b v-if="k==='messages'&&inbox.unread" class="wx-dot">{{inbox.unread}}</b>
+                    <b v-if="k==='reviews'&&reviewTotal" class="wx-dot">待审 {{reviewTotal}}</b>
+                  </button>
+                </div>
                 <button class="xr-guide" @click="startGuide('welcome')"><ico n="Compass"></ico><span><b>跟小R逛一圈</b><small>12 步，想从哪儿看都行</small></span><ico n="ChevronRight"></ico></button>
                 <div class="xr-guide-list" role="group" aria-label="从某一章开始">
                   <button v-for="g in guideList" :key="g.id" @click="startGuide(g.id)" :title="'从「'+g.label+'」开始'"><ico n="Play"></ico>{{g.label}}</button>
@@ -1082,6 +1094,18 @@
             </form>
           </div>
           <transition name="wx-fadeout"><div class="toast" v-if="message&&panel?.open" role="status">{{message}}</div></transition>
+        </dialog>
+        <dialog ref="logout" class="wx-r18" aria-labelledby="logout-title" aria-describedby="logout-info"
+                @cancel.prevent="cancelLogout" @click.self="cancelLogout">
+          <div class="wx-r18-body">
+            <h3 id="logout-title">退出当前账号？</h3>
+            <p id="logout-info">退出后可重新登录或切换账号，收藏和关注都会保留。<template v-if="admin">管理员账号会保持登录。</template></p>
+            <div v-if="logoutError" class="wx-tip-error" role="alert">{{logoutError}}</div>
+            <div class="wx-r18-actions">
+              <button type="button" :disabled="signingOut" @click="cancelLogout">取消</button>
+              <button type="button" class="danger" :disabled="signingOut" @click="confirmLogout">{{signingOut?'正在退出…':'确认退出'}}</button>
+            </div>
+          </div>
         </dialog>
         <dialog ref="r18" class="wx-r18" aria-labelledby="r18-title" @close="r18Card=null" @click.self="$refs.r18.close()">
           <div class="wx-r18-body">

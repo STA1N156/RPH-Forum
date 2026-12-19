@@ -48,6 +48,41 @@ test("跳到未加载页，先补齐作品再按该页第一张定位", async ()
   assert.equal(app.reading.placedId, "c97");
 });
 
+test("排行榜从详情返回时按榜单行和吸顶标签定位，连续滚动与分页沿用相同名次", async () => {
+  const app = list({ tab: "排行榜" });
+  app.remoteSpec = app.pagedRanking = app.pagedList = true;
+  app.main.clientHeight = 620;
+  const rowAt = i => ({
+    dataset: { id: "c" + (i + 1) },
+    getBoundingClientRect() {
+      const top = 180 + (i - (app.p.flow ? 0 : (app.page - 1) * app.batch)) * 100 - app.main.scrollTop;
+      return { top, bottom: top + 100, height: 100 };
+    },
+  });
+  app.main.querySelector = selector => {
+    if (selector.includes(".board-tabs")) return { offsetHeight: 52 };
+    if (selector === ".board-list") return {
+      getBoundingClientRect: () => ({ top: 180 - app.main.scrollTop }),
+      children: Array.from({ length: app.end * app.batch }, (_, i) => rowAt(i)),
+    };
+    const id = selector.match(/\.board-entry\[data-id="c(\d+)"\]/)?.[1];
+    return id ? rowAt(Number(id) - 1) : null;
+  };
+  await app.jump(3);
+  assert.equal(app.reading.placedId, "c49");
+  app.main.scrollTop += 217;
+  app.rememberView();
+  const mark = app.reading.views.get("排行榜");
+  assert.equal(mark.id, "c51");
+  assert.equal(mark.offset, -17);
+  app.main.scrollTop = 0;
+  await app.restoreView();
+  assert.equal(app.main.scrollTop, 5137);
+  await app.changeSetting("flow", false);
+  assert.equal(app.page, 3);
+  assert.equal(app.main.scrollTop, 337);
+});
+
 test("继续浏览保留深页、标签和卡片偏移，重复保存不嵌套书签", async () => {
   const storage = new Map();
   const a = list({ storage });

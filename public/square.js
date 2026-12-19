@@ -1306,7 +1306,7 @@ app.component("square-stats", {
   methods: { format(n) { return formatCardMetric(n); } },
   template: `
     <span v-if="entries.length" class="wx-card-stats">
-      <span v-for="[icon,label,n] in entries" :key="icon" :class="{'wx-heat':icon==='Flame'}" :title="label+' '+n" :aria-label="label+' '+n">
+      <span v-for="[icon,label,n] in entries" :key="icon" :class="{'wx-heat':icon==='Flame','wx-favorite':icon==='Bookmark'}" :title="label+' '+n" :aria-label="label+' '+n">
         <ico :n="icon"/>{{format(n)}}
       </span>
     </span>`,

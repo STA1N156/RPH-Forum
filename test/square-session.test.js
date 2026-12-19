@@ -71,6 +71,111 @@ function setup({ token = "first", blocked = [], firstShelf } = {}) {
   return { app, api, page, ctx, card, here, events, local, sent, imported, messages, response, changeLogin };
 }
 
+function logoutPage(options) {
+  const state = setup(options);
+  state.local.r18_confirmed = "1";
+  state.app.$refs = { logout: {
+    open: false, showModal() { this.open = true; }, close() { this.open = false; },
+  } };
+  return state;
+}
+
+test("我的空间只允许已登录的用户退出，访客保留登录和注册，取消不发请求", async () => {
+  const html = readFileSync(join(__dirname, "../public/index.html"), "utf8");
+  assert.match(html, /v-if="!user" @click="studio\('register'\)">注册/);
+  assert.match(html, /<div class="hub-links">\s*<button [^>]*in hubEntries"[^>]*@click="hubEntry\(k\)"/);
+  for (const token of ["", "first"]) {
+    const { app, local, sent, here, ctx } = logoutPage({ token });
+    await new Promise(setImmediate);
+    app.role = token ? "player" : "guest";
+    const entries = vm.runInContext("noticeMixin.computed.hubEntries", ctx).call(app);
+    if (token) {
+      assert.deepEqual(Array.from(entries.at(-1)), ["logout", "LogOut", "退出账号"]);
+      assert.equal(entries.at(-2)[0], "overview");
+    } else {
+      assert.ok(!entries.some(([k]) => k === "logout"));
+    }
+    app.admin = true;
+    app.hubEntry("logout");
+    assert.equal(app.$refs.logout.open, !!token);
+    app.cancelLogout();
+    await app.confirmLogout();
+    assert.equal(local.user_token, token);
+    assert.equal(local.r18_confirmed, "1");
+    assert.equal(here.reloads, 0);
+    assert.deepEqual(sent, [["/api/auth/me", "GET"]]);
+  }
+});
+
+test("确认退出只提交一次，204 后同步其他广场页面，保留独立管理员会话", async () => {
+  const { app, local, ctx, here, api } = logoutPage();
+  await new Promise(setImmediate);
+  const other = setup();
+  const pending = Promise.withResolvers(), requests = [];
+  app.admin = true;
+  ctx.fetch = (url, options) => {
+    requests.push([url.pathname, options.method]);
+    return pending.promise;
+  };
+  app.askLogout();
+  const ending = app.confirmLogout();
+  app.cancelLogout();
+  await app.confirmLogout();
+  assert.equal(app.$refs.logout.open, true);
+  assert.equal(app.signingOut, true);
+  assert.equal(local.user_token, "first");
+  assert.equal(here.reloads, 0);
+  pending.resolve(new Response(null, { status: 204 }));
+  await ending;
+  assert.deepEqual(requests, [["/api/user/logout", "POST"]]);
+  assert.equal(app.user, null);
+  assert.equal(app.admin, true);
+  assert.equal(app.$refs.logout.open, false);
+  assert.equal(local.user_token, undefined);
+  assert.equal(local.r18_confirmed, undefined);
+  assert.ok(local["plaza-account-change-v1"]);
+  assert.equal(api.ensureAccount(), false);
+  assert.equal(here.reloads, 1);
+  other.local["plaza-account-change-v1"] = local["plaza-account-change-v1"];
+  other.events.storage({ key: "plaza-account-change-v1" });
+  other.events.storage({ key: "user_token", newValue: null });
+  assert.equal(other.here.reloads, 1);
+});
+
+test("退出请求失败时可原地重试，换号后旧请求不能清除新登录", async () => {
+  for (const mode of ["offline", "error", "storage", "switch", "legacy"]) {
+    const { app, ctx, local, here, changeLogin } = logoutPage();
+    const previous = app.user;
+    ctx.fetch = async () => {
+      if (mode === "offline") throw Error("offline");
+      if (mode === "storage") ctx.localStorage.removeItem = () => { throw Error("blocked"); };
+      if (mode === "switch") changeLogin("next");
+      if (mode === "legacy") local.user_token = "next";
+      return new Response(null, { status: mode === "error" ? 503 : 204 });
+    };
+    app.askLogout();
+    await app.confirmLogout();
+    assert.equal(app.signingOut, false);
+    assert.equal(app.user, previous);
+    assert.equal(local.r18_confirmed, "1");
+    if (mode === "switch" || mode === "legacy") {
+      assert.equal(local.user_token, "next");
+      assert.equal(here.reloads, 1);
+      continue;
+    }
+    assert.equal(local.user_token, "first");
+    assert.equal(local["plaza-account-change-v1"], undefined);
+    assert.equal(here.reloads, 0);
+    assert.equal(app.$refs.logout.open, true);
+    assert.match(app.logoutError, /退出失败/);
+    if (mode !== "storage") {
+      ctx.fetch = async () => new Response(null, { status: 204 });
+      await app.confirmLogout();
+      assert.equal(here.reloads, 1);
+    }
+  }
+});
+
 test("浏览器在初始化后保护登录信息，首页与通知请求不会触发反复刷新", async () => {
   for (const mode of ["null", "denied"]) {
     const { app, api, ctx, events, here, response, changeLogin } = setup();

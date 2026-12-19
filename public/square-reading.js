@@ -30,7 +30,7 @@ const readingMixin = (() => {
   function topEdge(main) {
     return (
       main.getBoundingClientRect().top +
-      (main.querySelector(".toolbar")?.offsetHeight || 0) +
+      (main.querySelector(".toolbar, .board-tabs")?.offsetHeight || 0) +
       8
     );
   }
@@ -46,22 +46,20 @@ const readingMixin = (() => {
       sort: vm.sort,
     };
     if (vm.reading.placedY === mark.y && vm.reading.placedId) {
-      const node = main.querySelector(
-        'article[data-id="' + CSS.escape(vm.reading.placedId) + '"]',
-      );
+      const node = rowAt(vm, vm.reading.placedId);
       if (node) {
         mark.id = node.dataset.id;
         mark.offset = node.getBoundingClientRect().top - topEdge(main);
         return mark;
       }
     }
-    const shelf = main.querySelector(".shelf");
+    const shelf = main.querySelector(vm.pagedRanking ? ".board-list" : ".shelf");
     if (!shelf || (mark.y <= 1 && vm.page === 1)) return mark;
     const edge = topEdge(main);
     if (shelf.getBoundingClientRect().top > edge + 2 && vm.page === 1)
       return mark;
     let best = Infinity;
-    for (const column of shelf.querySelectorAll(".column")) {
+    for (const column of vm.pagedRanking ? [shelf] : shelf.querySelectorAll(".column")) {
       const items = column.children;
       let lo = 0,
         hi = items.length;
@@ -83,6 +81,11 @@ const readingMixin = (() => {
       }
     }
     return mark;
+  }
+
+  function rowAt(vm, id) {
+    const row = vm.pagedRanking ? ".board-list .board-entry" : "article";
+    return vm.main.querySelector(row + '[data-id="' + CSS.escape(id) + '"]');
   }
 
   // Invalidate both a queued scroll measurement and any unfinished placement.
@@ -123,10 +126,7 @@ const readingMixin = (() => {
     await vm.$nextTick();
     if (r.version !== version) return;
     const main = vm.main;
-    const node =
-      index === undefined
-        ? null
-        : main.querySelector('article[data-id="' + CSS.escape(mark.id) + '"]');
+    const node = index === undefined ? null : rowAt(vm, mark.id);
     if (node) {
       const box = node.getBoundingClientRect();
       // If the user changed to a shorter layout, keep the card in view.
@@ -263,7 +263,7 @@ const readingMixin = (() => {
           this.scrolled = main.scrollTop > 300;
           const mark = capture(this);
           bookmark(this, mark);
-          if (!this.catalogPage || !this.p.flow) return;
+          if (!this.pagedList || !this.p.flow) return;
           const remaining =
             main.scrollHeight - main.clientHeight - main.scrollTop;
           const first = this.readingIndices.get(mark.id) ?? 0;

@@ -3921,12 +3921,18 @@ app.delete('/api/authors/:id/follow', authenticateUser, (req, res) => {
     }
 });
 
+// 榜单只统计公开作品。工作台原来的排序仍按本人和审核权限显示。
+function publicCardRanking(query) {
+    return query.ranking === '1' && query.mine !== '1' && query.author === undefined
+        && query.zone !== 'unreviewed' && ['hot', 'favorites', 'daily', 'weekly', 'monthly'].includes(query.sort);
+}
+
 app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {
         let reviewedWhere = "review_status = 'approved'";
         const params = [];
-        if (!['random', 'newest', 'releases', 'featured', 'favorites'].includes(req.query.sort)) {
+        if (!publicCardRanking(req.query) && !['random', 'newest', 'releases', 'featured', 'favorites'].includes(req.query.sort)) {
             if (req.admin || isModeratorUser(req.user)) {
                 reviewedWhere = "review_status != 'unreviewed'";
             } else if (req.user) {
@@ -4152,11 +4158,12 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, workSearch, tagFilter, mineOnly, ownCards, audience, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
         // Homepage rails never paginate on the server. Only this explicit, public first page
         // skips COUNT. Keep separate cache entries for the paginated explorer and its totals.
-        const homeShelf = req.query.shelf === '1' && listView && !idsOnly && !mineOnly && !authorId
+        const ranking = publicCardRanking(req.query);
+        const homeShelf = !ranking && req.query.shelf === '1' && listView && !idsOnly && !mineOnly && !authorId
             && zone === 'reviewed' && !searchQuery && !tagFilter && !offset && limit <= 42
             && ['newest', 'releases', 'daily', 'weekly', 'monthly', 'featured'].includes(sortMode);
         const pageKey = idsOnly ? 'ids' : `${homeShelf ? 'shelf' : listView ? 'list' : 'full'}-${limit}-${offset}`;
-        const representation = `${pageKey}-${filterHash}${expandedExcerpt ? '-expanded' : ''}`;
+        const representation = `${ranking ? 'ranking-' : ''}${pageKey}-${filterHash}${expandedExcerpt ? '-expanded' : ''}`;
         // Follows change without touching the cache revision, so the "following" list is never cached.
         const cacheKey = reviewQueue || lookup || drawing || sortMode === 'following' || sortMode === 'random' ? null : getCardListCacheKey(req, sortMode, zone, representation);
         const readRevision = cardListCacheRevision;
@@ -4198,7 +4205,7 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         } else if (lookup) {
             // 恢复足迹只读取公开作品的卡面，不能把待审卡带进广场。
             whereParts.push("cc.review_status IN ('approved', 'unreviewed')");
-        } else if (publicRecommendations || homeShelf) {
+        } else if (publicRecommendations || homeShelf || ranking) {
             whereParts.push("cc.review_status = 'approved'");
         } else if (req.admin || isModeratorUser(req.user)) {
             // Admins and front-end moderators can review every status.
@@ -4284,7 +4291,7 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
             if (zone === 'reviewed' && !mineOnly && !authorId) whereParts.push("cc.review_status = 'approved'");
             orderByClause = `${favoriteCountSql} DESC, cc.created_at DESC, cc.id DESC`;
         } else if (periodModifier) {
-            orderByClause = `${cardPeriodHeatExpr('cc', periodModifier)} DESC, ${heatExpr} DESC, cc.created_at DESC`;
+            orderByClause = `${cardPeriodHeatExpr('cc', periodModifier)} DESC, ${heatExpr} DESC, cc.created_at DESC, cc.id DESC`;
         }
 
         if (workSearch) {

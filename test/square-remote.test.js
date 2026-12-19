@@ -12,15 +12,17 @@ function setup({ token = "", blocks = {} } = {}) {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(blocks)) params.set(k, JSON.stringify(v));
   const ctx = {
-    URLSearchParams,
+    URLSearchParams, AbortController,
     SquareAPI: { rules: { params }, token: () => token },
     sessionStorage: { getItem: () => null, setItem: () => {} },
   };
   ctx.window = ctx;
   load("square-remote.js", ctx);
+  load("square-sections.js", ctx);
   load("square-notice.js", ctx);
   const mixin = vm.runInContext("remoteMixin", vm.createContext(ctx));
-  return { methods: mixin.methods, build: mixin.buildSpec, sortFromLink: mixin.sortFromLink, hasTag: mixin.hasTag, R18: vm.runInContext("SquareR18", ctx) };
+  return { methods: mixin.methods, build: mixin.buildSpec, sortFromLink: mixin.sortFromLink, hasTag: mixin.hasTag, R18: vm.runInContext("SquareR18", ctx),
+    mixin, sections: vm.runInContext("sectionsMixin", ctx), api: ctx.SquareAPI };
 }
 const view = (over = {}) => ({
   feed: "",
@@ -34,6 +36,100 @@ const view = (over = {}) => ({
 });
 const env = { seed: 42, snapshot: { rv: "v1", seen: "AQ", base: "0", opened: "", last: "" } };
 const card = (over = {}) => ({ id: "x", g: "其他", labels: [], tags: [], hay: "", user: "u", review_status: "approved", ...over });
+
+function rankingList(token = "") {
+  const { mixin, sections, api } = setup({ token, blocks: { blocked_authors: [7] } });
+  const app = {
+    ...sections.data(), ...mixin.data(), ...mixin.methods, ...view(),
+    tab: "排行榜", ranking: "daily", batch: 24, page: 1, end: 1, cards: [], p: { flow: false },
+    adopt: rows => rows,
+  };
+  for (const m of [mixin, sections])
+    for (const [k, get] of Object.entries(m.computed)) Object.defineProperty(app, k, { get });
+  const calls = [];
+  api.page = (path, signal) => {
+    const p = new URL(path, "https://example.invalid").searchParams;
+    const request = Promise.withResolvers();
+    calls.push({ p, signal, ...request });
+    return request.promise;
+  };
+  return { app, calls };
+}
+
+test("周期榜复用首页；总榜和收藏最多按需分页、保留服务端顺序和名次", async () => {
+  const { app, calls } = rankingList();
+  for (const key of app.homeCharts) {
+    app.ranking = key;
+    app.remoteReset();
+    assert.equal(app.remoteSpec, null);
+  }
+  assert.equal(calls.length, 0);
+  Object.assign(app, { ranking: "favorites", writer: { id: 12 }, zone: "unreviewed", query: "旧条件" });
+  app.remoteReset();
+  app.remoteReset();
+  assert.equal(calls.length, 1);
+  const { p } = calls[0];
+  for (const [key, value] of Object.entries({
+    ranking: "1", view: "list", zone: "reviewed", sort: "favorites", blocked_authors: "[7]", exclude_r18: "1",
+    limit: "48", offset: "0", author: null, q: null, shelf: null,
+  })) assert.equal(p.get(key), value, key);
+  const rows = Array.from({ length: 51 }, (_, i) => card({ id: "fav" + (i + 1), favorite_count: 100 - i }));
+  calls[0].resolve({ total: rows.length, items: rows.slice(0, 48) });
+  await app.remoteBusy;
+  assert.equal(app.remotePages, 3);
+  assert.equal(app.boardRows.length, 24);
+  app.page = 2;
+  assert.equal(app.boardOffset, 24);
+  assert.equal(app.boardRows[0].id, "fav25");
+  const load = app.remoteLoad(app.needRows);
+  assert.equal(calls[1].p.get("offset"), "48");
+  calls[1].resolve({ total: rows.length, items: rows.slice(48) });
+  await load;
+  app.page = 3;
+  assert.deepEqual(Array.from(app.boardRows, c => c.id), ["fav49", "fav50", "fav51"]);
+  app.p.flow = true;
+  app.end = 3;
+  assert.equal(app.boardOffset, 0);
+  assert.deepEqual(Array.from(app.boardRows, c => c.id), rows.map(c => c.id));
+});
+
+test("收藏榜用本次排名的收藏数，首页旧快照晚到也不能改回去", async () => {
+  const { methods } = setup();
+  const known = card({ favorite_count: 21 });
+  const app = { byId: new Map([[known.id, known]]), pagedRanking: true, remote: { items: [] }, r18ok: true };
+  app.remote.items = methods.adopt.call(app, [card({ favorite_count: 0 })], true);
+  assert.equal(app.remote.items[0].favorite_count, 0);
+  methods.mergeCatalog.call(app, [card({ favorite_count: 21 })]);
+  assert.equal(known.favorite_count, 0);
+});
+
+test("快速切榜会取消旧榜，失败能原地重试，切回不重复拉取已完成的榜单", async () => {
+  const { app, calls } = rankingList("t");
+  app.ranking = "hot";
+  app.remoteReset();
+  const slow = app.remoteBusy;
+  assert.equal(calls[0].p.get("sort"), "hot");
+  assert.equal(calls[0].p.has("exclude_r18"), false);
+  app.ranking = "favorites";
+  app.remoteReset();
+  assert.equal(calls[0].signal.aborted, true);
+  calls[1].reject(Error("超时"));
+  await app.remoteBusy;
+  assert.equal(app.remote.error, "超时");
+  app.remoteRetry();
+  assert.equal(calls[2].p.get("sort"), "favorites");
+  calls[2].resolve({ total: 2, items: [card(), card({ id: "hidden", review_status: "pending" })] });
+  await app.remoteBusy;
+  calls[0].resolve({ total: 1, items: [card({ id: "old" })] });
+  await slow;
+  assert.deepEqual(Array.from(app.boardRows, c => c.id), ["x"]);
+  app.ranking = "weekly";
+  app.remoteReset();
+  app.ranking = "favorites";
+  app.remoteReset();
+  assert.equal(calls.length, 3);
+  assert.equal(app.boardRows[0].id, "x");
+});
 
 test("the default explore list follows the recommendation rules with the session seed", () => {
   const { build } = setup();
