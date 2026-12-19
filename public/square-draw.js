@@ -1,5 +1,4 @@
-// 抽卡向服务端要：按推荐规则（sort=random，每次新种子）从全站符合范围的作品里抽。
-// 只在本机记最后一次抽到的 id，下架的作品不会从本机记录里冒出来。
+// 抽卡只在当前标签页保留各范围的轮次。上次抽到的作品仍按原入口显示。
 const SquareDraw = (() => {
   const storageKey = "wanxiang-last-draw-1";
 
@@ -25,14 +24,46 @@ const SquareDraw = (() => {
     return items;
   }
 
+  const roundsKey = "wanxiang-draw-rounds-1";
+  let rounds = new Map();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(roundsKey));
+    if (Array.isArray(saved)) rounds = new Map(saved.filter((row) => Array.isArray(row?.[1])));
+  } catch {}
+  function saveRound(key, ids) {
+    rounds.delete(key);
+    if (ids.length) rounds.set(key, ids);
+    if (rounds.size > 6) rounds.delete(rounds.keys().next().value);
+    try {
+      sessionStorage.setItem(roundsKey, JSON.stringify([...rounds]));
+    } catch {}
+  }
+
+  // 先用完这一轮。跨轮时同一手绝不重复，能避开上手时也避开。
+  function deal(pool, seen, last, count) {
+    const used = new Set(seen);
+    const previous = new Set(last);
+    const take = (available, n) => {
+      const fresh = [], recent = [];
+      for (const id of available) (previous.has(id) ? recent : fresh).push(id);
+      return [...shuffle(fresh), ...shuffle(recent)].slice(0, n);
+    };
+    const ids = take(pool.filter(id => !used.has(id)), count);
+    if (ids.length === count) return { ids, seen: seen.concat(ids) };
+    const next = take(pool.filter(id => used.has(id)), count - ids.length);
+    return { ids: ids.concat(next), seen: next };
+  }
+
   return {
     name: "SquareDraw",
-    props: ["cards", "images", "fetchDraw", "countDraw", "siteTags"],
+    props: ["cards", "images", "fetchDraw", "loadPool", "siteTags", "viewer"],
     emits: ["read"],
     data: () => ({
       drawing: false,
-      available: null,
-      approx: false,
+      eligible: null,
+      loadedAt: 0,
+      countFailed: false,
+      request: null,
       failed: "",
       expanded: false,
       genre: "",
@@ -41,7 +72,7 @@ const SquareDraw = (() => {
       matchAll: false,
       query: "",
       last: lastDraw(),
-      seen: [],
+      resultKey: "",
       draws: 0,
     }),
     computed: {
@@ -55,7 +86,7 @@ const SquareDraw = (() => {
       tagOptions() {
         const counts = new Map();
         for (const c of this.byId.values()) {
-          for (const t of c.labels) {
+          for (const t of c.tags || c.list_copy?.tags || []) {
             if (!this.genres.includes(t))
               counts.set(t, (counts.get(t) || 0) + 1);
           }
@@ -88,14 +119,18 @@ const SquareDraw = (() => {
         };
       },
       rangeKey() {
-        return JSON.stringify(this.range);
+        return JSON.stringify([this.viewer || 0, this.genre, [...this.include].sort(),
+          [...this.exclude].sort(), this.include.length > 1 && this.matchAll]);
+      },
+      available() {
+        return this.eligible?.length ?? null;
       },
       // 只用来画牌堆上那三张封面；能抽多少以服务端的数为准。
       pool() {
         const test = this.matchAll ? "every" : "some";
         return [...this.byId.values()].filter(
           (c) =>
-            !c._r18 &&
+            c.review_status === "approved" && !c._r18 &&
             (!this.genre || c.g === this.genre) &&
             (!this.include.length ||
               this.include[test]((t) => remoteMixin.hasTag(c, t))) &&
@@ -103,23 +138,27 @@ const SquareDraw = (() => {
         );
       },
       size() {
-        return this.available == null ? "" : (this.approx ? "约 " : "") + this.available + " 部";
+        return this.available == null ? "" : this.available + " 部";
       },
       fan() {
-        return [...this.pool].sort((a, b) => a.order - b.order).slice(0, 3);
+        const faces = this.result.filter(c => this.pool.includes(c));
+        return [...faces, ...this.pool.filter(c => !faces.includes(c))].slice(0, 3);
       },
       result() {
-        return this.last.map((id) => this.byId.get(id)).filter(Boolean);
+        return this.last.map((id) => this.byId.get(id)).filter(c => c?.review_status === "approved");
+      },
+      currentResult() {
+        return this.draws > 0 && this.resultKey === this.rangeKey;
       },
       empty() {
         return this.available === 0;
       },
       // 小R's one-liner after a draw in this visit.
       cheer() {
-        if (!this.draws) return "";
+        if (!this.currentResult) return "";
         if (this.result.length === 1) return "就是这张！看看第一幕？";
         if (this.result.length >= 10) return "十张到齐！你先看中了哪张？";
-        return !this.approx && this.available != null && this.available <= this.result.length
+        return this.available != null && this.available <= this.result.length
           ? "全抽到啦，一张没落！"
           : "这回抽到这几张，挑挑看！";
       },
@@ -128,18 +167,55 @@ const SquareDraw = (() => {
       rangeKey: {
         immediate: true,
         handler() {
-          clearTimeout(this.countTimer);
-          this.countTimer = setTimeout(async () => {
-            const key = this.rangeKey;
-            const got = await this.countDraw?.(this.range).catch(() => null);
-            if (!got || key !== this.rangeKey) return;
-            this.available = got.n;
-            this.approx = got.approx;
-          }, 200);
+          this.cancelLoad();
+          this.eligible = null;
+          this.failed = "";
+          this.countFailed = false;
+          this.countTimer = setTimeout(() => this.refreshPool(), 200);
         },
       },
     },
+    async mounted() {
+      // 只有进入抽卡页才恢复上一次结果，避免在首页发出十个作品详情请求。
+      if (!this.last.length) return;
+      const ids = this.last;
+      const controller = this.restoreRequest = new AbortController();
+      try {
+        const list = await this.fetchDraw(this.range, ids, controller.signal);
+        if (this.last === ids && !controller.signal.aborted) {
+          this.last = ids.filter(id => list.some(c => c.id === id));
+        }
+      } catch { /* 网络失败保留本地记录。 */ }
+    },
+    beforeUnmount() {
+      this.restoreRequest?.abort();
+      this.cancelLoad();
+    },
     methods: {
+      cancelLoad() {
+        clearTimeout(this.countTimer);
+        this.request?.abort();
+        this.drawing = false;
+      },
+      async readPool(range, signal) {
+        const ids = await this.loadPool(range, signal);
+        if (signal.aborted) return;
+        this.eligible = [...new Set(ids)];
+        this.loadedAt = Date.now();
+        this.countFailed = false;
+      },
+      async refreshPool() {
+        if (this.drawing) return;
+        this.cancelLoad();
+        const { signal } = this.request = new AbortController();
+        this.eligible = null;
+        this.countFailed = false;
+        try {
+          await this.readPool(this.range, signal);
+        } catch {
+          if (!signal.aborted) this.countFailed = true;
+        }
+      },
       cycle(tag) {
         const plus = this.include.indexOf(tag);
         const minus = this.exclude.indexOf(tag);
@@ -162,6 +238,12 @@ const SquareDraw = (() => {
         this.exclude = [];
         this.matchAll = false;
       },
+      clearRecord() {
+        rounds.clear();
+        saveRound(this.rangeKey, []);
+        this.record([]);
+        this.draws = 0;
+      },
       record(ids) {
         this.last = ids;
         try {
@@ -173,28 +255,38 @@ const SquareDraw = (() => {
       },
       async draw(count) {
         if (this.drawing || this.empty) return;
+        this.cancelLoad();
+        const { signal } = this.request = new AbortController();
+        const key = this.rangeKey, range = this.range;
         this.drawing = true;
         this.failed = "";
         try {
-          const list = await this.fetchDraw(this.range, count);
-          if (!list.length) {
-            this.available = 0;
+          const seen = rounds.get(key) || [];
+          // 首次统计尚未完成、上轮结束或久未操作时，重新核对范围。
+          if (!this.eligible || Date.now() - this.loadedAt > 60000 || seen.length >= this.available)
+            await this.readPool(range, signal);
+          for (let pass = 0; pass < 2; pass++) {
+            if (signal.aborted || key !== this.rangeKey || this.empty) return;
+            const hand = deal(this.eligible, seen, this.last, Math.min(count, this.available));
+            const list = await this.fetchDraw(range, hand.ids, signal);
+            if (signal.aborted || key !== this.rangeKey) return;
+            if (list.length !== hand.ids.length) {
+              // 抽中后有作品下架，更新名单再抽，不消耗这次进度。
+              await this.readPool(range, signal);
+              continue;
+            }
+            saveRound(key, hand.seen);
+            this.record(hand.ids);
+            this.resultKey = key;
+            this.expanded = false;
+            this.draws++;
             return;
           }
-          // 这次访问里抽过的往后放，尽量每次都是没见过的。
-          const seen = new Set(this.seen);
-          const fresh = [],
-            repeat = [];
-          for (const c of list) (seen.has(c.id) ? repeat : fresh).push(c.id);
-          const ids = [...shuffle(fresh), ...shuffle(repeat)].slice(0, count);
-          this.seen = this.seen.concat(ids).slice(-300);
-          this.record(ids);
-          this.expanded = false;
-          this.draws++;
-        } catch (e) {
-          this.failed = e.message || "抽卡失败，请稍后再试";
+          if (!signal.aborted) this.failed = "可抽作品有变动，请再抽一次";
+        } catch {
+          if (!signal.aborted) this.failed = "抽卡失败，请再试一次";
         } finally {
-          this.drawing = false;
+          if (!signal.aborted) this.drawing = false;
         }
       },
     },
@@ -214,12 +306,16 @@ const SquareDraw = (() => {
               <button v-for="t in include" :key="'+'+t" class="wx-draw-yes" @click="drop(t)" :aria-label="'取消包含 '+t">+ {{t}}<ico n="X"></ico></button>
               <button v-for="t in exclude" :key="'-'+t" class="wx-draw-no" @click="drop(t)" :aria-label="'取消排除 '+t">− {{t}}<ico n="X"></ico></button>
             </div>
-            <p v-else class="wx-draw-free">未限制范围，整个广场随便抽</p>
+            <p v-else class="wx-draw-free">同一范围抽完一轮再洗牌</p>
             <div class="wx-draw-actions">
               <button class="wx-draw-one" :disabled="empty||drawing" @click="draw(1)"><ico n="Dices"></ico>{{drawing?'正在抽…':'抽一张'}}</button>
-              <button :disabled="empty||drawing||(!approx&&available===1)" @click="draw(10)"><ico n="Layers"></ico>{{!approx && available > 1 && available < 10 ? '抽 '+available+' 张' : '十连抽'}}</button>
+              <button :disabled="empty||drawing||(available===1)" @click="draw(10)"><ico n="Layers"></ico>{{available > 1 && available < 10 ? '抽 '+available+' 张' : '十连抽'}}</button>
             </div>
-            <p v-if="failed" class="wx-draw-free" role="alert">{{failed}}</p>
+            <p v-if="failed" class="wx-draw-error" role="alert">{{failed}}</p>
+            <p v-else-if="empty || countFailed" class="wx-draw-error" role="status">
+              {{empty ? '暂无匹配作品，请放宽条件' : '暂时无法统计，仍可抽卡'}}
+              <button @click="refreshPool" :disabled="drawing">重新统计</button>
+            </p>
             <button class="wx-draw-open" @click="expanded=!expanded" :aria-expanded="expanded" aria-controls="wx-draw-range">
               <ico n="SlidersHorizontal"></ico>{{expanded ? '收起范围' : '调整范围'}}<ico n="ChevronDown"></ico>
             </button>
@@ -248,16 +344,16 @@ const SquareDraw = (() => {
             <small v-if="!tagOptions.length">没有找到这个标签</small>
           </div>
           <div class="wx-draw-row wx-draw-status">
-            <span>{{empty ? '暂无匹配作品，请放宽条件' : size ? '匹配 '+size+'作品' : '正在统计…'}}</span>
+            <span>{{empty ? '暂无匹配作品，请放宽条件' : size ? '匹配 '+size+'作品' : countFailed ? '暂时无法统计' : '正在统计…'}}</span>
             <button @click="expanded=false">完成</button>
           </div>
         </section>
-        <section class="wx-draw-results" v-if="result.length" :aria-label="draws ? '这次抽到' : '上次抽到'">
+        <section class="wx-draw-results" v-if="result.length" :aria-label="currentResult ? '这次抽到' : '上次抽到'">
           <div class="wx-draw-row">
-            <h3 aria-live="polite">{{draws ? '这次抽到' : '上次抽到'}} <small>{{result.length}} 张</small></h3>
-            <button @click="record([])"><ico n="Trash2"></ico>清除记录</button>
+            <h3 aria-live="polite">{{currentResult ? '这次抽到' : '上次抽到'}} <small>{{result.length}} 张</small></h3>
+            <button @click="clearRecord"><ico n="Trash2"></ico>清除记录</button>
           </div>
-          <p class="wx-draw-xr" v-if="cheer" :key="'x'+draws"><img src="/mascot/r3/face.webp?v=1" alt="" width="30" height="30">{{cheer}}</p>
+          <p class="wx-draw-xr" v-if="cheer" :key="'x'+draws">{{cheer}}</p>
           <article v-if="result.length===1" class="wx-draw-solo" :class="{'wx-draw-fresh':draws,'wx-draw-text':!images}" :key="'s'+draws">
             <button v-if="images" class="wx-draw-flip" @click="$emit('read',result[0],result)" :aria-label="'查看 '+result[0].name">
               <span class="wx-draw-art"><img :src="result[0].cover" alt=""></span>

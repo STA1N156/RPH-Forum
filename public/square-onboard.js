@@ -148,17 +148,6 @@
     ],
   };
 
-  function preload(withScene) {
-    for (const m of new Set(tourSteps().map((s) => s.mood))) {
-      new Image().src = sprite(m);
-      new Image().src = face(m);
-    }
-    if (withScene) {
-      new Image().src = ART + "welcome-bg.webp" + V;
-      new Image().src = ART + "welcome-fg.webp" + V;
-    }
-  }
-
   // The overlay has to live in whichever modal dialog is open, or it would sit under it.
   function dock(target) {
     const where = target || document.querySelector("dialog[open]") || document.body;
@@ -359,7 +348,6 @@
     root.dataset.stage = "tour";
     root.setAttribute("aria-labelledby", "ob-step-title");
     root.classList.toggle("ob-solo", !!list);
-    preload(false);
     index = Math.max(0, Math.min(at, steps.length - 1));
     await show(1);
   }
@@ -408,6 +396,12 @@
       await wait(380);
     }
     if (active !== root) return;
+    // 只预取下一步，首次打开广场不下载整套表情。
+    const nextMood = steps[index + 1]?.mood;
+    if (nextMood) {
+      new Image().src = sprite(nextMood);
+      new Image().src = face(nextMood);
+    }
     const last = index === steps.length - 1;
     const card = root.querySelector(".ob-card");
     root.querySelector(".ob-title").textContent = step.title;
@@ -525,7 +519,6 @@
     vm = app || vm;
     if (root || (!force && seen())) return;
     mark();
-    preload(true);
     mount(true);
   }
 
@@ -538,7 +531,6 @@
     if (location.hash.startsWith("#card/") || /^\/(card|author|template)\//.test(location.pathname) ||
         app?.detailOpen || app?.writer || app?.externalCard) return;
     mark();
-    preload(true);
     setTimeout(() => start(app, { force: true }), 0);
   }
 

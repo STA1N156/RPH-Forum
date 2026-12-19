@@ -69,6 +69,7 @@
   height: auto;
 }
 .wx-draw-options {
+  min-width: 0;
   max-width: 100%;
   text-align: center;
 }
@@ -133,6 +134,7 @@
 }
 .wx-draw-row button,
 .wx-draw-group button {
+  max-width: 100%;
   min-height: 38px;
   padding: 0 13px;
   color: var(--dim);
@@ -321,11 +323,6 @@
   font-size: 0.94em;
   animation: wx-draw-in 0.4s ease-out 0.3s backwards;
 }
-.wx-draw-xr img {
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
-}
 /* One card: a large card, as on 类脑, with “view” and “draw again”. */
 .wx-draw-solo {
   display: flex;
@@ -409,6 +406,8 @@
   margin: -12px auto 18px;
 }
 .wx-draw-scope button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   min-height: 30px;
   padding: 0 8px 0 11px;
   gap: 4px;
@@ -437,6 +436,15 @@
   margin: -14px auto 18px !important;
   color: var(--muted) !important;
   font-size: 0.86em !important;
+}
+.wx-draw-options .wx-draw-error {
+  margin: 12px auto 4px;
+  max-width: 320px;
+  overflow-wrap: anywhere;
+}
+.wx-draw-error button {
+  color: var(--ac);
+  min-height: 36px;
 }
 @keyframes wx-draw-in {
   from {
@@ -556,6 +564,7 @@
   .wx-draw-tagtools input,
   .wx-draw-tagtools label {
     width: 100%;
+    min-width: 0;
   }
   .wx-draw-text {
     grid-template-columns: 1fr;

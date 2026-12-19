@@ -62,7 +62,7 @@ const noticeMixin = (() => {
     }),
     computed: {
       moderator() {
-        return !!this.user && Number(this.user.is_moderator || 0) === 1;
+        return !!this.admin || (!!this.user && Number(this.user.is_moderator || 0) === 1);
       },
       reviewTotal() {
         const { cards, templates } = this.review;
@@ -74,6 +74,7 @@ const noticeMixin = (() => {
           ["messages", "Bell", "消息通知"],
           ["settings", "UserRoundCog", "账号设置"],
           ["blocks", "Shield", "屏蔽管理"],
+          ["tags", "Tags", "标签库"],
           ["announcement", "Megaphone", "广场公告"],
           ["rules", "BookOpenCheck", "推荐规则"],
           ["templates", "PanelsTopLeft", "UI 模板"],
@@ -88,12 +89,13 @@ const noticeMixin = (() => {
           earnings,
         ];
         const desk = this.moderator ? [["reviews", "ShieldCheck", "审核队列"]] : [];
+        if (this.admin) desk.push(["admin-console", "LayoutDashboard", "管理后台"]);
         if (this.role === "author") return [...desk, ...author, ...common];
         // 收益记录可能在最后一件作品下架或删除后仍然存在，审核员也要能直达。
         if (this.canViewEarnings) return [...desk, earnings, ...common];
         if (this.role === "guest")
-          return common.filter(([k]) => !["messages", "settings", "overview"].includes(k));
-        return common;
+          return [...desk, ...common.filter(([k]) => !["messages", "settings", "overview"].includes(k))];
+        return [...desk, ...common];
       },
       canViewEarnings() {
         const u = this.user;
@@ -102,6 +104,7 @@ const noticeMixin = (() => {
           Number(u.newapi_penalty_cookies) > 0);
       },
       roleName() {
+        if (this.admin) return "管理员";
         if (this.moderator) return "审核员";
         return { author: "作者", player: "玩家" }[this.role] || "";
       },
@@ -202,6 +205,7 @@ const noticeMixin = (() => {
       },
       // 我的空间里的入口：消息、公告、自己的作品页在广场里打开，其余去工作台。
       hubEntry(k) {
+        if (k === "admin-console" && this.admin) return location.assign("/admin");
         if (k === "messages" && this.user) return this.openInbox();
         if (k === "announcement") {
           if (this.panel?.open) this.panel.close();
@@ -226,7 +230,7 @@ const noticeMixin = (() => {
       async loadReviewCount() {
         if (!this.moderator) return;
         const count = (path) =>
-          SquareAPI.page(path)
+          SquareAPI.page(path, undefined, this.admin)
             .then((r) => r.total)
             .catch(() => null);
         const [cards, templates] = await Promise.all([
@@ -284,13 +288,17 @@ const noticeMixin = (() => {
           this.route("探索", { writer: { id: item.actor.id, user: item.actor.username } });
       },
       async openCardById(id, comments = false) {
+        const version = this.navigationVersion;
         await this.ensureCards([id]);
+        if (version !== this.navigationVersion || this.modal !== "消息" || !this.panel?.open) return;
         const c = this.byId.get(id);
         if (!c) return this.notify("这部作品暂不可用");
         if (this.panel?.open) this.panel.close();
         await this.$nextTick();
         await this.readGroup(c, [c], "消息");
-        if (comments) setTimeout(() => this.$refs.reader?.select?.("评论"), 420);
+        if (comments) setTimeout(() => {
+          if (this.detailOpen && this.item?.id === id) this.$refs.reader?.select?.("评论");
+        }, 420);
       },
       // 公告每分钟看一次，消息每分钟刷一次未读数。页面在后台时不查。
       startNotices() {

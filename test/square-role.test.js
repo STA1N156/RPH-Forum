@@ -69,7 +69,7 @@ function setup({ viewer = 1, writer = 1, cards = 0, unreviewed = 0, info = {} } 
 test("访客没有账号操作，未确定身份时不提前显示作者或玩家入口", async () => {
   const { app } = setup({ viewer: null });
   assert.equal(app.role, "guest");
-  assert.deepEqual(Array.from(app.hubEntries, ([k]) => k), ["blocks", "announcement", "rules", "templates"]);
+  assert.deepEqual(Array.from(app.hubEntries, ([k]) => k), ["blocks", "tags", "announcement", "rules", "templates"]);
   app.user = { id: 1 };
   await app.loadWriter();
   assert.equal(app.role, "unknown");
@@ -87,7 +87,7 @@ test("自己两个分区的卡和已公开模板都算，自己的非公开卡�
       { view: "list", mine: "1", owned: "1", limit: "1" },
       { view: "list", mine: "1", owned: "1", limit: "1", zone: "unreviewed" },
       // 认出身份以后再取一次自己的作品，数一数审核中、被退回的。
-      { mine: "1", owned: "1", limit: "100" },
+      { view: "list", mine: "1", owned: "1", limit: "100" },
     ]);
     assert.equal(app.role, "author");
     assert.equal(app.writerRole, "author");

@@ -586,6 +586,25 @@ function initDatabase() {
     try { db.exec("UPDATE ui_templates SET review_status = 'approved' WHERE review_status IS NULL OR review_status = ''"); } catch (e) { /* migration best effort */ }
     try { db.exec('ALTER TABLE ui_templates ADD COLUMN is_featured INTEGER DEFAULT 0'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE ui_templates ADD COLUMN comment_count_override INTEGER'); } catch (e) { /* column exists */ }
+    // 旧版 comment_count_override 曾按用户去重，已长期停用。只记录新的手动调整，
+    // 不回填历史值。未调整的作品继续按真实条数计算，增删评论在同一事务里同步。
+    for (const [kind, works, comments] of [
+        ['card', 'character_cards', 'character_comments'],
+        ['template', 'ui_templates', 'ui_template_comments']
+    ]) {
+        db.exec(`
+            CREATE TABLE IF NOT EXISTS ${kind}_comment_heat (
+                id TEXT PRIMARY KEY REFERENCES ${works}(id) ON DELETE CASCADE,
+                amount INTEGER NOT NULL CHECK(amount >= 0)
+            ) WITHOUT ROWID;
+            CREATE TRIGGER IF NOT EXISTS trg_${kind}_heat_add AFTER INSERT ON ${comments} BEGIN
+                UPDATE ${kind}_comment_heat SET amount = amount + 1 WHERE id = NEW.${kind}_id;
+            END;
+            CREATE TRIGGER IF NOT EXISTS trg_${kind}_heat_remove AFTER DELETE ON ${comments} BEGIN
+                UPDATE ${kind}_comment_heat SET amount = MAX(0, amount - 1) WHERE id = OLD.${kind}_id;
+            END;
+        `);
+    }
     try { db.exec('ALTER TABLE ui_templates ADD COLUMN latest_rank_at DATETIME'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE ui_templates ADD COLUMN updated_at DATETIME'); } catch (e) { /* column exists */ }
     try { db.exec("UPDATE ui_templates SET latest_rank_at = COALESCE(latest_rank_at, created_at, updated_at, CURRENT_TIMESTAMP) WHERE latest_rank_at IS NULL"); } catch (e) { /* ignore */ }

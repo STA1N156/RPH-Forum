@@ -1,0 +1,185 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+
+// 运行实际入口和路由，模拟浏览器历史及工作台往返，不需要线上账号。
+const source = ["square-sections", "square-remote", "square-hub", "square"]
+  .map(name => readFileSync(join(__dirname, "../public", name + ".js"), "utf8")).join("\n;");
+function page(path, previous = null, request = async () => ({})) {
+  const location = new URL(path, "https://example.invalid");
+  const events = {}, entries = [{ href: location.href, state: previous }];
+  let index = 0, root;
+  const history = {
+    get state() { return entries[index].state; },
+    replaceState(state, _, address) {
+      if (address) location.href = new URL(address, location.origin + "/?v=5").href;
+      entries[index] = { href: location.href, state: structuredClone(state) };
+    },
+    pushState(...args) { entries.splice(++index); this.replaceState(...args); },
+    go(step) {
+      const entry = entries[index += step];
+      location.href = entry.href;
+      events.popstate({ state: entry.state });
+    },
+    back() { this.go(-1); },
+  };
+  const ctx = vm.createContext({
+    URL, URLSearchParams, history, location, innerWidth: 390, setInterval() {}, setTimeout() {},
+    addEventListener(name, cb) { events[name] = cb; },
+    matchMedia: () => ({ matches: true }), document: { querySelector() { return null; } },
+    Vue: {
+      reactive: value => value, nextTick: cb => Promise.resolve().then(cb),
+      createApp(options) { root = options; return { mount() {}, directive() {}, component() {} }; },
+    },
+    SquareDiscovery: { rules: () => ({ params: new URLSearchParams() }) },
+    SquareDraw: {}, SquareReader: {}, readingMixin: {}, noticeMixin: {},
+  });
+  ctx.window = ctx.parent = ctx;
+  vm.runInContext(source, ctx);
+  const api = vm.runInContext("SquareAPI", ctx);
+  api.catalog = async () => [];
+  api.api = request;
+  const panel = {
+    open: false, showModal() { this.open = true; }, close() { this.open = false; },
+  };
+  const [_, sections, hub, remote] = root.mixins;
+  const app = {
+    ...sections.data(), ...sections.methods, ...hub.methods, ...root.data(), ...root.methods,
+    $refs: { main: {}, panel }, reading: { views: new Map() },
+    byId: new Map(), needsR18: () => false, async syncAccount() {},
+    loadSiteFacts() {}, loadRecHome() {}, startNotices() {}, offerResume() {},
+    reset() {}, restoreView() {}, rememberView() {},
+    adopt(cards) { for (const c of cards) this.byId.set(c.id, c); },
+  };
+  for (const [key, get] of Object.entries({ detailOpen: root.computed.detailOpen, home: root.computed.home,
+    sorts: remote.computed.sortChoices, browseAddress: root.computed.browseAddress }))
+    Object.defineProperty(app, key, { get });
+  const mounted = root.mounted.call(app);
+  return { app, api, location, entries, history, mounted, sync: root.watch.browseAddress.bind(app) };
+}
+
+test("工作台和旧链接的标签、关键词与排序可以独立打开", async () => {
+  for (const suffix of ["", "#explore"]) {
+    const { app, mounted } = page("/?q=%E6%B5%B7&tag=A%2BB&tag=雨&any=1&sort=hot" + suffix);
+    await mounted;
+    assert.equal(app.tab, "探索");
+    assert.equal(app.term, "海");
+    assert.deepEqual([...app.filters.tags], ["A+B", "雨"]);
+    assert.equal(app.filters.any, true);
+    assert.equal(app.sort, "热度总榜");
+  }
+  const { app, mounted } = page("/?tag=纯爱");
+  await mounted;
+  assert.equal(app.tab, "探索");
+  assert.equal(app.filters.tags[0], "纯爱");
+});
+
+test("标签、频道、首页查看全部和周期榜切换不会混用旧查询条件", async () => {
+  const { app, location, history, mounted, sync } = page("/?v=5&tag=甜&q=旧#explore");
+  await mounted;
+  const old = app.browseAddress;
+  app.remove("query");
+  sync(app.browseAddress, old);
+  assert.equal(location.searchParams.has("q"), false);
+  app.pick("春&秋");
+  assert.equal(location.searchParams.get("tag"), "春&秋");
+  app.channel("西幻");
+  assert.equal(location.searchParams.has("tag"), false);
+  assert.equal(location.searchParams.get("genre"), "西幻");
+  app.browse("featured");
+  assert.equal(location.searchParams.has("genre"), false);
+  assert.equal(location.searchParams.get("feed"), "featured");
+  app.browse("weekly");
+  assert.equal(location.hash, "#charts");
+  assert.equal(location.searchParams.get("ranking"), "weekly");
+  const fresh = page(location.href);
+  await fresh.mounted;
+  assert.equal(fresh.app.ranking, "weekly");
+  history.back();
+  assert.equal(app.feed, "featured");
+  history.back();
+  assert.equal(app.genre, "西幻");
+  history.back();
+  assert.equal(app.filters.tags[0], "春&秋");
+});
+
+test("标签搜索进入详情，经工作台返回并关闭详情仍在原筛选", async () => {
+  const { app, api, mounted } = page("/?v=5&tag=A%2BB&q=港#explore");
+  await mounted;
+  app.readGroup({ id: "harbor" }, [{ id: "harbor" }]);
+  const back = new URL(api.href("login"), "https://example.invalid").searchParams.get("back");
+  const resumed = page(back, null, async () => ({ id: "harbor" }));
+  await resumed.mounted;
+  assert.equal(resumed.app.item.id, "harbor");
+  resumed.app.panel.close();
+  resumed.app.closePanel();
+  assert.equal(resumed.location.hash, "#explore");
+  assert.equal(resumed.app.filters.tags[0], "A+B");
+  assert.equal(resumed.app.query, "港");
+  assert.equal(resumed.location.searchParams.has("from"), false);
+});
+
+test("刷新作者主页保留历史和筛选，不重复压入首页与作者页", async () => {
+  const first = page("/?v=5#home");
+  await first.mounted;
+  first.app.author({ uploader_user_id: 8, user: "海盐" });
+  const second = page(first.location.href, first.history.state);
+  await second.mounted;
+  assert.equal(second.entries.length, 1);
+  assert.equal(second.app.writer.id, 8);
+  assert.equal(second.app.navIndex, first.app.navIndex);
+});
+
+test("作者页进入作品，经工作台返回后关闭详情仍在原作者页", async () => {
+  for (const uploader_user_id of [8, 9]) {
+    const { app, api, mounted } = page("/?v=5#home");
+    await mounted;
+    app.author({ uploader_user_id: 8, user: "海盐" });
+    const card = { id: "story", uploader_user_id, user: uploader_user_id === 8 ? "海盐" : "山茶" };
+    app.readGroup(card, [card]);
+    const back = new URL(api.href("card", "story"), "https://example.invalid").searchParams.get("back");
+    const resumed = page(back, null, async path =>
+      path === "/api/authors/8" ? { id: 8, username: "海盐" } : card);
+    await resumed.mounted;
+    resumed.app.panel.close();
+    resumed.app.closePanel();
+    assert.equal(resumed.location.hash, "#author/8");
+    assert.equal(resumed.app.writer.id, 8);
+    assert.equal(resumed.app.writer.user, "海盐");
+  }
+});
+
+test("慢速作者与卡片链接的成功和失败回执不会覆盖后来打开的页面", async () => {
+  for (const path of ["/author/8", "/card/harbor"]) {
+    for (const ok of [true, false]) {
+      const started = Promise.withResolvers(), pending = Promise.withResolvers();
+      const { app, mounted, location } = page(path, null, async url => {
+        if (!/authors|cards/.test(url)) return {};
+        started.resolve();
+        return pending.promise;
+      });
+      await started.promise;
+      app.route("探索", { query: "新搜索" });
+      if (ok) pending.resolve({ id: path.includes("author") ? 8 : "harbor", username: "海盐" });
+      else pending.reject(Error("请求失败"));
+      await mounted;
+      assert.equal(location.hash, "#explore");
+      assert.equal(app.query, "新搜索");
+      assert.equal(app.panel.open, false);
+    }
+  }
+});
+
+test("详情进审核再退回时只显示原列表，不能重新选卡", async () => {
+  const { app, api, mounted } = page("/?tag=雨#explore");
+  await mounted;
+  const card = { id: "night", name: "夜航" };
+  app.readGroup(card, [card]);
+  const addr = new URL(api.href("card", "night", "review"), "https://example.invalid");
+  const back = new URL(addr.searchParams.get("back"), "https://example.invalid");
+  assert.equal(back.hash, "#explore");
+  assert.equal(back.searchParams.get("tag"), "雨");
+  assert.equal(back.searchParams.has("from"), false);
+});

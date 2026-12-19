@@ -4,6 +4,7 @@ function preferences() {
   let stored = {};
   try {
     stored = JSON.parse(localStorage.getItem(key)) || {};
+    delete stored.mate;
   } catch {}
   return {
     mode: "网格",
@@ -20,7 +21,6 @@ function preferences() {
     presets: [],
     banner: true,
     summary: true,
-    mate: true,
     ...stored,
   };
 }
@@ -70,6 +70,49 @@ const paths = {
   足迹: "history",
 };
 const plainState = (value) => JSON.parse(JSON.stringify(value));
+// 公开链接只带浏览条件。个人屏蔽、未读筛选、滚动位置等仅保存在当前历史条目。
+const feeds = ["newest", "releases", "featured"];
+const tabAt = (hash) => Object.keys(paths).find((k) => paths[k] === hash);
+function linkedView(hash = location.hash.slice(1)) {
+  const p = new URLSearchParams(location.search);
+  const from = hash.startsWith("card/") ? p.get("from") : "";
+  const tab = tabAt(hash) || (/^author\/\d+$/.test(from) ? "探索" : tabAt(from));
+  if (tab === "排行榜") return { tab, ranking: charts.includes(p.get("ranking")) ? p.get("ranking") : "daily" };
+  if (tab && tab !== "探索") return { tab };
+  if (!tab && (hash || !["/", "/index.html"].includes(location.pathname))) return { tab: "广场" };
+  const sort = remoteMixin.sortFromLink(p.get("sort"));
+  const feed = p.get("sort") === "featured" ? "featured" : feeds.includes(p.get("feed")) ? p.get("feed") : "";
+  const query = (p.get("q") || "").trim().slice(0, 100);
+  const tags = [...new Set(p.getAll("tag").map(t => t.trim().slice(0, 100)).filter(Boolean))];
+  const genre = [...(remoteMixin.genres || []), "其他"].includes(p.get("genre")) ? p.get("genre") : "";
+  if (!tab && !sort && !feed && !genre && !query && !tags.length) return { tab: "广场" };
+  return {
+    tab: "探索", query, genre, feed, sort: sort || "综合排序",
+    filters: { ...blank(), tags, any: p.get("any") === "1" },
+  };
+}
+function viewAddress(view, cardId) {
+  const p = new URLSearchParams(location.search);
+  for (const key of ["q", "tag", "any", "genre", "feed", "sort", "ranking", "from"]) p.delete(key);
+  let hash = paths[view.tab];
+  if (view.tab === "探索") {
+    if (view.writer?.id) hash = "author/" + view.writer.id;
+    if (view.query) p.set("q", view.query);
+    for (const tag of view.filters.tags) p.append("tag", tag);
+    if (view.filters.tags.length && view.filters.any) p.set("any", "1");
+    if (view.genre) p.set("genre", view.genre);
+    if (feeds.includes(view.feed)) p.set("feed", view.feed);
+    const sort = remoteMixin.sortLink?.(view.sort);
+    if (sort) p.set("sort", sort);
+  } else if (view.tab === "排行榜" && view.ranking !== "daily") p.set("ranking", view.ranking);
+  if (cardId) {
+    if (view.tab !== "广场") p.set("from", hash);
+    hash = "card/" + cardId;
+  }
+  // index.html 使用 <base>，只有 hash 的相对地址会丢失当前查询参数。
+  const root = location.search || (location.pathname && location.pathname !== "/") ? "/" : "";
+  return (p.size ? "/?" + p : root) + "#" + hash;
+}
 const app = createApp({
   mixins: [readingMixin, sectionsMixin, hubMixin, remoteMixin, noticeMixin],
   data: () => ({
@@ -127,7 +170,6 @@ const app = createApp({
       封面: setting("images", { 显示: true, 隐藏: false }),
       赛事横幅: setting("banner", { 显示: true, 隐藏: false }),
       加载方式: setting("flow", { 连续滚动: true, 分页: false }),
-      小R: setting("mate", { 显示: true, 隐藏: false }),
       外观: setting("light", { 深色: false, 浅色: true }),
     },
     tab: "广场",
@@ -156,9 +198,6 @@ const app = createApp({
     resumeOffer: false,
     guideList: [],
     heroHold: false,
-    // 小R in the corner: her mood (a sprite name) and what she is saying.
-    mate: { mood: "hi", line: "" },
-    mateDuck: false,
     // 赛事区: real facts from the event pages only.
     events: [
       {
@@ -236,18 +275,14 @@ const app = createApp({
     tab() {
       this.heroClock = Date.now();
     },
-    // 搜索页已有数量和空状态。小R只回应特定关键词，不再逐次播报。
-    query(q) {
-      clearTimeout(this.mateSearch);
-      if (!q.trim()) return;
-      const hit = window.SquareMate?.keyword(q);
-      if (!hit) return;
-      this.mateSearch = setTimeout(() => {
-        if (this.query === q) this.mateSay(null, {}, hit, true);
-      }, 900);
-    },
     ranking(k) {
       if (!charts.includes(k)) this.ranking = charts[0];
+    },
+    // 原地切换排序、频道或移除筛选时，同步改地址，刷新不会复活已移除的条件。
+    browseAddress(address, previous) {
+      if (!address || !previous || history.state?.detail) return;
+      const current = location.pathname + location.search + location.hash;
+      if (address !== current && address !== location.hash) history.replaceState(this.pageState(), "", address);
     },
     "p.light"(light) {
       if (
@@ -269,6 +304,10 @@ const app = createApp({
     },
   },
   computed: {
+    browseAddress() {
+      if (!this.ready || this.detailOpen) return "";
+      return viewAddress(this.view());
+    },
     genres() {
       // 频道作品数按全站算；服务端数字到之前先用已装好的作品数。
       let tally = this.genreCounts ? { ...this.genreCounts } : {};
@@ -582,7 +621,7 @@ const app = createApp({
       if (ch === "welcome") return guide.start(this, { force: true });
       setTimeout(() => guide.tour(this, ch), 320);
     },
-    // Offer to resume once per session, from 小R, on the home page.
+    // Offer to resume once per session on the home page.
     offerResume() {
       try {
         if (sessionStorage.getItem("wanxiang-resume-offered")) return;
@@ -722,7 +761,7 @@ const app = createApp({
     openSharedCard() {
       if (!location.hash.startsWith("#card/")) return;
       const c = this.byId.get(location.hash.slice(6));
-      history.replaceState(this.pageState(), "", "#" + paths[this.tab]);
+      history.replaceState(this.pageState(), "", viewAddress(this.view()));
       if (!c) {
         this.notify("本地样本没有收录这部作品");
         return;
@@ -747,7 +786,11 @@ const app = createApp({
         if (version !== this.navigationVersion || history.state?.detail?.id !== detail.id) return;
       }
       const card = this.byId.get(detail.id);
-      if (!card) return;
+      if (!card) {
+        history.replaceState(this.pageState(), "", viewAddress(this.view()));
+        this.notify("这部作品暂不可用");
+        return;
+      }
       this.sequence = detail.sequence.filter((id) => this.byId.has(id));
       this.origin = detail.origin;
       this.depth = detail.depth || 0;
@@ -775,7 +818,7 @@ const app = createApp({
           sequence: this.sequence,
         });
         const state = { ...history.state, detail };
-        const href = "#card/" + c.id;
+        const href = viewAddress(this.view(), c.id);
         if (stepping && !related) history.replaceState(state, "", href);
         else history.pushState(state, "", href);
         this.item = c;
@@ -801,6 +844,19 @@ const app = createApp({
       return motion.morph(apply, {
         kind: related || after >= before ? "next" : "prev",
       });
+    },
+    afterModeration(action, id) {
+      this.remoteCache?.clear();
+      if (action === "feature") return this.retryShelf("featured");
+      if (action !== "hold" && action !== "delete") return;
+      if (this.item?.id === id && this.detailOpen) this.panel.close();
+      this.cards = this.cards.filter(c => c.id !== id);
+      this.suggestWorks = this.suggestWorks.filter(c => c.id !== id);
+      this.missingIds?.delete(id);
+      this.sequence = this.sequence.filter(key => key !== id);
+      for (const feed of [this.remote, this.recHome])
+        feed.items = feed.items.filter(c => c.id !== id);
+      this.loadSiteFacts();
     },
     // Closing returns the cover to its card when that card is on screen.
     closeReader() {
@@ -894,8 +950,7 @@ const app = createApp({
           navIndex: this.navIndex + 1,
           view: this.view(),
         });
-        const hash = name === "探索" && this.writer?.id ? "author/" + this.writer.id : paths[name];
-        history.pushState(state, "", "#" + hash);
+        history.pushState(state, "", viewAddress(state.view));
         this.navIndex = state.navIndex;
       }
 
@@ -930,6 +985,7 @@ const app = createApp({
         name = this.mine[this.tab] ? this.tab : this.lastMine;
       this.drawer = this.suggest = false;
       if (name === this.tab) {
+        this.navigationVersion++;
         if (this.catalogPage) this.clear();
         else this.reset();
         return;
@@ -978,50 +1034,6 @@ const app = createApp({
       const n = this.heroSlides.length;
       this.slide = (((this.slide + dir) % n) + n) % n;
     },
-    // 安静待在角落。离开时打盹，回来时只换表情。
-    mateTalk() {
-      const Mate = window.SquareMate;
-      if (!Mate) return;
-      if (this.p.mate && this.width > 820) Mate.preload(["hi", "game", "sleep", "surprise"]);
-      this.mateIdleAt = Date.now();
-      const back = (e) => {
-        this.mateIdleAt = Date.now();
-        if (this.mate.mood === "sleep" && !e.target?.closest?.(".xr-corner"))
-          this.mate = { mood: "surprise", line: "" };
-      };
-      for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"])
-        addEventListener(ev, back, { passive: true });
-      setInterval(() => {
-        if (!this.p.mate || this.width <= 820 || document.hidden || this.panel?.open || document.querySelector(".ob")) return;
-        if (this.mate.mood !== "sleep" && Date.now() - this.mateIdleAt > 150000)
-          this.mate = { mood: "sleep", line: "" };
-      }, 15000);
-    },
-    mateSay(path, vars = {}, given = null, auto = false) {
-      if (!this.p.mate || this.width <= 820 || document.hidden || this.panel?.open || document.querySelector(".ob, dialog[open]")) return;
-      if (auto && (this.mate.line || Date.now() - (this.mateSaidAt || 0) < 60000)) return;
-      const said = path ? window.SquareMate?.line(path, vars, this.mateLastLine) : given;
-      if (!said) return;
-      this.mate = { mood: said.mood, line: said.text };
-      this.mateSaidAt = Date.now();
-      this.mateLastLine = said.text;
-      clearTimeout(this.mateHide);
-      this.mateHide = setTimeout(() => (this.mate.line = ""), 4500);
-    },
-    // She ducks while the page scrolls and comes back up when it stops.
-    mateScroll() {
-      if (!this.mateDuck) this.mateDuck = true;
-      clearTimeout(this.mateRise);
-      this.mateRise = setTimeout(() => (this.mateDuck = false), 1200);
-    },
-    matePoke() {
-      this.mateIdleAt = Date.now();
-      if (this.mate.mood === "sleep") return this.mateSay("wake");
-      this.mateSay(Math.random() < 0.35 ? "tips" : "idle");
-    },
-    mateSrc(mood) {
-      return window.SquareMate?.src(mood) || "";
-    },
     cancelOverlay(e) {
       const reader = this.$refs.reader;
       if (reader?.transferMode) {
@@ -1037,6 +1049,7 @@ const app = createApp({
       if (
         this.$refs.reader?.zoom ||
         this.$refs.reader?.transferMode ||
+        this.$refs.reader?.action ||
         e.defaultPrevented ||
         document.querySelector(".wx-frame-wide[open]")
       )
@@ -1073,25 +1086,17 @@ const app = createApp({
       if (activity?.title && /^https?:\/\//i.test(activity.url)) this.activity = activity;
     }).catch(() => {});
     history.scrollRestoration = "manual";
-    const link = new URLSearchParams(location.search);
-    const requested = location.pathname === "/" && !location.hash ? link.get("sort") : null;
-    const linkedSort = remoteMixin.sortFromLink(requested);
-    const start =
-      (history.state?.detail?.id && history.state.view?.tab) ||
-      Object.keys(paths).find((k) => paths[k] === location.hash.slice(1)) ||
-      (linkedSort || requested === "featured" ? "探索" : "") ||
-      "广场";
     const prior = history.state;
     const initialVersion = this.navigationVersion;
-    this.tab = start;
-    if (start === "探索") {
-      if (linkedSort) this.sort = linkedSort;
-      if (requested === "featured") this.feed = requested;
-      this.query = this.term = (link.get("q") || "").slice(0, 100);
-      const tag = (link.get("tag") || "").trim().slice(0, 40);
-      if (tag) this.filters = { ...blank(), tags: [tag] };
-    }
-    if (prior?.square && prior.view?.tab === start) {
+    const link = linkedView();
+    const restoring = prior?.square && prior.view && (
+      prior.view.tab === link.tab ||
+      (prior.detail?.id && location.hash === "#card/" + prior.detail.id) ||
+      (prior.view.writer?.id && location.hash === "#author/" + prior.view.writer.id)
+    );
+    Object.assign(this, link);
+    this.term = this.query;
+    if (restoring) {
       Object.assign(this, prior.view);
       if (!this.sorts.includes(this.sort)) this.sort = "综合排序";
       this.term = this.query;
@@ -1102,16 +1107,14 @@ const app = createApp({
       const version = ++this.navigationVersion;
       const state = e.state;
       const previousTab = this.tab;
-      const tab =
-        state?.view?.tab ||
-        Object.keys(paths).find((k) => paths[k] === location.hash.slice(1)) ||
-        "广场";
+      const view = state?.view || linkedView();
+      const tab = view.tab;
       this.canBack = !!state?.canBack;
       const go = () =>
         this.route(
           tab,
           {
-            ...state?.view,
+            ...view,
             anchor: state?.anchor || this.reading.views.get(tab),
           },
           true,
@@ -1128,7 +1131,7 @@ const app = createApp({
       const after = () => {
         if (version !== this.navigationVersion) return;
         if (state?.detail) this.restoreDetail(state.detail);
-        else if (!state?.square) this.openSharedCard();
+        else if (!state?.square) this.routeFromLink();
       };
       if (!sweep) {
         go();
@@ -1158,32 +1161,34 @@ const app = createApp({
       const account = this.syncAccount().catch(() => {});
       let catalogOk = true;
       try {
-        const list = await SquareAPI.catalog();
-        this.mergeCatalog(list);
-        this.failedShelves = list.failed || [];
+        const list = await SquareAPI.catalog((key, rows) => {
+          this.pendingShelves = this.pendingShelves.filter(k => k !== key);
+          if (!rows) {
+            this.failedShelves.push(key);
+            return;
+          }
+          this.mergeCatalog(rows);
+          this.catalogReady = true;
+        });
+        if (list.length) this.mergeCatalog(list);
       } catch {
         catalogOk = false;
         this.error = "作品加载失败，请刷新页面重试。";
-        this.mate.mood = "sorry";
       }
       this.lab = SquareAPI.isolated();
+      this.pendingShelves = [];
       this.catalogReady = catalogOk;
-      await account;
       if (catalogOk) {
-        // 继续浏览的那一部、上次抽到的卡可能不在首页榜单里，按 id 补取。
-        let lastDraw = [];
-        try {
-          lastDraw = JSON.parse(localStorage.getItem("wanxiang-last-draw-1")) || [];
-        } catch {}
-        await this.ensureCards([this.resumeId, ...(Array.isArray(lastDraw) ? lastDraw : [])].filter(Boolean)).catch(() => {});
         this.loadSiteFacts();
         this.loadRecHome();
       }
+      await account;
+      if (catalogOk && this.home && this.resumeId) await this.ensureCards([this.resumeId]).catch(() => {});
     } finally {
       this.ready = true;
       // 首次加载期间可能已经切到别处，此时不再恢复先前的阅读位置或弹窗。
       const untouched = initialVersion === this.navigationVersion;
-      if (untouched && prior?.square && prior.view?.tab === this.tab) {
+      if (untouched && restoring) {
         if (prior.anchor) {
           this.reading.views.set(this.tab, prior.anchor);
           this.restoreView();
@@ -1195,7 +1200,6 @@ const app = createApp({
       // 新公告和消息：导览开着时公告先不弹，等下一轮检查。
       this.startNotices();
       this.offerResume();
-      this.mateTalk();
       // Banners turn by themselves, except while someone is looking at one,
       // and not at all for people who asked for less motion.
       // The clock restarts whenever a slide changes or the pointer leaves, so the
@@ -1230,7 +1234,7 @@ app.component("square-stats", {
   methods: { format(n) { return formatCardMetric(n); } },
   template: `
     <span v-if="entries.length" class="wx-card-stats">
-      <span v-for="[icon,label,n] in entries" :key="icon" :title="label+' '+n" :aria-label="label+' '+n">
+      <span v-for="[icon,label,n] in entries" :key="icon" :class="{'wx-heat':icon==='Flame'}" :title="label+' '+n" :aria-label="label+' '+n">
         <ico :n="icon"/>{{format(n)}}
       </span>
     </span>`,

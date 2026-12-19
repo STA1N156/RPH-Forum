@@ -59,12 +59,15 @@ test("signed-in viewers ask without the R18 exclusion, as in the original plaza"
   assert.equal(new URLSearchParams(build(view(), env).params).has("exclude_r18"), false);
 });
 
-test("one tag, a genre picked as a tag and a search go to the server", () => {
+test("exact tags, including those named like a channel, are distinct from genre links", () => {
   const { build } = setup();
   const tag = new URLSearchParams(build(view({ filters: { ...view().filters, tags: ["纯爱"] } }), env).params);
   assert.equal(tag.get("tag"), "纯爱");
   assert.equal(tag.get("sort"), "newest");
-  const genre = new URLSearchParams(build(view({ filters: { ...view().filters, tags: ["现代"] } }), env).params);
+  const sameName = new URLSearchParams(build(view({ filters: { ...view().filters, tags: ["现代"] } }), env).params);
+  assert.equal(sameName.get("tag"), "现代");
+  assert.equal(sameName.has("genre"), false);
+  const genre = new URLSearchParams(build(view({ genre: "现代" }), env).params);
   assert.equal(genre.get("genre"), "现代");
   assert.equal(genre.has("tag"), false);
   const search = build(view({ query: " 修仙 " }), env);

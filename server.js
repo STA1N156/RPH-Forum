@@ -354,6 +354,8 @@ app.use(readJsonBody, readFormBody);
 const htmlAssetCache = new Map();
 const publicAssetCache = new Map();
 const CACHED_PUBLIC_ASSETS = new Set([
+    'square-polish.css', 'square-remote.css', 'square-onboard.css', 'square-onboard.js',
+    'square-remote.js', 'square-notice.js', 'square-motion.js', 'square-mate.js',
     'square-catalog.js', 'square-collections.js', 'square-discovery.js', 'square-draw.css', 'square-draw.js', 'square-frame.css', 'square-frame.js', 'square-hub.css', 'square-hub.js', 'square-reader.css', 'square-reader.js', 'square-reading.js', 'square-sections.css', 'square-sections.js', 'square-tools.css', 'square.css', 'square.js', 'studio-core.js', 'studio-shell.js', 'studio.css', 'admin-modern.css', 'lucide.min.js', 'lucide-plaza.js',
     'app.css', 'modern.css', 'theme.js', 'card-list-copy.js', 'discovery-history.js', 'discovery-front.js',
     'vue.global.js', 'marked.min.js', 'purify.min.js',
@@ -1672,7 +1674,7 @@ function cardCommentCountExpr(cardAlias = 'character_cards') {
 }
 
 function cardCommentHeatCountExpr(cardAlias = 'character_cards') {
-    return cardCommentCountExpr(cardAlias);
+    return `COALESCE((SELECT amount FROM card_comment_heat ch WHERE ch.id = ${cardAlias}.id), ${cardCommentCountExpr(cardAlias)})`;
 }
 
 function templateCommentCountExpr(templateAlias = 'ui_templates') {
@@ -1680,7 +1682,7 @@ function templateCommentCountExpr(templateAlias = 'ui_templates') {
 }
 
 function templateCommentHeatCountExpr(templateAlias = 'ui_templates') {
-    return templateCommentCountExpr(templateAlias);
+    return `COALESCE((SELECT amount FROM template_comment_heat ch WHERE ch.id = ${templateAlias}.id), ${templateCommentCountExpr(templateAlias)})`;
 }
 
 const R18_CARD = "EXISTS (SELECT 1 FROM character_card_tags rating WHERE rating.card_id = cc.id AND rating.tag_key = 'r18')";
@@ -1911,7 +1913,9 @@ function readDiscoveryFilter(query) {
     const tags = new Set(blocked.map(tag => tag.trim().replace(/^#/, '').toLowerCase()).filter(Boolean));
     const conditions = [];
     const params = [];
-    if (genre) {
+    if (query.sort === 'draw' && genre === '其他') {
+        conditions.push(`COALESCE(NULLIF(${catalogGenreSql}, ''), '其他') = '其他'`);
+    } else if (genre) {
         conditions.push(`${catalogGenreSql} = ?`);
         params.push(genre);
     }
@@ -1932,6 +1936,30 @@ function readDiscoveryFilter(query) {
         params.push(JSON.stringify(titles));
     }
     return { conditions, params, cacheSuffix: JSON.stringify([genre, tagList, authors, titles]) };
+}
+
+// 抽卡先取可抽的 ID，再按同一条件复核本次抽到的作品。两次都只查公开目录。
+function applyDrawFilter(query, discovery) {
+    const tags = parseDiscoveryList(query.draw_tags, t => typeof t === 'string');
+    const picks = parseDiscoveryList(query.draw_ids, id => typeof id === 'string' && id.length > 0);
+    if (!tags || !picks || picks.length > 10 || (query.ids_only !== '1' && !picks.length)) return false;
+    const keys = [...new Set(tags.map(t => t.trim().replace(/^[#＃]+/, '').toLowerCase()).filter(Boolean))];
+    const { conditions, params } = discovery;
+    conditions.push("cc.review_status = 'approved'");
+    if (keys.length) {
+        // character_card_tags 的主键是 (card_id, tag_key)，命中多个标签也只返回一张。
+        const matches = 'FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key IN (SELECT value FROM json_each(?))';
+        params.push(JSON.stringify(keys));
+        if (query.draw_all === '1') {
+            conditions.push(`(SELECT COUNT(*) ${matches}) = ?`);
+            params.push(keys.length);
+        } else conditions.push(`EXISTS (SELECT 1 ${matches})`);
+    }
+    if (picks.length) {
+        conditions.push('cc.id IN (SELECT value FROM json_each(?))');
+        params.push(JSON.stringify(picks));
+    }
+    return true;
 }
 
 function getCardListCacheKey(req, sortMode, zone, representation = 'full') {
@@ -3886,6 +3914,13 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
         }
         const from = `FROM visible_card_catalog cc ${DISCOVERY_JOIN}`;
         const filtered = discovery.conditions.map(condition => ` AND ${condition}`).join('');
+        if (req.query.group === 'genre' && req.query.sort === 'newest') {
+            // 频道侧栏只需公开作品数，不必为每个题材重复查询模板和无收益区。
+            const counts = await sqliteReadPool.fastAll(
+                `SELECT ${catalogGenreSql} AS genre, COUNT(*) AS count ${from}
+                 WHERE ${reviewedWhere}${filtered} GROUP BY 1`, discovery.params);
+            return res.json({ counts });
+        }
         const reviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE ${reviewedWhere}${filtered}`, [...params, ...discovery.params]);
         const unreviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE review_status = 'unreviewed'${filtered}`, discovery.params);
         let templateWhere = "review_status = 'approved'";
@@ -3919,7 +3954,8 @@ app.get('/api/cards/tags', optionalUserAuth, async function listCardTags(req, re
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 200);
         const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
         const revision = cardListCacheRevision;
-        const cacheKey = getCardListCacheKey(req, 'tags', zone, `page-${limit}-${offset}-${audience}`);
+        const publicOnly = req.query.scope === 'public';
+        const cacheKey = getCardListCacheKey(req, publicOnly ? 'public-tags' : 'tags', zone, `page-${limit}-${offset}-${audience}`);
         const cached = getFreshCardListCache(cacheKey);
         if (cached) return sendCardListCache(req, res, cached);
 
@@ -3927,6 +3963,8 @@ app.get('/api/cards/tags', optionalUserAuth, async function listCardTags(req, re
         const params = [];
         if (zone === 'unreviewed') {
             whereParts.push("cc.review_status = 'unreviewed'");
+        } else if (publicOnly) {
+            whereParts.push("cc.review_status = 'approved'");
         } else if (req.admin || isModeratorUser(req.user)) {
             whereParts.push("cc.review_status != 'unreviewed'");
         } else if (req.user) {
@@ -4042,6 +4080,18 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         const mineOnly = req.query.mine === '1';
         // The legacy moderator mine tab is the review queue. Personal cards are a separate request.
         const ownCards = mineOnly && req.query.owned === '1';
+        const drawing = sortMode === 'draw';
+        const lookup = sortMode === 'lookup';
+        if (lookup) {
+            const ids = parseDiscoveryList(req.query.ids, id => typeof id === 'string' && id.length > 0 && id.length <= 100);
+            if (!listView || mineOnly || idsOnly || !ids?.length || ids.length > 50)
+                return res.status(400).json({ error: '作品列表参数无效' });
+            discovery.conditions.push('cc.id IN (SELECT value FROM json_each(?))');
+            discovery.params.push(JSON.stringify(ids));
+        }
+        if (drawing && (mineOnly || zone !== 'reviewed' || !applyDrawFilter(req.query, discovery))) {
+            return res.status(400).json({ error: '抽卡范围无效' });
+        }
         const catalog = mineOnly ? 'character_card_catalog' : 'visible_card_catalog';
         const audience = parseCardAudience(req.query.audience);
         const authorId = parseAuthorId(req.query.author);
@@ -4060,7 +4110,7 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         const pageKey = idsOnly ? 'ids' : `${listView ? 'list' : 'full'}-${limit}-${offset}`;
         const representation = `${pageKey}-${filterHash}${expandedExcerpt ? '-expanded' : ''}`;
         // Follows change without touching the cache revision, so the "following" list is never cached.
-        const cacheKey = sortMode === 'following' || sortMode === 'random' ? null : getCardListCacheKey(req, sortMode, zone, representation);
+        const cacheKey = lookup || drawing || sortMode === 'following' || sortMode === 'random' ? null : getCardListCacheKey(req, sortMode, zone, representation);
         const readRevision = cardListCacheRevision;
         const cached = cacheKey && getFreshCardListCache(cacheKey);
         if (cached) {
@@ -4097,6 +4147,9 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
             params.push(authorId);
         } else if (zone === 'unreviewed') {
             whereParts.push("cc.review_status = 'unreviewed'");
+        } else if (lookup) {
+            // 恢复足迹只读取公开作品的卡面，不能把待审卡带进广场。
+            whereParts.push("cc.review_status IN ('approved', 'unreviewed')");
         } else if (publicRecommendations) {
             whereParts.push("cc.review_status = 'approved'");
         } else if (req.admin || isModeratorUser(req.user)) {
@@ -4146,7 +4199,9 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
             joinParams.push(tagFilter);
         }
 
-        if (sortMode === 'random') {
+        if (drawing || lookup) {
+            orderByClause = 'cc.id';
+        } else if (sortMode === 'random') {
             orderByClause = 'card_shuffle_key(cc.id, ?) ASC, cc.id ASC';
             orderParams.push(seed);
         } else if (sortMode === 'newest' || sortMode === 'featured') {
@@ -6765,7 +6820,32 @@ app.put('/api/admin/cards/:id/audience', authenticateAdmin, (req, res) => {
     }
 });
 
-// ============== Card Heat Adjustment (Admin or Moderator) ==============
+// 管理员调热度不改评论正文和实际条数，普通审核员没有这个权限。
+function applyHeatEdit(kind, item, body) {
+    const table = kind === 'card' ? 'character_cards' : 'ui_templates';
+    const updates = [], values = [];
+    const commentCount = body.comment_heat_count ?? body.comment_count;
+    const valid = n => (typeof n === 'number' || (typeof n === 'string' && /^\d+$/.test(n))) &&
+        Number.isSafeInteger(Number(n)) && Number(n) >= 0;
+    for (const [field, label] of [['views_count', '浏览量'], ['downloads_count', '下载量']]) {
+        if (body[field] === undefined) continue;
+        if (!valid(body[field])) return label + '必须是非负整数';
+        updates.push(field + ' = ?');
+        values.push(Number(body[field]));
+    }
+    if (commentCount !== undefined && !valid(commentCount)) return '计热评论数必须是非负整数';
+    if (!updates.length && commentCount === undefined) return '无更新内容';
+    db.transaction(() => {
+        if (updates.length) db.prepare(`UPDATE ${table} SET ${updates.join(', ')} WHERE id = ?`).run(...values, item.id);
+        if (commentCount === undefined) return;
+        if (Number(commentCount) === item.comment_count) {
+            db.prepare(`DELETE FROM ${kind}_comment_heat WHERE id = ?`).run(item.id);
+        } else {
+            db.prepare(`INSERT OR REPLACE INTO ${kind}_comment_heat (id, amount) VALUES (?, ?)`).run(item.id, Number(commentCount));
+        }
+    }).immediate();
+}
+
 app.put('/api/cards/:id/heat', authenticateAdmin, (req, res) => {
     try {
         const { id } = req.params;
@@ -6779,34 +6859,9 @@ app.put('/api/cards/:id/heat', authenticateAdmin, (req, res) => {
 
         const { views_count, downloads_count } = req.body;
         const commentHeatCount = req.body.comment_heat_count ?? req.body.comment_count;
-        const fields = [];
-        const values = [];
-
-        if (views_count !== undefined) {
-            const v = parseInt(views_count);
-            if (!Number.isInteger(v) || v < 0) return res.status(400).json({ error: '浏览量必须是非负整数' });
-            fields.push('views_count = ?');
-            values.push(v);
-        }
-        if (downloads_count !== undefined) {
-            const d = parseInt(downloads_count);
-            if (!Number.isInteger(d) || d < 0) return res.status(400).json({ error: '下载量必须是非负整数' });
-            fields.push('downloads_count = ?');
-            values.push(d);
-        }
-        if (commentHeatCount !== undefined) {
-            const c = parseInt(commentHeatCount);
-            if (!Number.isInteger(c) || c < 0) return res.status(400).json({ error: '评论用户数必须是非负整数' });
-            fields.push('comment_count_override = ?');
-            values.push(c);
-        }
-
-        if (fields.length === 0) return res.status(400).json({ error: '无更新内容' });
-
-        values.push(id);
-        db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+        const invalid = applyHeatEdit('card', card, req.body);
+        if (invalid) return res.status(400).json({ error: invalid });
         clearCardListCache('card-heat');
-
         logOperation({
             userType: 'admin', userId: req.admin.id, username: req.admin.username,
             action: 'admin_adjust_heat', targetType: 'card', targetId: id, ip: getRequestIp(req),
@@ -6847,30 +6902,8 @@ app.put('/api/ui-templates/:id/heat', authenticateAdmin, (req, res) => {
 
         const { views_count, downloads_count } = req.body;
         const commentHeatCount = req.body.comment_heat_count ?? req.body.comment_count;
-        const fields = [];
-        const values = [];
-        if (views_count !== undefined) {
-            const v = parseInt(views_count);
-            if (!Number.isInteger(v) || v < 0) return res.status(400).json({ error: '浏览量必须是非负整数' });
-            fields.push('views_count = ?');
-            values.push(v);
-        }
-        if (downloads_count !== undefined) {
-            const d = parseInt(downloads_count);
-            if (!Number.isInteger(d) || d < 0) return res.status(400).json({ error: '下载量必须是非负整数' });
-            fields.push('downloads_count = ?');
-            values.push(d);
-        }
-        if (commentHeatCount !== undefined) {
-            const c = parseInt(commentHeatCount);
-            if (!Number.isInteger(c) || c < 0) return res.status(400).json({ error: '评论用户数必须是非负整数' });
-            fields.push('comment_count_override = ?');
-            values.push(c);
-        }
-        if (fields.length === 0) return res.status(400).json({ error: '无更新内容' });
-
-        values.push(id);
-        db.prepare(`UPDATE ui_templates SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+        const invalid = applyHeatEdit('template', template, req.body);
+        if (invalid) return res.status(400).json({ error: invalid });
         logOperation({
             userType: 'admin',
             userId: req.admin.id,
@@ -7345,9 +7378,6 @@ app.post('/api/cards/:cardId/comments', authenticateUser, (req, res) => {
         const todayStr = now.slice(0, 10); // YYYY-MM-DD
         const todayCommentCount = countTodayCreditComments(userId, todayStr);
         const canEarnCredits = card.review_status === 'approved' && todayCommentCount < DAILY_CREDIT_COMMENT_LIMIT;
-        const hadHeatComment = Boolean(db.prepare(
-            'SELECT 1 FROM character_comments WHERE card_id = ? AND user_id = ? LIMIT 1'
-        ).get(req.params.cardId, userId));
 
         // Insert comment and optionally add credits
         const insertComment = db.transaction(() => {
@@ -7355,17 +7385,12 @@ app.post('/api/cards/:cardId/comments', authenticateUser, (req, res) => {
             db.prepare(
                 'INSERT INTO character_comments (id, card_id, user_id, nickname, content, reply_to_id, reply_to_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
             ).run(id, req.params.cardId, userId, user.username, content.trim(), storedReplyToId, replyToName, now);
-            if (!hadHeatComment) {
-                db.prepare(
-                    'UPDATE character_cards SET comment_count_override = comment_count_override + 1 WHERE id = ? AND comment_count_override IS NOT NULL'
-                ).run(req.params.cardId);
-            }
-
             if (canEarnCredits) {
                 db.prepare('UPDATE users SET download_credits = download_credits + ? WHERE id = ?').run(COMMENT_REWARD_CREDITS, userId);
             }
         });
         insertComment();
+        clearCardListCache('add-comment');
         if (replyCommentAuthor?.user_id) {
             addNotification({ userId: replyCommentAuthor.user_id, type: 'reply', actorUserId: userId, cardId: req.params.cardId });
         }
@@ -7516,21 +7541,12 @@ app.post('/api/ui-templates/:templateId/comments', authenticateUser, (req, res) 
 
         const todayStr = now.slice(0, 10);
         const canEarnCredits = countTodayCreditComments(userId, todayStr) < DAILY_CREDIT_COMMENT_LIMIT;
-        const hadHeatComment = Boolean(db.prepare(
-            'SELECT 1 FROM ui_template_comments WHERE template_id = ? AND user_id = ? LIMIT 1'
-        ).get(req.params.templateId, userId));
 
         const insertComment = db.transaction(() => {
             const storedReplyToId = replyCommentAuthor ? reply_to_id : null;
             db.prepare(
                 'INSERT INTO ui_template_comments (id, template_id, user_id, nickname, content, reply_to_id, reply_to_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
             ).run(id, req.params.templateId, userId, user.username, content.trim(), storedReplyToId, replyToName, now);
-            if (!hadHeatComment) {
-                db.prepare(
-                    'UPDATE ui_templates SET comment_count_override = comment_count_override + 1 WHERE id = ? AND comment_count_override IS NOT NULL'
-                ).run(req.params.templateId);
-            }
-
             if (canEarnCredits) {
                 db.prepare('UPDATE users SET download_credits = download_credits + ? WHERE id = ?').run(COMMENT_REWARD_CREDITS, userId);
             }
@@ -7629,26 +7645,7 @@ app.delete('/api/ui-template-comments/:id', requireUserOrAdmin, (req, res) => {
         if (!req.admin && (!req.user || comment.user_id !== req.user.id)) {
             return res.status(403).json({ error: '只能删除自己发布的评论' });
         }
-        const deleteComment = db.transaction(() => {
-            const result = db.prepare('DELETE FROM ui_template_comments WHERE id = ?').run(req.params.id);
-            if (result.changes > 0) {
-                const stillHasHeatComment = comment.user_id
-                    ? db.prepare('SELECT 1 FROM ui_template_comments WHERE template_id = ? AND user_id = ? LIMIT 1').get(comment.template_id, comment.user_id)
-                    : null;
-                if (!stillHasHeatComment) {
-                    db.prepare(
-                        `UPDATE ui_templates
-                         SET comment_count_override = CASE
-                            WHEN comment_count_override > 0 THEN comment_count_override - 1
-                            ELSE 0
-                         END
-                         WHERE id = ? AND comment_count_override IS NOT NULL`
-                    ).run(comment.template_id);
-                }
-            }
-            return result;
-        });
-        const result = deleteComment();
+        const result = db.prepare('DELETE FROM ui_template_comments WHERE id = ?').run(req.params.id);
         if (result.changes === 0) {
             return res.status(404).json({ error: '评论不存在' });
         }
@@ -7724,29 +7721,11 @@ app.delete('/api/comments/:id', requireUserOrAdmin, (req, res) => {
         if (!req.admin && (!req.user || comment.user_id !== req.user.id)) {
             return res.status(403).json({ error: '只能删除自己发布的评论' });
         }
-        const deleteComment = db.transaction(() => {
-            const result = db.prepare('DELETE FROM character_comments WHERE id = ?').run(req.params.id);
-            if (result.changes > 0) {
-                const stillHasHeatComment = comment.user_id
-                    ? db.prepare('SELECT 1 FROM character_comments WHERE card_id = ? AND user_id = ? LIMIT 1').get(comment.card_id, comment.user_id)
-                    : null;
-                if (!stillHasHeatComment) {
-                    db.prepare(
-                        `UPDATE character_cards
-                         SET comment_count_override = CASE
-                            WHEN comment_count_override > 0 THEN comment_count_override - 1
-                            ELSE 0
-                         END
-                         WHERE id = ? AND comment_count_override IS NOT NULL`
-                    ).run(comment.card_id);
-                }
-            }
-            return result;
-        });
-        const result = deleteComment();
+        const result = db.prepare('DELETE FROM character_comments WHERE id = ?').run(req.params.id);
         if (result.changes === 0) {
             return res.status(404).json({ error: '评论不存在' });
         }
+        clearCardListCache('delete-comment');
         logOperation({
             userType: req.admin ? 'admin' : 'user',
             userId: req.admin?.id || req.user?.id,
@@ -8207,27 +8186,9 @@ app.get('/api/admin/comments', authenticateAdmin, (req, res) => {
 app.delete('/api/admin/comments/:id', authenticateAdmin, (req, res) => {
     try {
         const comment = db.prepare('SELECT card_id, user_id, content FROM character_comments WHERE id = ?').get(req.params.id);
-        const deleteComment = db.transaction(() => {
-            const result = db.prepare('DELETE FROM character_comments WHERE id = ?').run(req.params.id);
-            if (result.changes > 0 && comment?.card_id) {
-                const stillHasHeatComment = comment.user_id
-                    ? db.prepare('SELECT 1 FROM character_comments WHERE card_id = ? AND user_id = ? LIMIT 1').get(comment.card_id, comment.user_id)
-                    : null;
-                if (!stillHasHeatComment) {
-                    db.prepare(
-                        `UPDATE character_cards
-                         SET comment_count_override = CASE
-                            WHEN comment_count_override > 0 THEN comment_count_override - 1
-                            ELSE 0
-                         END
-                         WHERE id = ? AND comment_count_override IS NOT NULL`
-                    ).run(comment.card_id);
-                }
-            }
-            return result;
-        });
-        const result = deleteComment();
+        const result = db.prepare('DELETE FROM character_comments WHERE id = ?').run(req.params.id);
         if (result.changes === 0) return res.status(404).json({ error: '评论不存在' });
+        clearCardListCache('delete-comment');
         logOperation({ userType: 'admin', userId: req.admin.id, username: req.admin.username, action: 'admin_delete_comment', targetType: 'comment', targetId: req.params.id, ip: getRequestIp(req), details: { content: comment?.content?.substring(0, 50) } });
         res.json({ success: true });
     } catch (err) {

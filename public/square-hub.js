@@ -41,11 +41,13 @@ const SquareAPI = (() => {
     body,
     method = body === undefined ? "GET" : "POST",
     signal,
+    asAdmin = false,
   ) {
+    if (asAdmin) checkAccount();
     const url = new URL(path, location.origin);
     if (url.origin !== location.origin || !/^\/(api|lab)\//.test(url.pathname))
       throw Error("无效路径");
-    const headers = url.pathname.startsWith("/api/") ? accountHeaders() : {};
+    const headers = !asAdmin && url.pathname.startsWith("/api/") ? accountHeaders() : {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const res = await fetch(url, {
       method,
@@ -60,12 +62,15 @@ const SquareAPI = (() => {
       throw Error(data?.error || "请求未完成，请稍后重试");
     return data;
   }
+  // 管理员与广场账号可同时登录。管理操作只使用服务端核验的管理会话。
+  const adminApi = (path, body, method) => api(path, body, method, undefined, true);
   // A list page and the X-Total-Count header that the catalog sends with it.
-  async function page(path, signal) {
+  async function page(path, signal, asAdmin = false) {
+    if (asAdmin) checkAccount();
     const url = new URL(path, location.origin);
     if (url.origin !== location.origin || !["/api/cards", "/api/ui-templates"].includes(url.pathname))
       throw Error("无效路径");
-    const headers = accountHeaders();
+    const headers = asAdmin ? {} : accountHeaders();
     const res = await fetch(url, { signal, cache: "no-store", headers });
     const data = await res.json().catch(() => null);
     checkAccount();
@@ -86,17 +91,28 @@ const SquareAPI = (() => {
   const sampleIds = new Set();
   const previewId = "00000000-0000-4000-8000-000000000101";
   const href = (open, id = "", section = "") => {
-    const q = new URLSearchParams({
-      open,
-      back: location.pathname === "/" ? "/?v=5" + location.hash : "/?v=5",
-    });
+    const back = new URLSearchParams({ v: "5" });
+    const plaza = ["/", "/index.html"].includes(location.pathname);
+    if (plaza) {
+      for (const [key, value] of new URLSearchParams(location.search)) {
+        if (["q", "tag", "any", "genre", "feed", "sort", "ranking", "from"].includes(key))
+          back.append(key, value);
+      }
+    }
+    let hash = plaza ? location.hash : "";
+    // 从详情转入审核时，返回原列表。重新打开详情会让审核台再次选卡。
+    if ((section === "review" || open === "reviews") && hash.startsWith("#card/")) {
+      hash = "#" + (back.get("from") || "home");
+      back.delete("from");
+    }
+    const q = new URLSearchParams({ open, back: "/?" + back + hash });
     if (id) q.set("id", id);
     if (section) q.set("section", section);
     return "/studio.html?" + q;
   };
   const isolated = () => labData;
   const rules = SquareDiscovery.rules();
-  async function catalog() {
+  async function catalog(onShelf) {
     const limits = rules.params.size ? "&" + rules.params : "";
     // 访客不看 R18；登录后照原广场按账号显示，封面要先确认年龄才露出。
     const signedIn = !!token();
@@ -120,7 +136,8 @@ const SquareAPI = (() => {
       );
       for (const c of live) if (!map.has(c.id)) map.set(c.id, c);
       if (!map.has(previewId)) {
-        const example = await api("/api/cards/" + previewId).catch(() => null);
+        const sample = new URLSearchParams({ sort: "lookup", view: "list", ids: JSON.stringify([previewId]) });
+        const example = (await api("/api/cards?" + sample).catch(() => []))[0];
         if (example) map.set(previewId, example);
       }
     }
@@ -135,15 +152,18 @@ const SquareAPI = (() => {
             list = await shelf(key);
           } catch {
             failed.push(key);
+            onShelf?.(key, null);
             return;
           }
-          list.forEach((c, i) => {
-            if (!map.has(c.id)) map.set(c.id, { ...c, feedRanks: {} });
-            const card = map.get(c.id);
+          const rows = onShelf ? new Map() : map;
+          list.filter(c => publicCard(c, signedIn)).forEach((c, i) => {
+            if (!rows.has(c.id)) rows.set(c.id, { ...c, feedRanks: {} });
+            const card = rows.get(c.id);
             // Only newest supplies the first publication date. It may arrive last.
             if (key === "newest") card.first_approved_at = c.first_approved_at;
             card.feedRanks[key] = i + 1;
           });
+          if (onShelf) onShelf(key, prepareCatalog([...rows.values()]));
         }),
       );
       if (failed.length === keys.length) throw Error("作品加载失败");
@@ -213,10 +233,10 @@ const SquareAPI = (() => {
   if (window.parent !== window)
     window.parent.postMessage({ type: "RPH_FORUM_READY" }, "*");
   // charged(receipt)：服务端一记账就回报新的下载次数，之后取文件或导入失败也不会让页面上的次数过期。
-  async function transfer(c, importing, charged) {
+  async function transfer(c, importing, charged, asAdmin = false) {
     if (importing && host.origin === null) throw Error("请从 RP-Hub 打开广场");
     if (pending) throw Error("上一张卡仍在导入");
-    const receipt = await api("/api/cards/" + c.id + "/download", {
+    const receipt = await (asAdmin ? adminApi : api)("/api/cards/" + c.id + "/download", {
       delivery: importing ? "import" : "browser",
     });
     charged?.(receipt);
@@ -234,7 +254,7 @@ const SquareAPI = (() => {
       a.click();
       a.remove();
     } else {
-      const res = await fetch(url, { headers: accountHeaders() });
+      const res = await fetch(url, { headers: asAdmin ? {} : accountHeaders() });
       if (!res.ok) throw Error("读取卡片文件失败");
       if (Number(res.headers.get("content-length")) > 104857600)
         throw Error("文件超过 100 MB");
@@ -267,6 +287,7 @@ const SquareAPI = (() => {
   return {
     rules,
     api,
+    adminApi,
     page,
     authors,
     token,
@@ -284,6 +305,7 @@ const SquareAPI = (() => {
 const hubMixin = {
   data: () => ({
     user: null,
+    admin: false,
     lab: false,
     otherSaved: [],
     remoteSaved: [],
@@ -307,8 +329,24 @@ const hubMixin = {
   methods: {
     coverAt(src, width) { return coverAt(src, width); },
     studio(open, id, section) {
+      const target = SquareAPI.href(open, id, section);
       if (this.detailOpen) this.rememberDetail();
-      location.href = SquareAPI.href(open, id, section);
+      else if (open === "reviews") {
+        this.rememberView();
+        history.replaceState(this.pageState(), "");
+        // 部分浏览器不发 referrer。只给本标签页刚发起的审核跳转留一次返回标记。
+        try {
+          sessionStorage.setItem("plaza-review-entry", JSON.stringify({ target, at: Date.now() }));
+        } catch {}
+      }
+      location.href = target;
+    },
+    async syncAdmin() {
+      const request = this.adminRequest = (this.adminRequest || 0) + 1;
+      const session = await SquareAPI.adminApi("/api/auth/me").catch(() => null);
+      if (this.adminRequest !== request) return;
+      this.admin = !!session?.user?.id;
+      if (this.admin && this.ready) this.loadReviewCount();
     },
     async syncAccount() {
       if (!SquareAPI.token()) {
@@ -417,6 +455,7 @@ const hubMixin = {
       }
     },
     async routeFromLink() {
+      const version = this.navigationVersion;
       const review = new URLSearchParams(location.search).get("review");
       if (
         ["archives", "card-holds", "rejections", "preview-timeouts"].includes(
@@ -441,10 +480,15 @@ const hubMixin = {
         const info = await SquareAPI.api(
           "/api/authors/" + encodeURIComponent(authorId),
         ).catch(() => null);
+        if (version !== this.navigationVersion) return;
         if (info?.id) {
+          const filters = linkedView("explore");
           history.replaceState(null, "", "/?v=5");
-          this.route("探索", { writer: { id: info.id, user: info.username } });
-        } else location.replace(SquareAPI.href("author", authorId));
+          this.route("探索", { ...filters, writer: { id: info.id, user: info.username } });
+        } else {
+          history.replaceState(null, "", "/?v=5#home");
+          location.replace(SquareAPI.href("author", authorId));
+        }
         return;
       }
       const id =
@@ -455,8 +499,10 @@ const hubMixin = {
       if (!this.byId.has(id)) {
         try {
           const c = await SquareAPI.api("/api/cards/" + encodeURIComponent(id));
+          if (version !== this.navigationVersion) return;
           this.adopt([c]);
         } catch {
+          if (version !== this.navigationVersion) return;
           if (this.lab && /^[a-f\d-]{36}$/.test(id)) {
             this.externalCard = id;
             this.open("作品未收录");
@@ -469,15 +515,34 @@ const hubMixin = {
           return;
         }
       }
-      history.replaceState(null, "", "/?v=5#card/" + id);
+      if (parts[1] === "card") history.replaceState(null, "", "/?v=5#card/" + id);
+      // 工作台会替换当前地址，不能只靠 history.state 找详情底下的作者页。
+      const from = new URLSearchParams(location.search).get("from");
+      const writerId = from?.match(/^author\/(\d+)$/)?.[1];
+      if (writerId && this.tab === "探索") {
+        const card = this.byId.get(id);
+        if (String(card?.uploader_user_id) === writerId) {
+          this.writer = { id: Number(writerId), user: card.user };
+        } else {
+          // 从作者页又点了其他作者的相似推荐。
+          const info = await SquareAPI.api("/api/authors/" + writerId).catch(() => null);
+          if (version !== this.navigationVersion) return;
+          if (info?.id) this.writer = { id: info.id, user: info.username };
+        }
+      }
       this.openSharedCard();
     },
   },
   mounted() {
+    this.syncAdmin();
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) this.syncAdmin();
+    });
     const blocksChanged = () =>
       String(SquareDiscovery.rules().params) !== String(SquareAPI.rules.params);
     window.addEventListener("pageshow", (e) => {
       if (e.persisted && SquareAPI.ensureAccount()) {
+        this.syncAdmin();
         if (blocksChanged()) location.reload();
         else this.syncAccount();
       }
@@ -503,8 +568,8 @@ const hubMixin = {
 };
 
 const SquareDiscussion = {
-  props: ["card", "user"],
-  emits: ["studio", "notify", "total", "credits", "author"],
+  props: ["card", "user", "admin"],
+  emits: ["studio", "notify", "total", "metrics", "credits", "author"],
   components: {
     DiscussionForm: {
       props: ["modelValue", "replyName", "writing"],
@@ -585,6 +650,10 @@ const SquareDiscussion = {
     owner(c, id) {
       return !!id && id === (c.card_uploader_id ?? this.card.uploader_user_id);
     },
+    // 评论的删除权归发言本人和管理员。作品作者的精选权、审核员的审卡权都不包含删评。
+    canDelete(c) {
+      return !this.remote && !!c?.id && (this.admin === true || (!!this.user?.id && this.user.id === c.user_id));
+    },
     toggleReplies({ root, replies }) {
       if (!this.expanded.delete(root.id)) this.expanded.add(root.id);
       else if (this.reply && replies.slice(2).includes(this.reply)) this.reply = null;
@@ -627,10 +696,13 @@ const SquareDiscussion = {
     },
     async action(type, c) {
       if (this.writing || this.remote) return;
-      if (!this.user) {
+      if (type === "delete") {
+        if (!this.canDelete(c) || this.deleting !== c.id || this.byId.get(c.id) !== c) return;
+      } else if (!this.user) {
         this.$emit("studio", "login");
         return;
       }
+      this.deleting = null;
       this.writing = true;
       this.error = "";
       try {
@@ -643,6 +715,7 @@ const SquareDiscussion = {
           });
           this.text = "";
           this.reply = null;
+          if (data.card_metrics) this.$emit("metrics", data.card_metrics);
           if (Number.isInteger(data?.new_credits)) this.$emit("credits", data.new_credits);
           // 和原广场一样告诉读者这条评论有没有换到下载次数。
           this.$emit(
@@ -658,7 +731,8 @@ const SquareDiscussion = {
             this.list.unshift(data.comment);
             const thread = this.threads.find((t) => t.replies.some((r) => r.id === data.comment.id));
             if (thread) this.expanded.add(thread.root.id);
-            this.$emit("total", ++this.total);
+            this.total = data.card_metrics?.comment_count ?? this.total + 1;
+            this.$emit("total", this.total);
           } else await this.load(true);
         } else if (type === "feature") {
           const result = await SquareAPI.api(
@@ -676,7 +750,10 @@ const SquareDiscussion = {
           c.user_liked = result.liked;
           c.likes_count = result.likes_count;
         } else if (type === "delete") {
-          await SquareAPI.api("/api/comments/" + c.id, undefined, "DELETE");
+          const remove = this.admin ? SquareAPI.adminApi : SquareAPI.api;
+          const data = await remove("/api/comments/" + encodeURIComponent(c.id), undefined, "DELETE");
+          if (data.card_metrics) this.$emit("metrics", data.card_metrics);
+          this.$emit("notify", "评论已删除");
           await this.load(true);
         }
       } catch (e) {
@@ -712,11 +789,14 @@ const SquareDiscussion = {
           <p>{{c.content}}</p>
           <div class="wx-comment-controls" v-if="!remote">
             <button :aria-pressed="!!c.user_liked" :aria-label="'点赞，'+(c.likes_count||0)+' 人'" @click="action('like',c)"><ico n="Heart"/>{{c.likes_count||0}}</button>
-            <button :disabled="writing" @click="user?(reply=c,error=''):$emit('studio','login')">回复</button>
+            <button :disabled="writing" @click="user?(reply=c,error='',deleting=null):$emit('studio','login')">回复</button>
             <button v-if="owner(c,user?.id)" :disabled="writing" @click="action('feature',c)">{{c.featured_at?'取消精选':'精选'}}</button>
-            <template v-if="user&&user.id===c.user_id">
-              <button v-if="deleting!==c.id" @click="deleting=c.id">删除</button>
-              <template v-else><button @click="action('delete',c)">确认删除</button><button @click="deleting=null">取消</button></template>
+            <template v-if="canDelete(c)">
+              <button v-if="deleting!==c.id" :disabled="writing" @click="deleting=c.id">删除</button>
+              <template v-else>
+                <button @click="deleting=null">取消</button>
+                <button class="wx-comment-delete" :disabled="writing" @click="action('delete',c)">确认删除</button>
+              </template>
             </template>
           </div>
           <template v-if="!remote&&user&&reply?.id===c.id">

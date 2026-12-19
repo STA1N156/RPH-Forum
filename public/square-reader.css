@@ -1292,3 +1292,71 @@ dialog.rd-window {
     background: linear-gradient(transparent, var(--bar));
   }
 }
+
+/* 审核操作单独占一行，不遮挡封面和作品目录。 */
+.rd-moderation, .rd-moderation strong, .rd-confirm footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.rd-moderation {
+  padding: 10px var(--space);
+  background: var(--hover);
+  font-size: 13px;
+}
+.rd-moderation strong {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.rd-moderation strong svg { width: 16px; }
+.rd-moderation button, .rd-confirm footer button {
+  padding: 0 12px;
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--fg);
+  background: var(--bar);
+}
+.rd-moderation button:hover { background: var(--sel); }
+.rd-moderation button:disabled, .rd-confirm button:disabled { opacity: .5; }
+.rd .rd-danger, .wx-comment-controls .wx-comment-delete {
+  color: color-mix(in srgb, #eb4545 76%, var(--fg));
+}
+dialog.rd-confirm {
+  margin: auto;
+  width: min(410px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: clamp(16px, 5vw, 24px);
+}
+.rd-confirm form, .rd-confirm label {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.rd-confirm :is(h3,p) { margin: 0; }
+.rd-confirm label { gap: 5px; color: var(--dim); }
+.rd-confirm :is(textarea,input) {
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+  font-size: 16px;
+  min-width: 0;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+}
+.rd-confirm footer { justify-content: flex-end; gap: 10px; }
+.rd-confirm footer .primary { background: var(--blue); color: #fff; }
+.rd-confirm footer .rd-destructive { background: #b03337; }
+@media (max-width: 480px) {
+  .rd-moderation { padding: 8px 12px; gap: 4px; }
+  .rd-moderation strong { flex: 1 0 100%; }
+  .rd-moderation button { flex: 1 0 auto; padding: 0 6px; min-height: 40px; }
+}

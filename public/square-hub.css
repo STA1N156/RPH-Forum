@@ -249,9 +249,6 @@
   color: #db827d;
   font-size: 14px;
 }
-.rd-bottom {
-  position: relative;
-}
 .rd-bottom .rd-save {
   min-width: 105px;
 }
@@ -264,10 +261,15 @@
   color: var(--ac);
 }
 .wx-transfer {
+  /* 以整张 .rd-layout 定位，低窗口只滚动确认框，给底栏和安全区留位。 */
+  --transfer-bottom: var(--ruler);
   position: absolute;
-  bottom: 100%;
+  bottom: var(--transfer-bottom);
   left: 4%;
   width: 92%;
+  max-height: calc(100% - var(--transfer-bottom) - 16px - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 20px;
   background: var(--field);
   border: 1px solid var(--line);
@@ -281,10 +283,18 @@
 }
 .wx-transfer > div {
   justify-content: end;
+  flex-wrap: wrap;
   margin-top: 12px;
 }
 .wx-transfer button.primary {
   color: white;
+}
+@media (max-height: 360px) {
+  .rd-window .wx-transfer {
+    --transfer-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    padding: 12px;
+  }
+  .wx-transfer > div { margin-top: 6px; }
 }
 .rd-window:has(.wx-frame) .rd-content {
   min-width: 0;
@@ -360,8 +370,7 @@
     min-height: 44px;
   }
   .wx-transfer {
-    position: fixed;
-    bottom: 75px;
+    --transfer-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
   }
 }
 .wx-hidden,
@@ -409,9 +418,6 @@
   .rd-window .rd-bottom button,
   .rd-window .rd-bottom a {
     min-height: 42px;
-  }
-  .rd-window .wx-transfer {
-    bottom: calc(80px + env(safe-area-inset-bottom));
   }
 }
 .wx-search-all {

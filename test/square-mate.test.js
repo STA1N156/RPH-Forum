@@ -4,97 +4,63 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
 
-function corner() {
-  const events = {}, timers = new Map();
-  let config, now = 1000000, seq = 0;
-  const document = { hidden: false, querySelector: () => null };
-  function schedule(fn, delay, repeat = false) {
-    timers.set(++seq, { fn, next: now + delay, interval: repeat ? delay : 0 });
-    return seq;
-  }
+const read = (file) => readFileSync(join(__dirname, "../public", file), "utf8");
+const index = read("index.html");
+
+function plaza(saved = {}) {
+  let config;
+  const calls = [];
   const ctx = {
-    document, window: {}, Image: class {},
-    Date: { now: () => now }, innerWidth: 1440, URLSearchParams,
-    addEventListener(name, fn) { events[name] = fn; },
-    setTimeout: schedule, clearTimeout: (id) => timers.delete(id),
-    setInterval: (fn, n) => schedule(fn, n, true),
+    innerWidth: 1440, URLSearchParams,
+    localStorage: { getItem: () => JSON.stringify(saved) },
+    setTimeout: (fn) => fn(),
+    window: {
+      SquareOnboard: {
+        start(app, opts) { calls.push(["welcome", opts.force]); },
+        tour(app, id) { calls.push(["chapter", id]); },
+      },
+    },
     Vue: { createApp(c) { config = c; return { mount() {}, component() {}, directive() {} }; } },
     sectionsMixin: {}, hubMixin: {}, readingMixin: {}, remoteMixin: {}, noticeMixin: {},
     SquareDraw: {}, SquareDiscussion: {}, SquareReader: {},
   };
-  const read = f => readFileSync(join(__dirname, "../public", f), "utf8");
   vm.runInNewContext(read("square-mate.js") + "\n;" + read("square.js"), ctx);
-  const app = {
-    ...config.methods, width: 1440, mate: { mood: "hi", line: "" },
-    p: { mate: true }, panel: { open: false },
-  };
-  app.mateTalk();
-  function tick(ms) {
-    const end = now + ms;
-    for (;;) {
-      const next = [...timers].sort((a, b) => a[1].next - b[1].next)[0];
-      if (!next || next[1].next > end) break;
-      const [id, t] = next;
-      now = t.next;
-      if (t.interval) t.next += t.interval;
-      else timers.delete(id);
-      t.fn();
-    }
-    now = end;
-  }
-  function search(q) {
-    app.query = q;
-    config.watch.query.call(app, q);
-    tick(1000);
-  }
-  return { app, tick, events, search, document };
+  return { app: { ...config.data(), ...config.methods }, calls, art: ctx.window.SquareMate };
 }
 
-test("小R不会定时冒泡，待机与唤醒只换表情", () => {
-  const { app, tick, events } = corner();
-  for (let i = 0; i < 180; i++) {
-    tick(1000);
-    assert.equal(app.mate.line, "");
+test("旧版显示偏好不再启用浮动角色，其他偏好照常保留", () => {
+  for (const mate of [true, false]) {
+    const { app } = plaza({ mate, cols: 5, saved: ["demo"] });
+    assert.equal(app.p.cols, 5);
+    assert.deepEqual(Array.from(app.p.saved), ["demo"]);
+    assert.ok(!("mate" in app.p));
+    assert.ok(!Object.values(app.options).some((option) => option.id === "mate"));
+    assert.equal(app.mateTalk, undefined);
   }
-  assert.equal(app.mate.mood, "sleep");
-  events.wheel({});
-  assert.notEqual(app.mate.mood, "sleep");
-  assert.equal(app.mate.line, "");
+  assert.doesNotMatch(index, /xr-corner|mateScroll|matePoke/);
 });
 
-test("主动点小R有回应，连点换一句，稍后收起", () => {
-  const { app, tick } = corner();
-  app.matePoke();
-  assert.ok(app.mate.line);
-  const before = app.mate.line;
-  app.matePoke();
-  assert.notEqual(app.mate.line, before);
-  tick(4500);
-  assert.equal(app.mate.line, "");
+test("个人空间、空列表和工作台没有小R立绘，海报与功能入口保留", () => {
+  assert.match(index, /class="hero-fg" src="\/mascot\//);
+  assert.doesNotMatch(index.slice(index.indexOf("</main>")), /\/mascot\//);
+  assert.doesNotMatch(index, /xr-empty|mateSrc/);
+  assert.match(index, /aria-label="继续浏览"/);
+  const studio = read("studio.html");
+  assert.doesNotMatch(studio, /\/mascot\//);
+  assert.match(studio, /guide\('review'\)/);
+  assert.match(studio, /guide\('upload'\)/);
 });
 
-test("普通搜索不报数，彩蛋有冷却，在导览、弹窗和窄屏上不抢话", () => {
-  const { app, search, document, tick } = corner();
-  search("雾港夜航");
-  assert.equal(app.mate.line, "");
-  search("小R");
-  assert.ok(app.mate.line);
-  tick(6500);
-  search("万相");
-  assert.equal(app.mate.line, "");
-  tick(61000);
-  document.querySelector = () => ({});
-  search("小R");
-  assert.equal(app.mate.line, "");
-  document.querySelector = () => null;
-  app.panel.open = true;
-  search("小R");
-  assert.equal(app.mate.line, "");
-  app.panel.open = false;
-  app.width = 390;
-  search("小R");
-  assert.equal(app.mate.line, "");
-  app.width = 1440;
-  search("小R");
-  assert.ok(app.mate.line);
+test("我的空间仍可从头或按章节开始导览，配套表情和头像保留", () => {
+  const hub = index.slice(index.indexOf("modal==='我的空间'"), index.indexOf('class="hub-panel xr-about"'));
+  assert.match(hub, /startGuide\('welcome'\)/);
+  assert.match(hub, /startGuide\(g\.id\)/);
+  const { app, calls, art } = plaza();
+  app.panel = { open: true, close() { this.open = false; } };
+  app.startGuide();
+  assert.equal(app.panel.open, false);
+  app.startGuide("reader");
+  assert.deepEqual(calls, [["welcome", true], ["chapter", "reader"]]);
+  assert.notEqual(art.src("hi"), art.src("success"));
+  assert.notEqual(art.faceOf("hi"), art.faceOf("success"));
 });

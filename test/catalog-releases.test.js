@@ -41,6 +41,103 @@ async function startForum(t) {
     return { db, base, password: env.ADMIN_PASSWORD };
 }
 
+async function drawCards(base, params, headers, status = 200) {
+    const query = new URLSearchParams({ sort: 'draw', view: 'list' });
+    for (const [key, value] of Object.entries(params)) {
+        query.set(key, Array.isArray(value) ? JSON.stringify(value) : value);
+    }
+    const response = await fetch(base + '/api/cards?' + query, { headers });
+    assert.equal(response.status, status, query.toString());
+    if (status !== 200) return;
+    const rows = await response.json();
+    assert.equal(response.headers.get('X-Total-Count'), String(rows.length));
+    if (params.ids_only === 1) return rows.sort();
+    return rows.map(row => {
+        assert.equal(row.review_status, 'approved');
+        assert.equal('creator_notes' in row || 'description' in row, false);
+        return row.id;
+    }).sort();
+}
+
+test('draw filters the entire public pool and rechecks tags, genres and blocks on picked IDs', async t => {
+    const { db, base } = await startForum(t);
+    const owner = db.prepare("INSERT INTO users(username,password_hash) VALUES ('draw-author','unused')").run().lastInsertRowid;
+    const insert = db.prepare(`INSERT INTO character_cards(id, name, review_status, reviewed_at, creator_notes, uploader_user_id)
+        VALUES (?, ?, 'approved', CURRENT_TIMESTAMP, ?, ?)`);
+    const tag = db.prepare('INSERT INTO character_card_tags(card_id, tag, tag_key) VALUES (?, ?, ?)');
+    const category = db.prepare('INSERT INTO card_discovery(card_id, genre) VALUES (?, ?)');
+    function work(id, tags, genre, author = null) {
+        insert.run(id, id, tags.map(t => '#' + t).join(''), author);
+        for (const t of tags) tag.run(id, t, t.toLowerCase());
+        category.run(id, genre);
+    }
+    work('both', ['RPG', '沙盒'], '西幻');
+    work('rpg', ['RPG'], null, owner);
+    work('sandbox', ['一', '二', '三', '四', '五', '六', '沙盒'], '');
+    work('other', ['剧情'], '其他');
+    const candidates = ['both', 'other', 'rpg', 'sandbox'];
+    const tags = [' #rPg ', '＃RPG', '沙盒', '沙盒'];
+    for (const [filter, expected] of [
+        [{ draw_tags: tags }, ['both', 'rpg', 'sandbox']],
+        [{ draw_tags: tags, draw_all: 1 }, ['both']],
+        [{ draw_tags: ['沙盒'], genre: '西幻' }, ['both']],
+        [{ genre: '其他' }, ['other', 'rpg', 'sandbox']],
+        [{ blocked: ['#rpG'] }, ['other', 'sandbox']],
+        [{ blocked_authors: [owner] }, ['both', 'other', 'sandbox']],
+        [{ blocked_titles: ['BOX'] }, ['both', 'other', 'rpg']],
+        [{ draw_tags: tags, blocked: ['沙盒'], blocked_authors: [owner] }, []]
+    ]) {
+        assert.deepEqual(await drawCards(base, { ids_only: 1, ...filter }), expected);
+        assert.deepEqual(await drawCards(base, { draw_ids: candidates, ...filter }), expected);
+    }
+    assert.deepEqual(await drawCards(base, { draw_ids: ['sandbox', 'sandbox', 'missing'] }), ['sandbox']);
+    const extra = Array.from({ length: 12 }, (_, i) => 'extra-' + i);
+    for (const id of extra) work(id, [], '现代');
+    assert.deepEqual(await drawCards(base, { ids_only: 1, limit: 2 }), [...candidates, ...extra].sort());
+    assert.deepEqual(await drawCards(base, { draw_ids: extra.slice(0, 10) }), extra.slice(0, 10));
+    for (const invalid of [
+        {}, { draw_ids: [] }, { draw_ids: extra.slice(0, 11) }, { draw_ids: [1] },
+        { ids_only: 1, draw_tags: 'bad-json' }, { ids_only: 1, draw_tags: [null] }
+    ]) {
+        await drawCards(base, invalid, undefined, 400);
+    }
+});
+
+test('draw never returns private cards, even to admins, and drops cards held after the pool was loaded', async t => {
+    const { db, base, password } = await startForum(t);
+    const login = await fetch(base + '/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password })
+    });
+    assert.equal(login.status, 200);
+    const admin = { origin: base, cookie: login.headers.get('set-cookie').split(';')[0], 'Content-Type': 'application/json' };
+    const insert = db.prepare(`INSERT INTO character_cards(id, name, review_status, reviewed_at, creator_notes)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?)`);
+    const ids = ['open', 'later-held', 'adult', 'hidden', 'pending', 'rejected', 'unreviewed'];
+    for (const id of ids) {
+        const status = ['pending', 'rejected', 'unreviewed'].includes(id) ? id : 'approved';
+        insert.run(id, id, status, id === 'adult' ? '#R18' : '');
+    }
+    db.prepare("INSERT INTO character_card_tags(card_id,tag,tag_key) VALUES ('adult','R18','r18')").run();
+    db.prepare("INSERT INTO card_visibility(card_id,author_hidden) VALUES ('hidden',1)").run();
+    const pool = await drawCards(base, { ids_only: 1 });
+    assert.deepEqual(pool, ['later-held', 'open']);
+    for (const stage of [{ ids_only: 1 }, { draw_ids: ids }]) {
+        assert.deepEqual(await drawCards(base, stage), pool);
+        assert.deepEqual(await drawCards(base, stage, admin), ['adult', ...pool]);
+        assert.deepEqual(await drawCards(base, { ...stage, exclude_r18: 1 }, admin), pool);
+        await drawCards(base, { ...stage, mine: 1 }, admin, 400);
+        await drawCards(base, { ...stage, zone: 'unreviewed' }, admin, 400);
+    }
+    const hold = await fetch(base + '/api/moderation/cards/later-held/hold', {
+        method: 'PUT', headers: admin, body: JSON.stringify({ action: 'hold', reason: '请修订后重新送审。' })
+    });
+    assert.equal(hold.status, 200, await hold.text());
+    for (const stage of [{ ids_only: 1 }, { draw_ids: pool }]) {
+        assert.deepEqual(await drawCards(base, stage), ['open']);
+        assert.deepEqual(await drawCards(base, { ...stage, exclude_r18: 1 }, admin), ['open']);
+    }
+});
+
 test('the public release timeline paginates file replacements in timestamp order', async t => {
     const { db, base } = await startForum(t);
     const insert = db.prepare(`INSERT INTO character_cards
@@ -543,4 +640,73 @@ test('compact browse rows preserve full-detail text, cache isolation and visibil
     assert.deepEqual((await get({ view: 'list', exclude_r18: '1' }, headers)).map(card => card.id), ['edition']);
     assert.ok((await get({ view: 'list', sort: 'latest', mine: '1' }, headers)).some(card => card.id === 'pending'));
     assert.deepEqual(await get({ view: 'list', ids_only: '1' }), ['edition']);
+});
+
+test('plaza review roles, public tag library and reading history use the original visibility rules', async t => {
+    const { db, base, password } = await startForum(t);
+    const addUser = db.prepare(`INSERT INTO users(username,password_hash,email,email_verified,is_moderator)
+        SELECT ?,password_hash,?,1,? FROM admin_users LIMIT 1`);
+    const owner = addUser.run('author', '123456701@qq.com', 0).lastInsertRowid;
+    addUser.run('reviewer', '123456702@qq.com', 1);
+    const post = async (url, body) => {
+        const r = await fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        assert.equal(r.status, 200);
+        return r;
+    };
+    const session = await post('/api/auth/login', { password });
+    const admin = { cookie: session.headers.get('set-cookie').split(';')[0] };
+    const login = await post('/api/user/login', { username: 'reviewer', password });
+    const mod = { authorization: 'Bearer ' + (await login.json()).token };
+    const call = async (headers, route, method = 'GET', body, status = 200) => {
+        const result = await fetch(base + '/api/' + route, { method, headers: { origin: base, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+        assert.equal(result.status, status, method + ' ' + route);
+        return result.json();
+    };
+    const ids = ['approved', 'pending', 'rejected', 'unreviewed', 'hidden', 'adult'];
+    for (const id of ids) {
+        const status = ['hidden', 'adult'].includes(id) ? 'approved' : id;
+        db.prepare(`INSERT INTO character_cards (id,name,review_status,reviewed_at,uploader_user_id,comment_count_override)
+            VALUES (?,?,?,CURRENT_TIMESTAMP,?,97)`).run(id, id, status, owner);
+        db.prepare('INSERT INTO character_card_tags(card_id,tag,tag_key) VALUES (?,?,?)').run(id, id, id);
+    }
+    db.prepare("INSERT INTO character_card_tags(card_id,tag,tag_key) VALUES ('adult','R18','r18')").run();
+    db.prepare("INSERT INTO card_visibility(card_id,author_hidden) VALUES ('hidden',1)").run();
+    const path = 'cards?sort=lookup&view=list&ids=' + encodeURIComponent(JSON.stringify(ids));
+    const lookup = async headers => (await call(headers, path)).map(item => item.id);
+    assert.deepEqual(await lookup({}), ['approved','unreviewed']);
+    assert.deepEqual(await lookup(mod), ['adult','approved','unreviewed']);
+    await call(mod, path + '&mine=1', 'GET', undefined, 400);
+    assert.ok((await call(mod, 'cards/tags')).some(row => row.tag === 'pending'));
+    assert.deepEqual((await call(mod, 'cards/tags?scope=public')).map(row => row.tag).sort(), ['R18', 'adult', 'approved']);
+    assert.deepEqual((await call({}, 'cards/tags?scope=public')).map(row => row.tag), ['approved']);
+    const comment = db.prepare('INSERT INTO character_comments (id,card_id,user_id,content) VALUES (?,\'approved\',?,\'text\')');
+    comment.run('c1', owner);
+    comment.run('c2', owner);
+    await call(mod, 'cards/approved/feature', 'PUT', {}, 401);
+    await call(mod, 'cards/approved/heat', 'PUT', { views_count: 1 }, 401);
+    await call(mod, 'comments/c1', 'DELETE', undefined, 403);
+    const metrics = () => call({}, 'cards/approved');
+    assert.equal((await metrics()).comment_heat_count, 2);
+    assert.equal((await call(admin, 'cards/approved/feature', 'PUT', {})).is_featured, 1);
+    const result = await call(admin, 'cards/approved/heat', 'PUT', { views_count: 12, comment_heat_count: 7, downloads_count: 10 });
+    assert.deepEqual([result.comment_count, result.comment_heat_count, result.heat_score], [2, 7, 51]);
+    assert.equal((await metrics()).heat_score, 51);
+    assert.equal((await call({}, path))[0].comment_heat_count, 7);
+    const after = await call(admin, 'comments/c1', 'DELETE');
+    assert.deepEqual([after.card_metrics.comment_count, after.card_metrics.comment_heat_count, after.card_metrics.heat_score], [1, 6, 49]);
+    assert.equal((await call({}, path))[0].comment_heat_count, 6);
+    comment.run('c3', owner);
+    assert.equal((await metrics()).heat_score, 51);
+    await call(admin, 'cards/approved/heat', 'PUT', { comment_heat_count: 2 });
+    assert.equal(db.prepare('SELECT COUNT(*) FROM card_comment_heat').pluck().get(), 0);
+    await call(mod, 'moderation/cards/approved/hold', 'PUT', { action: 'hold', reason: 'test' });
+    assert.deepEqual(await lookup(mod), ['adult','unreviewed']);
+    await call(mod, 'cards/pending', 'DELETE');
+    assert.equal(db.prepare("SELECT COUNT(*) FROM character_cards WHERE id = 'pending'").pluck().get(), 0);
+    db.prepare("INSERT INTO ui_templates(id,title,file_name,content,review_status) VALUES ('ui','ui','ui.html','','approved')").run();
+    await call(mod, 'ui-templates/ui/heat', 'PUT', { views_count: 1 }, 401);
+    const heat = await call(admin, 'ui-templates/ui/heat', 'PUT', { comment_heat_count: 3 });
+    assert.deepEqual([heat.comment_count, heat.comment_heat_count, heat.heat_score], [0, 3, 6]);
+    db.prepare("DELETE FROM ui_templates WHERE id='ui'").run();
+    assert.equal(db.prepare('SELECT COUNT(*) FROM template_comment_heat').pluck().get(), 0);
 });

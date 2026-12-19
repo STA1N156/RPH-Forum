@@ -125,7 +125,8 @@ test("换号后即使 storage 事件尚未到达，旧页面也不能继续发�
   await app.accountAction("save", "a");
   await assert.rejects(api.api("/api/cards/a/comments", { content: "一段测试评论" }), /登录状态已变更/);
   await assert.rejects(api.page("/api/cards?mine=1"), /登录状态已变更/);
-  assert.equal(sent.length, 0);
+  await assert.rejects(api.adminApi("/api/cards/a", undefined, "DELETE"), /登录状态已变更/);
+  assert.deepEqual(sent, [["/api/auth/me", "GET"]]);
   assert.equal(app.savedIds.length, 0);
 });
 
@@ -141,6 +142,54 @@ test("请求在途时退出，旧回执不再修改页面", async () => {
   assert.equal(app.savedIds.length, 0);
 });
 
+test("底栏连点或交替点下载和导入均不提交，只有弹窗确认会执行一次原操作", async () => {
+  for (const mode of ["download", "import"]) {
+    const { page, api } = setup();
+    const calls = [], pending = Promise.withResolvers();
+    api.transfer = (_, importing) => {
+      calls.push(importing);
+      return pending.promise;
+    };
+    page.transfer(mode);
+    page.transfer(mode);
+    page.transfer(mode === "download" ? "import" : "download");
+    assert.equal(page.transferMode, mode);
+    assert.deepEqual(calls, []);
+    page.transferMode = ""; // 取消后，迟到的确认也不再生效。
+    await page.confirmTransfer();
+    assert.deepEqual(calls, []);
+    page.transfer(mode);
+    const sending = page.confirmTransfer();
+    await page.confirmTransfer();
+    assert.deepEqual(calls, [mode === "import"]);
+    pending.resolve({});
+    await sending;
+    assert.equal(page.transferMode, "");
+    assert.equal(page.sending, false);
+  }
+});
+
+test("访客必须点去登录，额度不足和预览样本不会意外发起下载", async () => {
+  const { page, sent } = setup({ token: "" });
+  const events = [];
+  page.$emit = (...args) => events.push(args);
+  page.transfer("download");
+  page.transfer("download");
+  assert.equal(page.transferMode, "login");
+  assert.deepEqual(events, []);
+  await page.confirmTransfer();
+  assert.deepEqual(events, [["studio", "login"]]);
+  page.user = { id: 1, download_credits: 0 };
+  for (const mode of ["empty", "sample"]) {
+    page.transferMode = "";
+    page.card.sample = mode === "sample";
+    page.transfer("download");
+    assert.equal(page.transferMode, mode);
+    await page.confirmTransfer();
+  }
+  assert.deepEqual(sent, [["/api/auth/me", "GET"]]);
+});
+
 test("用掉最后一次额度后读取文件失败，原页立即免扣重试，第二次导入成功", async () => {
   const { page, ctx, response, imported, messages } = setup();
   let requests = 0;
@@ -152,9 +201,9 @@ test("用掉最后一次额度后读取文件失败，原页立即免扣重试�
   };
   for (const cost of ["paid", "again"]) {
     assert.equal(page.transferCost(), cost);
-    await page.transfer("import");
+    page.transfer("import");
     assert.equal(page.transferMode, "import");
-    await page.transfer("import");
+    await page.confirmTransfer();
     assert.equal(page.user.download_credits, 0);
     assert.equal(page.data.metrics.downloads_count, 8);
   }
@@ -166,8 +215,8 @@ test("用掉最后一次额度后读取文件失败，原页立即免扣重试�
 test("取卡过程中切换账号时不向宿主发送文件，记账失败时不能显示已获取", async () => {
   const { api, card, page, changeLogin, imported, ctx, response } = setup();
   ctx.fetch = async () => ({ ok: false, json: async () => ({ error: "暂不可用" }) });
-  await page.transfer("import");
-  await page.transfer("import");
+  page.transfer("import");
+  await page.confirmTransfer();
   assert.equal(page.transferCost(), "paid");
   ctx.fetch = async url => url.pathname.endsWith("/download")
     ? response({ download_url: "/api/cards/a/download/file" })
@@ -224,4 +273,60 @@ test("模板回复通知直达工作台评论，角色卡回复继续在广场�
   assert.equal(params.get("section"), "comments");
   app.openCardById = (id, comments) => [id, comments];
   assert.deepEqual(await app.openMessage({ type: "reply", card_id: "a" }), ["a", true]);
+});
+
+test("普通审核员没有管理权限，管理登录与广场账号可独立切换", async () => {
+  const { app, ctx, page, card, response } = setup();
+  const { computed } = vm.runInContext("noticeMixin", ctx);
+  const calls = [];
+  ctx.fetch = async (url, options) => {
+    calls.push([url.pathname, !!options.headers.Authorization]);
+    return response(url.pathname === "/api/auth/me" ? { user: { id: 12 } } : { success: true });
+  };
+  Object.assign(page.data, { review_status: "approved", uploader_user_id: 3 });
+  assert.deepEqual(Object.keys(page.moderationActions), []);
+  page.user.is_moderator = 1;
+  assert.deepEqual(Object.keys(page.moderationActions), ["hold", "delete"]);
+  page.data.uploader_user_id = page.user.id;
+  assert.deepEqual(Object.keys(page.moderationActions), ["delete"]);
+  page.data.uploader_user_id = 3;
+  await app.syncAdmin();
+  page.admin = app.admin;
+  assert.equal(computed.roleName.call(app), "管理员");
+  assert.deepEqual(Object.keys(page.moderationActions), ["feature", "heat", "hold", "delete"]);
+  page.data.review_status = "unreviewed";
+  assert.ok(!page.moderationActions.feature);
+  page.data.review_status = "approved";
+  page.$refs = { modDialog: { showModal() {}, close() {} } };
+  await page.openAction("heat");
+  await page.confirmAction();
+  assert.deepEqual(calls, [["/api/auth/me", false], ["/api/cards/" + card.id + "/heat", false]]);
+  page.user = null;
+  page.transfer("download");
+  assert.equal(page.transferMode, "download");
+  assert.equal(page.transferCost(), "mod");
+});
+
+test("恢复上次阅读、浏览足迹只批量读取列表，不触发审核台选卡", async () => {
+  const { ctx, api } = setup();
+  vm.runInContext(readFileSync(join(__dirname, "../public/square-remote.js"), "utf8"), ctx);
+  const { ensureCards } = vm.runInContext("remoteMixin.methods", ctx);
+  const ids = Array.from({ length: 101 }, (_, i) => String(i + 1));
+  const sizes = [];
+  api.page = async path => {
+    const url = new URL(path, "https://test.invalid");
+    assert.equal(url.pathname, "/api/cards");
+    assert.equal(url.searchParams.get("view"), "list");
+    assert.equal(url.searchParams.get("sort"), "lookup");
+    const batch = JSON.parse(url.searchParams.get("ids"));
+    sizes.push(batch.length);
+    return { items: batch.map(id => ({ id, name: id, tags: [] })) };
+  };
+  const got = [];
+  const owner = { byId: new Map(), user: {}, adopt: rows => got.push(...rows.map(c => c.id)) };
+  await ensureCards.call(owner, [...ids, ids[0]]);
+  assert.deepEqual(sizes, [50, 50, 1]);
+  assert.deepEqual(got, ids);
+  const url = new URL(api.href("card", "a", "review"), "https://test.invalid");
+  assert.equal(url.searchParams.get("section"), "review");
 });

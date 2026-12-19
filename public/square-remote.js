@@ -1,6 +1,6 @@
 // 探索、搜索、标签、频道和作者页直接向服务端分页取作品，和原广场的目录一样能翻遍全站。
 // 首页榜单仍然一次装好。取到的作品都登记进 cards：阅读器前后翻页、足迹、收藏都靠它。
-// 随机推荐、首页推荐和抽卡走服务端的「推荐规则」（sort=random 加种子和浏览记录）。
+// 首页和探索用推荐排序。抽卡只按范围筛选，由抽卡页洗牌。
 const remoteMixin = (() => {
   const GENRES = ["现代", "古代", "西幻", "东幻", "未来"];
   // 服务端能排的顺序。浏览、评论、下载最多只在收藏、足迹、关注这些本机列表里用。
@@ -92,13 +92,12 @@ const remoteMixin = (() => {
         !c.review_status ||
         c.review_status === (unreviewed ? "unreviewed" : "approved"),
     );
-    let genre = v.genre || "";
+    const genre = v.genre || "";
     const tags = f.tags || [];
-    const plain = tags.filter((t) => !GENRES.includes(t));
-    if (tags.length === 1 && plain.length === 1) p.set("tag", plain[0]);
-    else if (tags.length === 1 && !genre) genre = tags[0];
+    // 频道是分类器的结果；标签库里的同名标签只查作者实际填写的标签。
+    if (tags.length === 1) p.set("tag", tags[0]);
     else if (tags.length) {
-      if (!f.any && plain.length) p.set("tag", plain[0]);
+      if (!f.any) p.set("tag", tags[0]);
       checks.push((c) => tags[f.any ? "some" : "every"]((t) => hasTag(c, t)));
       narrow = true;
     }
@@ -457,6 +456,11 @@ const remoteMixin = (() => {
             fresh.push(c);
             continue;
           }
+          if (old.feedRanks && c.feedRanks) {
+            Object.assign(old.feedRanks, c.feedRanks);
+            if (c.feedRanks.newest) old.first_approved_at = c.first_approved_at;
+            continue;
+          }
           SquareR18.unlock(old);
           Object.assign(old, c);
           if (!this.r18ok) SquareR18.lock(old);
@@ -469,19 +473,19 @@ const remoteMixin = (() => {
           (id) => typeof id === "string" && !this.byId.has(id) && !this.missingIds.has(id),
         );
         if (!want.length) return;
-        const got = [];
-        for (let i = 0; i < want.length; i += 8) {
-          const rows = await Promise.all(
-            want.slice(i, i + 8).map((id) =>
-              SquareAPI.api("/api/cards/" + encodeURIComponent(id)).catch(() => {
-                this.missingIds.add(id);
-                return null;
-              }),
-            ),
-          );
-          got.push(...rows.filter(Boolean));
+        // 足迹、继续浏览只需要卡面。审核助手把单卡详情请求视为主动选卡。
+        for (let i = 0; i < want.length; i += 50) {
+          const batch = want.slice(i, i + 50);
+          const p = baseParams();
+          p.set("sort", "lookup");
+          p.set("ids", JSON.stringify(batch));
+          p.set("limit", String(batch.length));
+          const page = await SquareAPI.page("/api/cards?" + p).catch(() => null);
+          if (!page) continue;
+          const found = new Set(page.items.map(c => c.id));
+          for (const id of batch) if (!found.has(id)) this.missingIds.add(id);
+          this.adopt(page.items.filter(c => batch.includes(c.id) && SquareAPI.rules.allows(c, !!this.user)));
         }
-        this.adopt(got.filter((c) => SquareAPI.rules.allows(c, !!this.user)));
       },
       // 访客的关注存在本机，按作者各取一页作品。
       async ensureFollowing() {
@@ -610,9 +614,8 @@ const remoteMixin = (() => {
         ]);
         if (this.term.trim() !== term) return;
         this.suggestFor = term;
-        if (works) this.suggestWorks = this.adopt(works).slice(0, 4);
-        if (authors)
-          this.suggestAuthors = authors
+        this.suggestWorks = works ? this.adopt(works).slice(0, 4) : [];
+        this.suggestAuthors = (authors || [])
             .slice(0, 4)
             .map((a) => ({ id: a.id, user: a.username }));
       },
@@ -655,7 +658,7 @@ const remoteMixin = (() => {
       },
       async loadMyReview(id, request) {
         const page = await SquareAPI.page(
-          "/api/cards?" + new URLSearchParams({ mine: "1", owned: "1", limit: "100" }),
+          "/api/cards?" + new URLSearchParams({ view: "list", mine: "1", owned: "1", limit: "100" }),
         ).catch(() => null);
         if (!Array.isArray(page?.items) || request !== this.myWorksRequest || this.user?.id !== id) return;
         let waiting = 0;
@@ -773,63 +776,29 @@ const remoteMixin = (() => {
           this.draftTotal = page ? page.total : null;
         }, 250);
       },
-      // 抽卡：按推荐规则从全站抽。「任一」标签每个标签各抽一组再合起来，「全部」按第一个标签抽、其余在本机筛。
+      // 仅加载候选 ID。抽中后一次取齐卡面，服务端会再次检查下架、屏蔽和分级。
       drawParams(range) {
         const p = baseParams();
-        if (GENRES.includes(range.genre)) p.set("genre", range.genre);
-        mergeList(p, "blocked", range.exclude.filter((t) => !GENRES.includes(t)));
-        const inc = range.include;
-        const lanes = !inc.length ? [null] : range.matchAll ? [inc[0]] : inc.slice(0, 6);
-        const narrow =
-          (range.genre && !GENRES.includes(range.genre)) ||
-          (range.matchAll && inc.length > 1) ||
-          range.exclude.some((t) => GENRES.includes(t)) ||
-          inc.some((t) => GENRES.includes(t) && range.genre && t !== range.genre);
-        const keep = (c) =>
-          c.review_status === "approved" &&
-          (!range.genre || c.g === range.genre) &&
-          !range.exclude.some((t) => hasTag(c, t)) &&
-          (!inc.length || inc[range.matchAll ? "every" : "some"]((t) => hasTag(c, t)));
-        const lane = (t) => {
-          const q = new URLSearchParams(p);
-          if (t && GENRES.includes(t)) {
-            if (!range.genre) q.set("genre", t);
-          } else if (t) q.set("tag", t);
-          return q;
-        };
-        return { lanes: lanes.map(lane), keep, narrow, multi: lanes.length > 1 };
+        p.set("sort", "draw");
+        if (range.genre) p.set("genre", range.genre);
+        mergeList(p, "blocked", range.exclude);
+        if (range.include.length) p.set("draw_tags", JSON.stringify(range.include));
+        if (range.matchAll) p.set("draw_all", "1");
+        return p;
       },
-      async drawFetch(range, count) {
-        const plan = this.drawParams(range);
-        const lists = await Promise.all(
-          plan.lanes.map((q) => {
-            q.set("sort", "random");
-            q.set("seed", String(newSeed()));
-            for (const [k, value] of Object.entries(this.recSnapshot)) q.set(k, value);
-            q.set("limit", String(plan.narrow ? 60 : Math.max(12, count + 2)));
-            return SquareAPI.page("/api/cards?" + q).then((r) => r.items);
-          }),
-        );
-        const seen = new Set();
-        const out = [];
-        for (const list of lists)
-          for (const c of this.adopt(list))
-            if (!seen.has(c.id) && plan.keep(c)) {
-              seen.add(c.id);
-              out.push(c);
-            }
-        return out;
+      async drawPool(range, signal) {
+        const p = this.drawParams(range);
+        p.set("ids_only", "1");
+        const { items } = await SquareAPI.page("/api/cards?" + p, signal);
+        return items;
       },
-      async drawCount(range) {
-        const plan = this.drawParams(range);
-        const totals = await Promise.all(
-          plan.lanes.map((q) => {
-            q.set("sort", "newest");
-            q.set("limit", "1");
-            return SquareAPI.page("/api/cards?" + q).then((r) => r.total);
-          }),
-        );
-        return { n: totals.reduce((a, b) => a + b, 0), approx: plan.narrow || plan.multi };
+      async drawFetch(range, ids, signal) {
+        const p = this.drawParams(range);
+        p.set("draw_ids", JSON.stringify(ids));
+        p.set("limit", String(ids.length));
+        const { items } = await SquareAPI.page("/api/cards?" + p, signal);
+        if (signal.aborted) return [];
+        return this.adopt(items.filter(c => c.review_status === "approved" && ids.includes(c.id)));
       },
       // 首页「随机推荐」：服务端按推荐规则每次挑 12 张。
       async loadRecHome() {
@@ -887,26 +856,20 @@ const remoteMixin = (() => {
       },
       // 全站热门标签和各频道作品数，开页时取一次。
       async loadSiteFacts() {
-        const tags = SquareAPI.api("/api/cards/tags?limit=200")
+        const tags = SquareAPI.api("/api/cards/tags?limit=200&scope=public")
           .then((rows) => {
             if (Array.isArray(rows)) this.siteTags = rows;
           })
           .catch(() => {});
-        const counts = Promise.all(
-          [...GENRES, ""].map((g) => {
-            const p = new URLSearchParams(SquareAPI.rules.params);
-            p.set("sort", "newest");
-            if (g) p.set("genre", g);
-            return SquareAPI.api("/api/cards/counts?" + p)
-              .then((r) => [g, r.reviewed])
-              .catch(() => [g, null]);
-          }),
-        ).then((rows) => {
-          const map = Object.fromEntries(rows);
-          if (rows.some(([, n]) => n == null)) return;
-          const named = GENRES.reduce((n, g) => n + map[g], 0);
-          this.genreCounts = { ...Object.fromEntries(GENRES.map((g) => [g, map[g]])), 其他: Math.max(0, map[""] - named) };
-        });
+        const p = new URLSearchParams(SquareAPI.rules.params);
+        p.set("sort", "newest");
+        p.set("group", "genre");
+        const counts = SquareAPI.api("/api/cards/counts?" + p).then(({ counts }) => {
+          if (!Array.isArray(counts)) return;
+          const map = Object.fromEntries([...GENRES, "其他"].map(g => [g, 0]));
+          for (const { genre, count } of counts) map[GENRES.includes(genre) ? genre : "其他"] += count;
+          this.genreCounts = map;
+        }).catch(() => {});
         await Promise.all([tags, counts]);
       },
     },
@@ -914,6 +877,7 @@ const remoteMixin = (() => {
   mixin.hasTag = hasTag;
   mixin.buildSpec = buildSpec;
   mixin.sortFromLink = key => Object.keys(SERVER_SORTS).find(label => SERVER_SORTS[label] === key);
+  mixin.sortLink = label => SERVER_SORTS[label];
   mixin.genres = GENRES;
   mixin.baseParams = baseParams;
   mixin.mergeList = mergeList;

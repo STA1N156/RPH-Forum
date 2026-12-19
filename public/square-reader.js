@@ -71,6 +71,7 @@ function fetchDetail(id) {
 const SquareReader = {
   props: [
     "user",
+    "admin",
     "card",
     "rows",
     "cards",
@@ -81,6 +82,7 @@ const SquareReader = {
   ],
   emits: [
     "studio",
+    "moderated",
     "credits",
     "seen",
     "dismiss",
@@ -89,6 +91,7 @@ const SquareReader = {
     "more",
     "author",
     "tag",
+    "channel",
     "save",
     "follow",
     "notify",
@@ -106,6 +109,11 @@ const SquareReader = {
     detached: false,
     used: {},
     transferMode: "",
+    action: "",
+    modBusy: false,
+    modError: "",
+    reason: "",
+    heatForm: {},
     sending: false,
     summaryOpen: false,
     settingOpen: false,
@@ -158,6 +166,20 @@ const SquareReader = {
     mine() {
       const owner = this.card.uploader_user_id ?? this.data?.uploader_user_id;
       return !!this.user && owner != null && owner === this.user.id;
+    },
+    moderationActions() {
+      if (this.card.sample || !(this.admin || Number(this.user?.is_moderator) === 1)) return {};
+      const work = this.data || this.card;
+      const actions = {};
+      if (this.admin) {
+        if (work.review_status === "approved" && !work.moderation_state && !work.author_hidden)
+          actions.feature = this.featured ? "取消精选" : "添加精选";
+        actions.heat = "调整热度";
+      }
+      if (!this.mine && ["approved", "unreviewed"].includes(work.review_status) && !work.moderation_state)
+        actions.hold = "下架";
+      actions.delete = "删卡";
+      return actions;
     },
     strip() {
       const first = Math.max(
@@ -226,6 +248,15 @@ const SquareReader = {
     },
   },
   watch: {
+    transferMode(mode) {
+      this.$nextTick(() => {
+        if (mode) this.$refs.transferPanel?.focus({ preventScroll: true });
+        else {
+          this.transferTrigger?.focus({ preventScroll: true });
+          this.transferTrigger = null;
+        }
+      });
+    },
     sections() {
       this.$nextTick(() => {
         this.watchSections();
@@ -272,6 +303,63 @@ const SquareReader = {
     this.disposed = true;
   },
   methods: {
+    async openAction(action) {
+      if (!this.moderationActions[action] || this.action || !this.data || this.pending || this.failed) return;
+      this.action = action;
+      this.modError = this.reason = "";
+      this.heatForm = {
+        views_count: this.metrics.views_count ?? 0,
+        comment_heat_count: this.metrics.comment_heat_count ?? this.metrics.comment_count ?? 0,
+        downloads_count: this.metrics.downloads_count ?? 0,
+      };
+      await this.$nextTick();
+      this.$refs.modDialog?.showModal();
+    },
+    async confirmAction() {
+      const action = this.action;
+      if (!this.moderationActions[action] || this.modBusy || !this.data || this.disposed) return;
+      const reason = this.reason.trim();
+      if (action === "hold" && (!reason || Array.from(reason).length > 500)) {
+        this.modError = "请填写下架原因，最多 500 字";
+        return;
+      }
+      if (action === "heat" && Object.values(this.heatForm).some(n => !Number.isSafeInteger(n) || n < 0)) {
+        this.modError = "请填写非负整数";
+        return;
+      }
+      this.modError = "";
+      this.modBusy = true;
+      const id = this.card.id;
+      const path = "/api/cards/" + encodeURIComponent(id);
+      const request = this.admin ? SquareAPI.adminApi : SquareAPI.api;
+      try {
+        let message;
+        if (action === "feature") {
+          const result = await request(path + "/feature", {}, "PUT");
+          for (const item of [this.card, this.data, this.metrics]) {
+            item.is_featured = result.is_featured;
+            item.featured = isFeaturedCard(item);
+          }
+          message = this.featured ? "已添加精选" : "已取消精选";
+        } else if (action === "heat") {
+          this.syncMetrics(await request(path + "/heat", this.heatForm, "PUT"));
+          message = "热度已更新";
+        } else if (action === "hold") {
+          await request("/api/moderation/cards/" + encodeURIComponent(id) + "/hold", { action, reason }, "PUT");
+          message = "已下架并通知作者，可在审核队列的下架记录中复核";
+        } else if (action === "delete") {
+          await request(path, undefined, "DELETE");
+          message = "角色卡已删除";
+        }
+        this.$refs.modDialog?.close();
+        this.$emit("moderated", action, id);
+        this.$emit("notify", message);
+      } catch (error) {
+        this.modError = error.message || "操作失败，请稍后重试";
+      } finally {
+        this.modBusy = false;
+      }
+    },
     coverAt(src, width) { return coverAt(src, width); },
     date(v) {
       return v
@@ -307,7 +395,7 @@ const SquareReader = {
       const card = this.data || this.card;
       if (card.review_status === "unreviewed") return "free";
       // 审核员下载不扣次数（服务端同样排除审核员），次数为 0 也照常下载。
-      if (this.user?.is_moderator) return "mod";
+      if (this.admin || this.user?.is_moderator) return "mod";
       if (this.user && (card.uploader_user_id ?? this.card.uploader_user_id) === this.user.id) return "own";
       if (this.data?.already_downloaded || this.card.already_downloaded) return "again";
       return "paid";
@@ -320,33 +408,37 @@ const SquareReader = {
         for (const key of readerCountKeys) {
           if (!Number.isFinite(fields[key]) || fields[key] === item[key]) continue;
           item[key] = fields[key];
-          delete item.heat_score;
+          if (key !== "comment_count") delete item.heat_score;
         }
         if (Number.isFinite(fields.heat_score)) item.heat_score = fields.heat_score;
       }
     },
     syncComments(total) {
-      this.syncMetrics({ comment_count: total, comment_heat_count: total });
+      this.syncMetrics({ comment_count: total });
     },
-    async transfer(mode) {
-      // 访客先在这里说清楚要登录，再确认才去工作台登录页。
-      if (!this.user) {
-        if (this.transferMode !== "login") this.transferMode = "login";
-        else this.$emit("studio", "login");
+    // 底栏只打开提示。连点或改点另一个入口都不能代替弹窗中的确认。
+    transfer(mode, trigger) {
+      if (this.transferMode || this.sending) return;
+      this.transferTrigger = trigger;
+      if (!this.user && !this.admin) this.transferMode = "login";
+      else if (this.card.sample) this.transferMode = "sample";
+      else if (this.transferCost() === "paid" && (this.user.download_credits ?? 0) <= 0)
+        this.transferMode = "empty";
+      else this.transferMode = mode;
+    },
+    async confirmTransfer() {
+      if (this.sending || this.disposed) return;
+      const mode = this.transferMode;
+      if (mode === "login") {
+        this.transferMode = "";
+        this.$emit("studio", "login");
         return;
       }
-      if (this.transferMode === "empty" || this.transferMode === "sample") return (this.transferMode = "");
-      // 本机预览里从线上抓来做样子的卡只有介绍没有文件，按钮照常显示，点了说明一下。
-      if (this.card.sample) return (this.transferMode = "sample");
-      if (!this.transferMode) {
-        this.transferMode =
-          this.transferCost() === "paid" && (this.user.download_credits ?? 0) <= 0 ? "empty" : mode;
-        return;
-      }
-      if (this.sending) return;
+      if (mode !== "download" && mode !== "import") return;
+      if (!this.user && !this.admin) return (this.transferMode = "login");
       this.sending = true;
       let empty = false;
-      const importing = this.transferMode === "import";
+      const importing = mode === "import";
       try {
         // 记账成功就允许免扣重试，即使最后一次额度用完后文件读取或导入失败。
         const receipt = await SquareAPI.transfer(this.card, importing, (r) => {
@@ -354,7 +446,7 @@ const SquareReader = {
           this.card.already_downloaded = true;
           if (this.data) this.data.already_downloaded = true;
           this.syncMetrics(r);
-        });
+        }, this.admin);
         this.$emit(
           "notify",
           importing
@@ -548,8 +640,8 @@ const SquareReader = {
       <button v-if="(card.uploader_user_id||data?.uploader_user_id)&&!(user&&user.id===(card.uploader_user_id||data?.uploader_user_id))" class="rd-follow" :title="user?'关注作者':'本机关注'" :class="{chosen:following}" @click="$emit('follow',card.uploader_user_id||data?.uploader_user_id)">
         <ico :n="following?'Check':'Plus'"/>{{following?'已关注':'关注'}}
       </button>
-      <button v-if="mine&&!card.sample" class="rd-edit" title="编辑作品或更新文件" @click="$emit('studio','card',card.id,'edit')"><ico n="PenLine"/><span>编辑作品</span></button>
-      <button v-else-if="user?.is_moderator&&!card.sample" class="rd-edit" title="在工作台审核作品" aria-label="在工作台审核作品" @click="$emit('studio','card',card.id)"><ico n="ShieldCheck"/><span>审核作品</span></button>
+      <button v-if="(admin||(mine&&!user?.is_moderator))&&!card.sample" class="rd-edit" title="编辑作品或更新文件" aria-label="编辑作品" @click="$emit('studio','card',card.id,'edit')"><ico n="PenLine"/><span>编辑作品</span></button>
+      <button v-else-if="user?.is_moderator&&!card.sample" class="rd-edit" :title="mine?'管理自己的作品':'在工作台审核作品'" :aria-label="mine?'管理自己的作品':'在工作台审核作品'" @click="$emit('studio','card',card.id,'review')"><ico n="ShieldCheck"/><span>{{mine?'管理作品':'审核作品'}}</span></button>
       <button class="rd-icon rd-copy" aria-label="复制作品链接" title="复制作品链接" @click="copy"><ico n="Link2"/></button>
       <button class="rd-icon rd-close" :class="{nested:depth}" aria-label="关闭作品详情" title="关闭作品详情" @click="$emit('dismiss')"><ico n="X"/></button>
     </div>
@@ -576,14 +668,20 @@ const SquareReader = {
           <h2 id="panel-title">{{card.name}}</h2>
           <div class="rd-metrics">
             <time>{{dateLabel}}</time>
-            <span v-for="[icon,label,n] in visibleStats" :key="icon" :title="label+' '+n" :aria-label="label+' '+n"><ico :n="icon"/>{{metricLabel(n)}}</span>
+            <span v-for="[icon,label,n] in visibleStats" :key="icon" :class="{'wx-heat':icon==='Flame'}" :title="label+' '+n" :aria-label="label+' '+n"><ico :n="icon"/>{{metricLabel(n)}}</span>
           </div>
           <div v-if="card.labels.length || featured" class="rd-keywords">
             <span v-if="featured" class="wx-featured">精选</span>
-            <button v-for="tag in (expanded?card.labels:card.labels.slice(0,4))" @click="$emit('tag',tag)">{{tag}}</button>
+            <button v-for="tag in (expanded?card.labels:card.labels.slice(0,4))" @click="$emit(tag===card.g?'channel':'tag',tag)">{{tag}}</button>
             <button v-if="card.labels.length>4" class="rd-expand" @click="expanded=!expanded" :aria-expanded="expanded">{{expanded?'收起':'+'+(card.labels.length-4)}}<ico :n="expanded?'ChevronUp':'ChevronDown'"/></button>
           </div>
         </div>
+      </div>
+      <div v-if="moderationActions.delete" class="rd-moderation" role="group" aria-label="作品管理">
+        <strong><ico n="ShieldCheck"/>{{ admin ? '管理员' : '审核员' }}</strong>
+        <button v-for="(label,key) in moderationActions" :key="key" type="button"
+          :class="{'rd-danger':key==='delete'}" :disabled="!data || pending || failed || !!action"
+          @click="openAction(key)">{{label}}</button>
       </div>
       <div class="rd-tabs" role="navigation" aria-label="详情目录" ref="tabs">
         <button v-for="name in sections" :aria-current="name===view?'true':null" @click="select(name)">
@@ -638,7 +736,7 @@ const SquareReader = {
         </section>
         <section class="rd-sec rd-talk-sec" data-sec="评论" aria-label="评论">
           <h3>评论<small v-if="metrics.comment_count">{{metrics.comment_count}} 条</small></h3>
-          <square-discussion v-if="used['评论']" :card="card" :user="user" @studio="(a)=>$emit('studio',a)" @author="c=>$emit('author',c)" @notify="s=>$emit('notify',s)" @credits="n=>$emit('credits',n)" @total="syncComments"></square-discussion>
+          <square-discussion v-if="used['评论']" :card="card" :user="user" :admin="admin" @studio="(a)=>$emit('studio',a)" @author="c=>$emit('author',c)" @notify="s=>$emit('notify',s)" @credits="n=>$emit('credits',n)" @total="syncComments" @metrics="syncMetrics"></square-discussion>
           <div v-else class="rd-slot" role="status">评论马上就来…</div>
         </section>
         <p class="rd-status" v-if="pending&&data" role="status">正在读取作品详情…</p>
@@ -657,21 +755,51 @@ const SquareReader = {
     <div class="rd-bottom">
       <button class="rd-save" :title="user?'账号收藏':'本机收藏'" :class="{chosen:saved}" @click="$emit('save',card)"><ico :n="saved?'BookmarkCheck':'Bookmark'"/><span>{{saved?'已收藏':'收藏'}}</span></button>
       <template v-if="host.origin!==null">
-        <button @click="transfer('download')" class="wx-download rd-quiet" title="下载 PNG" aria-label="下载 PNG"><ico n="Download"/></button>
-        <button class="wx-import rd-get" @click="transfer('import')"><ico n="Import"/>导入 RP-Hub</button>
+        <button @click="transfer('download',$event.currentTarget)" :disabled="!!transferMode" class="wx-download rd-quiet" title="下载 PNG" aria-label="下载 PNG"><ico n="Download"/></button>
+        <button class="wx-import rd-get" @click="transfer('import',$event.currentTarget)" :disabled="!!transferMode"><ico n="Import"/>导入 RP-Hub</button>
       </template>
-      <button v-else @click="transfer('download')" class="wx-download rd-get"><ico n="Download"/>下载角色卡</button>
-      <div class="wx-transfer" v-if="transferMode" role="alertdialog" aria-label="确认获取角色卡">
+      <button v-else @click="transfer('download',$event.currentTarget)" :disabled="!!transferMode" class="wx-download rd-get"><ico n="Download"/>下载角色卡</button>
+      <div class="wx-transfer" v-if="transferMode" ref="transferPanel" tabindex="-1" role="alertdialog" aria-label="确认获取角色卡">
         <b>{{transferMode==='login'?'登录后下载':transferMode==='empty'?'下载次数不足':transferMode==='sample'?'预览里没有这张卡的文件':transferMode==='download'?'下载角色卡':'导入 RP-Hub'}}</b>
         <p>{{card.name}}</p>
         <small v-if="transferMode==='login'">下载和导入都要先登录。注册送 2 次下载机会；登录后每条 5 字以上的评论可换 2 次，每天最多 3 次。</small>
         <small v-else-if="transferMode==='sample'">本机预览为了好看，放了一些线上作品的介绍，但没有它们的卡片文件。正式站上同一个按钮会直接下载或导入。想试完整流程，可以用「我的空间 → 体验互动开场与导入」里的演示卡。</small>
         <small v-else-if="transferMode==='empty'">你的下载次数用完了。在已过审作品下发评论（5 字以上）每条可得 2 次，每天最多 3 次；作品过审另得 3 次。</small>
         <small v-else>{{({free:'无收益区作品，下载不消耗次数',own:'这是你自己的作品，不消耗次数',mod:'审核员下载不消耗次数',again:'已获取过，重复下载不扣次数',paid:'首次获取会消耗 1 次下载次数，你现在还有 '+(user?.download_credits??0)+' 次'})[transferCost()]}}</small>
-        <div><button @click="transferMode=''" :disabled="sending">{{transferMode==='empty'||transferMode==='sample'?'知道了':'取消'}}</button><button v-if="transferMode==='sample'" class="primary" @click="transferMode='';$emit('example')">去试演示卡</button><button v-else-if="transferMode!=='empty'" class="primary" @click="transfer(transferMode)" :disabled="sending">{{sending?'处理中…':transferMode==='login'?'去登录':'确认'}}</button><button v-else class="primary" @click="transferMode='';select('评论')">去评论</button></div>
+        <div>
+          <button @click="transferMode=''" :disabled="sending">{{transferMode==='empty'||transferMode==='sample'?'知道了':'取消'}}</button>
+          <button v-if="transferMode==='sample'" class="primary" @click="transferMode='';$emit('example')">去试演示卡</button>
+          <button v-else-if="transferMode!=='empty'" class="primary" @click="confirmTransfer" :disabled="sending">{{sending?'处理中…':transferMode==='login'?'去登录':'确认'}}</button>
+          <button v-else class="primary" @click="transferMode='';select('评论')">去评论</button>
+        </div>
       </div>
     </div>
   </div>
+  <dialog v-if="action" ref="modDialog" class="rd-confirm" aria-labelledby="rd-confirm-title"
+    @keydown.stop @click.stop @cancel="modBusy && $event.preventDefault()" @close="action=''">
+    <form @submit.prevent="confirmAction">
+      <h3 id="rd-confirm-title">{{moderationActions[action] || '权限已变更'}}</h3>
+      <p>「{{card.name}}」</p>
+      <template v-if="action==='hold'">
+        <label>下架原因，作者会收到通知
+          <textarea v-model="reason" autofocus required rows="4" placeholder="请写明需要修改的地方，最多 500 字"></textarea>
+        </label>
+      </template>
+      <template v-else-if="action==='heat'">
+        <label v-for="(label,key) in {views_count:'浏览量',comment_heat_count:'计入热度的评论数',downloads_count:'下载量'}" :key="key">
+          {{label}}<input v-model.number="heatForm[key]" type="number" inputmode="numeric" required min="0" step="1">
+        </label>
+        <small>调整计数只影响热度，实际评论条数不变。</small>
+      </template>
+      <p v-else-if="action==='delete'" class="rd-danger">删除整张卡及其关联数据，无法恢复。需要作者修改时，请用下架。</p>
+      <p v-else-if="action==='feature'">{{featured?'取消后，这部作品将退出精选。':'确认将这部作品加入广场精选？'}}</p>
+      <p v-if="modError" role="alert" class="rd-danger">{{modError}}</p>
+      <footer>
+        <button type="button" :autofocus="action!=='hold'" :disabled="modBusy" @click="$refs.modDialog.close()">取消</button>
+        <button type="submit" class="primary" :class="{'rd-destructive':action==='delete'}" :disabled="modBusy || !moderationActions[action]">{{modBusy?'处理中…':action==='delete'?'确认删除':action==='heat'?'保存热度':action==='hold'?'下架并通知作者':moderationActions[action]}}</button>
+      </footer>
+    </form>
+  </dialog>
   <div v-if="zoom" class="rd-zoom" role="group" aria-label="封面大图">
     <button @click="large=!large" :class="{large}" aria-label="切换缩放"><img :src="card.cover" :alt="card.name"></button>
     <button ref="exitZoom" class="rd-icon" title="关闭大图" aria-label="关闭大图" @click="unzoom"><ico n="X"/></button>

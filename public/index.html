@@ -27,7 +27,7 @@
     <script defer src="/square-collections.js?v=8"></script>
     <script defer src="/square-hub.js?v=20261219.1"></script>
     <script defer src="/discovery-history.js?v=20261219"></script>
-    <script defer src="/square-remote.js?v=20261219.2"></script>
+    <script defer src="/square-remote.js?v=20261219.3"></script>
     <script defer src="/square-notice.js?v=20261219.2"></script>
     <link rel="stylesheet" href="/square-frame.css?v=7">
     <link rel="stylesheet" href="/square-hub.css?v=20261219.1">
@@ -80,8 +80,8 @@
               </button>
             </section>
           </nav>
-          <button class="wx-account" @click="open('我的空间')" :title="user?.username||'登录与工作台'">
-              <i><b v-if="user" aria-hidden="true">{{Array.from(user.username||'我')[0]}}</b><ico v-else n="UserRound"></ico></i><span>{{user?.username||'登录 / 注册'}}<small>{{user?(roleName?roleName+' · 我的空间':'我的空间'):'访问工作台'}}</small></span>
+          <button class="wx-account" @click="open('我的空间')" :title="user?.username||(admin?'管理员':'登录与工作台')">
+              <i><b v-if="user" aria-hidden="true">{{Array.from(user.username||'我')[0]}}</b><ico v-else :n="admin?'ShieldCheck':'UserRound'"></ico></i><span>{{user?.username||(admin?'管理员':'登录 / 注册')}}<small>{{user?(roleName?roleName+' · 我的空间':'我的空间'):admin?'审核与管理':'访问工作台'}}</small></span>
               <ico n="ChevronRight"></ico>
           </button>
           <footer>
@@ -196,7 +196,7 @@
             随机抽卡
           </button>
         </header>
-        <main ref="main" @scroll.passive="scroll();mateScroll()" :inert="drawer">
+        <main ref="main" @scroll.passive="scroll" :inert="drawer">
           <div class="wrap" :class="{landing:home}">
             <section
               v-if="home&&p.banner"
@@ -209,10 +209,10 @@
             >
               <div v-for="(b,i) in heroSlides" :key="b.id" class="hero-slide" :class="[b.id,{now:i===slide}]" :aria-hidden="i!==slide" :inert="i!==slide">
                 <template v-if="b.id==='xiaor'">
-                  <img class="hero-bg" src="/mascot/r3/welcome-bg.webp?v=1" alt="" />
-                  <img class="hero-fg" src="/mascot/r3/hi.webp?v=1" alt="" />
+                  <img class="hero-bg" src="/mascot/r3/welcome-bg.webp?v=1" fetchpriority="low" alt="" />
+                  <img class="hero-fg" src="/mascot/r3/hi.webp?v=1" fetchpriority="low" alt="" />
                 </template>
-                <img v-else :src="b.art" alt="" :fetchpriority="i===0?'high':null" />
+                <img v-else :src="b.art" alt="" :fetchpriority="i===0?'high':'low'" />
                 <div class="heroText">
                   <span>
                     <ico :n="b.icon"></ico>
@@ -277,8 +277,8 @@
                       <ico :n="shortcuts[k]"></ico>
                       {{sectionNames[k]}}
                     </h2>
-                    <small class="wx-batch">第 {{batchNo(k)}}/{{batchCount(k)}} 批</small>
-                    <button @click="rotateShelf(k)" :aria-label="sectionNames[k]+'换一批'" :title="batchNo(k)<batchCount(k)?'按时间往前翻一批':'回到最新的一批'">
+                    <small v-if="!pendingShelves.includes(k)" class="wx-batch">第 {{batchNo(k)}}/{{batchCount(k)}} 批</small>
+                    <button :disabled="pendingShelves.includes(k)" @click="rotateShelf(k)" :aria-label="sectionNames[k]+'换一批'" :title="batchNo(k)<batchCount(k)?'按时间往前翻一批':'回到最新的一批'">
                       <ico n="RefreshCw"></ico>
                       换一批
                     </button>
@@ -287,7 +287,8 @@
                       <ico n="ChevronRight"></ico>
                     </button>
                   </div>
-                  <p v-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelf===k">{{retryingShelf===k?'正在重试…':'重试'}}</button></p>
+                  <p v-if="pendingShelves.includes(k)" class="wx-rec-note" role="status">正在加载…</p>
+                  <p v-else-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelf===k">{{retryingShelf===k?'正在重试…':'重试'}}</button></p>
                   <div v-if="k==='newest'" class="arrival-grid" :style="{'--slots':newCount}">
                     <div v-for="c in highlights[k]" :key="c.id" class="arrival" :data-id="c.id">
                       <button class="front-link" @click="readGroup(c,highlights[k],k)" :title="c.name">
@@ -355,7 +356,8 @@
                         <small>{{chartWindows[k]}}</small>
                       </div>
                       <div class="rank-body wx-rank-even" :class="{bare:!p.images}">
-                        <p v-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelf===k">{{retryingShelf===k?'正在重试…':'重试'}}</button></p>
+                        <p v-if="pendingShelves.includes(k)" class="wx-rec-note" role="status">正在加载…</p>
+                        <p v-else-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelf===k">{{retryingShelf===k?'正在重试…':'重试'}}</button></p>
                         <div class="rank-list">
                           <button
                             class="board-entry"
@@ -413,8 +415,8 @@
                       <ico n="Gem"></ico>
                       精选
                     </h2>
-                    <small class="wx-batch">第 {{batchNo('featured')}}/{{batchCount('featured')}} 批</small>
-                    <button @click="rotateShelf('featured')" :title="batchNo('featured')<batchCount('featured')?'按精选顺序看下一批':'回到第一批'">
+                    <small v-if="!pendingShelves.includes('featured')" class="wx-batch">第 {{batchNo('featured')}}/{{batchCount('featured')}} 批</small>
+                    <button :disabled="pendingShelves.includes('featured')" @click="rotateShelf('featured')" :title="batchNo('featured')<batchCount('featured')?'按精选顺序看下一批':'回到第一批'">
                       <ico n="RefreshCw"></ico>
                       换一批
                     </button>
@@ -423,7 +425,8 @@
                       <ico n="ChevronRight"></ico>
                     </button>
                   </div>
-                  <p v-if="failedShelves.includes('featured')&&!ordered['featured'].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf('featured')" :disabled="retryingShelf==='featured'">{{retryingShelf==='featured'?'正在重试…':'重试'}}</button></p>
+                  <p v-if="pendingShelves.includes('featured')" class="wx-rec-note" role="status">正在加载…</p>
+                  <p v-else-if="failedShelves.includes('featured')&&!ordered['featured'].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf('featured')" :disabled="retryingShelf==='featured'">{{retryingShelf==='featured'?'正在重试…':'重试'}}</button></p>
                   <div class="picks">
                     <button
                       v-for="c in highlights.featured"
@@ -449,7 +452,7 @@
                 </div>
               </template>
             </div>
-            <square-draw v-else-if="tab==='抽卡'" :cards="cards" :images="p.images" :fetch-draw="drawFetch" :count-draw="drawCount" :site-tags="popularTags" @read="readGroup"></square-draw>
+            <square-draw v-else-if="tab==='抽卡'" :cards="cards" :images="p.images" :fetch-draw="drawFetch" :load-pool="drawPool" :viewer="user?.id" :site-tags="popularTags" @read="readGroup"></square-draw>
             <section class="ev" v-else-if="tab==='赛事'" aria-label="赛事">
               <div class="ev-hero" @mouseenter="heroHold=true" @mouseleave="heroHold=false">
                 <div v-for="(e,i) in events" :key="e.id" class="ev-slide" :class="{now:i===evSlide}" :aria-hidden="i!==evSlide">
@@ -519,7 +522,8 @@
               <p class="board-info">
                 {{({daily:'近 24 小时',weekly:'近 7 天',monthly:'近 30 天'})[ranking]}}的读者互动：浏览 1 分、评论 2 分、下载 2.5 分，新收藏每人 6 分 · 前 {{boardRows.length}} 名
               </p>
-              <p v-if="failedShelves.includes(ranking)&&!boardRows.length" class="wx-rec-note wx-shelf-fail">这份榜单暂时没取到<button @click="retryShelf(ranking)" :disabled="retryingShelf===ranking">{{retryingShelf===ranking?'正在重试…':'重试'}}</button></p>
+              <p v-if="pendingShelves.includes(ranking)" class="wx-rec-note" role="status">正在加载…</p>
+              <p v-else-if="failedShelves.includes(ranking)&&!boardRows.length" class="wx-rec-note wx-shelf-fail">这份榜单暂时没取到<button @click="retryShelf(ranking)" :disabled="retryingShelf===ranking">{{retryingShelf===ranking?'正在重试…':'重试'}}</button></p>
               <button class="board-entry" v-for="(c,i) in boardRows" @click="readGroup(c,boardRows,ranking)" :data-id="c.id" :class="{podium:i<3}">
                 <em>{{i+1}}</em>
                 <img v-if="p.images" decoding="async" :src="coverAt(c.cover,240)" loading="lazy" alt="" />
@@ -688,7 +692,6 @@
               <p v-else-if="remoteSpec&&remote.error&&!results.length" class="wx-remote-note">{{remote.error}}<button @click="remoteRetry">重试</button></p>
               <p v-else-if="remoteSpec&&!results.length&&!remote.done&&!remote.paused" class="wx-remote-note">正在加载作品…</p>
               <div class="empty" v-else-if="!results.length">
-                <img class="xr-empty" :src="mateSrc('confused')" alt="" width="132" height="236">
                 <h3>
                   {{remote.paused?'前面几页没有符合条件的作品':zone==='unreviewed'?'无收益区还没有作品':writer&&!chips.some(([k])=>k!=='writer')?'暂无可显示的角色卡':chips.length?'没有符合条件的作品':tab==='收藏'?'还没有收藏的作品':tab==='足迹'?'还没有浏览记录':tab==='关注'?'关注作者后，在这里看作品更新':'暂时没有作品'}}
                 </h3>
@@ -734,7 +737,7 @@
                       </div>
                       <button class="excerpt" v-if="p.summary||!p.images" @click="detail(c)">{{c.text}}</button>
                       <div class="labels">
-                        <button v-for="tag in c.labels.slice(0,3)" @click="pick(tag)">{{tag}}</button>
+                        <button v-for="tag in c.labels.slice(0,3)" @click="tag===c.g ? channel(tag) : pick(tag)">{{tag}}</button>
                       </div>
                       <square-stats :card="c"></square-stats>
                     </div>
@@ -760,10 +763,6 @@
             </template>
           </div>
         </main>
-        <div class="xr-corner" v-if="width>820&&p.mate&&ready" :class="{duck:mateDuck,talking:!!mate.line,asleep:mate.mood==='sleep'}">
-          <transition name="xr-bubble"><p v-if="mate.line" class="xr-bubble" role="status">{{mate.line}}</p></transition>
-          <button class="xr-corner-body" type="button" @click="matePoke" aria-label="小R：点一下听她说句话"><img :src="mateSrc(mate.mood)" alt="" /></button>
-        </div>
         <div class="float" v-if="scrolled&&!drawer">
           <button v-if="catalogPage&&pages>1" @click="open('跳转到指定页')" title="跳转页码">{{page}} / {{pages}}</button>
           <button @click="main.scrollTo({top:0,behavior:'smooth'})" aria-label="回到顶部">
@@ -791,7 +790,8 @@
             :card="item"
             :rows="sequence.map(id=>byId.get(id)).filter(Boolean)"
             :cards="cards"
-            :prefs="readerPrefs" :user="user" @studio="studio" @seen="acknowledge"
+            :prefs="readerPrefs" :user="user" :admin="admin" @studio="studio" @seen="acknowledge"
+            @moderated="afterModeration"
             :source="sectionNames[origin]||origin||writer?.user||genre||tab"
             :restore="readerMark"
             :depth="depth"
@@ -801,6 +801,7 @@
             @more="openRelated"
             @author="author"
             @tag="pick"
+            @channel="channel"
             @follow="follow"
             @save="save"
             @notify="notify"
@@ -820,14 +821,14 @@
             </div>
             <div v-if="modal==='我的空间'" class="hub-panel">
                 <div class="hub-identity"><ico n="UserRound"></ico>
-                  <div><b>{{user?.username||'访客'}}<i v-if="roleName" class="wx-role" :class="role">{{roleName}}</i></b><small>{{user?'下载次数 '+user.download_credits:'登录后可同步收藏和关注'}}</small></div>
+                  <div><b>{{user?.username||(admin?'管理账号':'访客')}}<i v-if="roleName" class="wx-role" :class="role">{{roleName}}</i></b><small>{{user?'下载次数 '+user.download_credits:admin?'已进入管理员模式':'登录后可同步收藏和关注'}}</small></div>
                   <button class="primary" @click="studio(user?'settings':'login')">{{user?'设置':'登录'}}</button>
                   <button v-if="!user" @click="studio('register')">注册</button>
                 </div>
                 <button v-if="role==='player'&&!canViewEarnings" class="wx-become" @click="studio('upload')"><ico n="CloudUpload"></ico><span><b>投稿第一张卡</b><small>发布以后你就是作者，有自己的作者主页，别人可以关注、打赏你</small></span><ico n="ChevronRight"></ico></button>
                 <button v-if="user&&myWorksError" class="wx-become" @click="loadMyWorks"><ico n="RefreshCw"></ico><span>身份加载失败，点击重试</span></button>
                 <div class="hub-links"><button v-for="[k,icon,label] in hubEntries" @click="hubEntry(k)"><ico :n="icon"></ico>{{label}}<b v-if="k==='messages'&&inbox.unread" class="wx-dot">{{inbox.unread}}</b><b v-if="k==='reviews'&&reviewTotal" class="wx-dot">待审 {{reviewTotal}}</b></button></div>
-                <button class="xr-guide" @click="startGuide('welcome')"><img src="/mascot/r3/face.webp?v=1" alt="" width="44" height="44"><span><b>跟小R逛一圈</b><small>12 步，想从哪儿看都行</small></span><ico n="ChevronRight"></ico></button>
+                <button class="xr-guide" @click="startGuide('welcome')"><ico n="Compass"></ico><span><b>跟小R逛一圈</b><small>12 步，想从哪儿看都行</small></span><ico n="ChevronRight"></ico></button>
                 <div class="xr-guide-list" role="group" aria-label="从某一章开始">
                   <button v-for="g in guideList" :key="g.id" @click="startGuide(g.id)" :title="'从「'+g.label+'」开始'"><ico n="Play"></ico>{{g.label}}</button>
                 </div>
@@ -847,7 +848,7 @@
               <p class="xr-about-thanks">没有大家写的卡，就没有这座广场。</p>
               <button class="primary" @click="startGuide('welcome')"><ico n="Play"></ico>跟小R逛一圈</button>
             </div>
-            <div class="hub-panel xr-lost-panel" v-if="modal==='作品打不开'"><img class="xr-lost" src="/mascot/r4/confused.webp?v=1" alt="" width="120" height="219" /><p><b>这部作品现在打不开</b>可能已经下架，也可能是 R18 作品，需要登录后查看。</p><div class="wx-lost-actions"><button v-if="!user" class="primary" @click="studio('login')">登录</button><button @click="panel.close()">回到广场</button></div></div>
+            <div class="hub-panel xr-lost-panel" v-if="modal==='作品打不开'"><p><b>这部作品现在打不开</b>可能已经下架，也可能是 R18 作品，需要登录后查看。</p><div class="wx-lost-actions"><button v-if="!user" class="primary" @click="studio('login')">登录</button><button @click="panel.close()">回到广场</button></div></div>
             <div v-if="modal==='推荐规则'" class="wx-rules">
               <div v-if="rulesHtml" v-html="rulesHtml"></div>
               <p v-else class="wx-inbox-empty">正在读取…</p>
@@ -874,7 +875,7 @@
               </ul>
               <button class="wx-inbox-more" @click="studio('messages')">在工作台查看全部消息<ico n="ChevronRight"></ico></button>
             </div>
-            <div class="hub-panel xr-lost-panel" v-if="modal==='作品未收录'"><img class="xr-lost" src="/mascot/r4/confused.webp?v=1" alt="" width="120" height="219" /><p><b>小R 也没找到这张卡</b>本机预览只收录了一部分作品，这张不在里面。正式站上，同一个链接会直接打开它。</p><button class="primary" @click="panel.close();go('广场')">回广场逛逛</button></div>
+            <div class="hub-panel xr-lost-panel" v-if="modal==='作品未收录'"><p><b>本机预览未收录这张卡</b>在正式站打开同一个链接即可查看。</p><button class="primary" @click="panel.close();go('广场')">回广场逛逛</button></div>
             <template v-if="modal==='显示设置'">
               <section class="wx-preferences" aria-label="浏览偏好">
                 <h4>浏览布局</h4>
@@ -918,7 +919,7 @@
                   <div v-if="opts.id!=='mode'&&opts.id!==(width<=700?'cols':'phone')" class="wx-tool-row">
                     <span>
                       <ico
-                        :n="({cols:'Monitor',phone:'Smartphone',size:'Type',summary:'BookOpen',images:'Image',banner:'RectangleHorizontal',flow:'Rows3',light:'Palette',mate:'MessageCircle'})[opts.id]"
+                        :n="({cols:'Monitor',phone:'Smartphone',size:'Type',summary:'BookOpen',images:'Image',banner:'RectangleHorizontal',flow:'Rows3',light:'Palette'})[opts.id]"
                       ></ico>
                       {{label}}
                     </span>
@@ -1116,7 +1117,6 @@
         <transition name="wx-fadeout"><div class="toast" v-if="message&&!modal" role="status">{{message}}</div></transition>
         <transition name="xr-toast">
           <aside v-if="home&&resumeCard&&resumeOffer" class="xr-toast" role="status" aria-label="继续浏览">
-            <img src="/mascot/r3/face.webp?v=1" alt="" width="52" height="52" />
             <div class="xr-toast-copy"><b>要接着上次的位置看吗？</b><small>上次看到《{{resumeCard.name}}》</small></div>
             <div class="xr-toast-actions">
               <button @click="resumeOffer=false">暂时不用</button>

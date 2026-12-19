@@ -42,6 +42,7 @@ const sectionsMixin = {
     editions: { newest: 0, releases: 0, featured: 0 },
     // 首页哪几栏没取到（接口出错），这些栏显示重试，不影响别的栏。
     failedShelves: [],
+    pendingShelves: Object.keys(sectionNames),
     retryingShelf: "",
     mobileChart: "daily",
     // The window each chart counts, shown under its name on the home page.
@@ -147,6 +148,9 @@ const sectionsMixin = {
       this.retryingShelf = k;
       try {
         const rows = await SquareAPI.reloadShelf(k);
+        for (const card of this.cards) {
+          if (card.feedRanks) delete card.feedRanks[k];
+        }
         for (const { card, rank } of rows) {
           const old = this.byId.get(card.id);
           if (old) old.feedRanks = { ...(old.feedRanks || {}), [k]: rank };

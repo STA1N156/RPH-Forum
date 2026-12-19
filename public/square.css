@@ -21,6 +21,7 @@ body {
   --fg: #f2f1ee;
   --dim: #bdbab4;
   --muted: #908d88;
+  --heat: #ffab69;
   --line: #ffffff17;
   --hover: #ffffff0c;
   --ac: #ab9ff2;
@@ -55,6 +56,7 @@ body {
   --fg: #1e1d1b;
   --dim: #4f4c47;
   --muted: #6f6b65;
+  --heat: #b64a0b;
   --line: #0000001a;
   --hover: #0000000a;
   --ac: #5a47c8;
@@ -921,10 +923,26 @@ article,
   flex: none;
   color: inherit;
 }
+/* 热度可能缺失，用指标自己的标记，避免把评论染成橙色。 */
+#app .wx-heat {
+  color: var(--heat);
+  font-weight: 600;
+}
+#app .wx-heat svg {
+  fill: currentColor;
+  fill-opacity: 0.18;
+  stroke-width: 2;
+}
+#app .rd:not(.plain) .rd-hero .wx-heat {
+  color: #ffbb81;
+}
 @container (max-width: 150px) {
   #app .wx-card-stats > span {
     font-size: 11px;
     gap: 2px;
+  }
+  #app .wx-card-stats > .wx-heat {
+    font-size: 12px;
   }
 }
 .peek {

@@ -57,7 +57,7 @@ test("详情、卡面共用浏览、评论、下载回执，慢详情不会覆�
   api.getCard = () => pending.promise;
   api.api = async () => ({ views_count: 12 });
   const loading = page.load();
-  page.syncComments(3);
+  page.syncMetrics({ comment_count: 3, comment_heat_count: 3 });
   pending.resolve({ metrics });
   await loading;
   assert.equal(list()[0][2], 26);
@@ -66,7 +66,22 @@ test("详情、卡面共用浏览、评论、下载回执，慢详情不会覆�
   page.syncMetrics({ downloads_count: 4 });
   assert.equal(list()[0][2], 28);
   assert.equal(page.visibleStats[0][2], 28);
-  page.syncComments(1);
+  page.syncMetrics({ comment_count: 1, comment_heat_count: 1 });
   assert.equal(list()[0][2], 24);
   assert.equal(page.visibleStats[0][2], 24);
+});
+
+test("重新加载评论只更新条数，保留调整过的热度和计入热度的评论数", () => {
+  const { page, card, list } = setup();
+  delete card.downloads_count;
+  page.data = { metrics: { ...card } };
+  page.syncMetrics({ comment_count: 12, comment_heat_count: 4, heat_score: 27 });
+  page.syncComments(13);
+  for (const item of [card, page.metrics]) {
+    assert.equal(item.comment_count, 13);
+    assert.equal(item.comment_heat_count, 4);
+    assert.equal(item.heat_score, 27);
+  }
+  assert.equal(list()[0][2], 27);
+  assert.equal(page.visibleStats[0][2], 27);
 });

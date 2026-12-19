@@ -1,8 +1,4 @@
 /* 小R 的新手引入。欢迎页用整幅场景和视差，导览用聚光灯和贴边的说明卡。 */
-html.xr-guiding .xr-corner {
-  visibility: hidden;
-  pointer-events: none;
-}
 .ob {
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --spring: cubic-bezier(0.34, 1.4, 0.5, 1);

@@ -1534,7 +1534,7 @@ const app = createApp({
             'Content-Type': 'application/json'
         });
 
-        const moderationAuthHeaders = () => currentUser.value?.is_moderator ? userAuthHeaders() : adminAuthHeaders();
+        const moderationAuthHeaders = () => isAdmin.value ? adminAuthHeaders() : userAuthHeaders();
 
         const startEmailCooldown = (targetRef, seconds = 30) => {
             targetRef.value = Math.max(1, parseInt(seconds || 30));
@@ -2260,19 +2260,12 @@ const app = createApp({
 
         const submitWorkSearch = (tag = '') => {
             const query = tag ? '' : searchDraft.value.trim();
+            closeSearch();
+            if (StudioShell.studio.searchWorks(query, tag)) return;
             const targetTag = tag && tag !== selectedTag.value ? tag : '';
-            const newPublicSearch = isDiscoveryList.value && (query || targetTag);
-            const resetFilters = newPublicSearch && cardSort.value !== 'favorites';
-            const resetSort = resetFilters && cardSort.value !== 'latest';
-            const changed = query !== searchQuery.value || targetTag !== selectedTag.value || resetSort
-                || (resetFilters && discoveryGenre.value);
+            const changed = query !== searchQuery.value || targetTag !== selectedTag.value;
             searchQuery.value = query;
             selectedTag.value = targetTag;
-            if (resetFilters) {
-                discoveryGenre.value = '';
-                cardSort.value = 'latest';
-            }
-            closeSearch();
             if (!changed && currentPage.value !== 1) goToPage(1);
         };
         const submitSearch = () => {
@@ -2476,6 +2469,7 @@ const app = createApp({
                     limit: String(TAG_LIBRARY_PAGE_SIZE),
                     offset: String(reset ? 0 : databaseTags.value.length)
                 });
+                if (requestedZone === 'reviewed') params.set('scope', 'public');
                 const resp = await fetch(API_BASE + '/api/cards/tags?' + params.toString(), {
                     headers: getCardRequestHeaders(),
                     signal: controller.signal
@@ -3057,7 +3051,7 @@ const app = createApp({
                             ? shelf.start - 1 + Array.from(shelf.children).indexOf(link.closest('li'))
                             : null
                     } : null,
-                    tab: currentTab.value, section: contentSection.value, tag: selectedTag.value, sort: cardSort.value, page: currentPage.value, scrollY: window.scrollY,
+                    tab: currentTab.value, section: contentSection.value, query: searchQuery.value, tag: selectedTag.value, sort: cardSort.value, page: currentPage.value, scrollY: window.scrollY,
                     path: routePath.value
                 };
             }
@@ -3096,6 +3090,7 @@ const app = createApp({
             }
             contentSection.value = back.section;
             currentTab.value = back.tab;
+            searchQuery.value = back.query;
             selectedTag.value = back.tag;
             cardSort.value = back.sort;
             // Tab watchers load page one. After they settle, restore the saved page underneath the detail.
@@ -4664,7 +4659,7 @@ const app = createApp({
                 const isTemplateHeat = editingHeatType.value === 'template';
                 const resp = await fetch(API_BASE + (isTemplateHeat ? '/api/ui-templates/' : '/api/cards/') + editingHeatCard.value.id + '/heat', {
                     method: 'PUT',
-                    headers: isTemplateHeat ? adminAuthHeaders() : moderationAuthHeaders(),
+                    headers: adminAuthHeaders(),
                     body: JSON.stringify({
                         views_count: parseInt(heatEditForm.views_count) || 0,
                         comment_heat_count: parseInt(heatEditForm.comment_heat_count) || 0,
@@ -5758,8 +5753,14 @@ const app = createApp({
         const arrivalDate = value => shelfDate(value, shortDate);
         const updateTime = value => shelfDate(value, updateClock);
         watch(showPicksLayout, active => { if (active) loadPlazaActivity(); }, { immediate: true });
-        watch(contentSection, section => {
-
+        watch(contentSection, (section, previous) => {
+            if ((section === 'unreviewed') !== (previous === 'unreviewed')) {
+                // 模板页本身不取卡片标签，切过来时不能沿用无收益区的标签。
+                cardTagsRequestController?.abort();
+                databaseTags.value = [];
+                tagLibraryTotal.value = 0;
+            }
+            if (section === 'uitemplates') selectedTag.value = '';
             if ((section === 'unreviewed' && cardSort.value === 'featured') ||
                 (section === 'uitemplates' && cardSort.value === 'favorites')) {
                 cardSort.value = 'latest';

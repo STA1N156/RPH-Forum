@@ -1,11 +1,22 @@
 // Account and publishing workspace. All mutations use the forum's original handlers.
 const StudioShell = (() => {
   // 完整目录并进了广场的探索页：作品搜索和标签都在那里看，访客看不到 R18。
-  const toExplore = (q = "", tag = "") => {
+  const toExplore = (query = "", tags = [], legacy = false) => {
     const p = new URLSearchParams({ v: "5" });
-    if (q) p.set("q", String(q).slice(0, 100));
-    if (tag) p.set("tag", String(tag).slice(0, 40));
-    location.assign("/?" + p + "#explore");
+    const q = (query || "").trim().slice(0, 100);
+    if (q) p.set("q", q);
+    for (const raw of tags) {
+      const tag = (raw || "").trim().slice(0, 40);
+      if (tag && !p.getAll("tag").includes(tag)) p.append("tag", tag);
+    }
+    if (legacy) {
+      for (const key of ["sort", "feed", "genre"]) {
+        const value = params.get(key)?.trim();
+        if (value) p.set(key, value.slice(0, 40));
+      }
+      // 旧目录只负责转跳，后退不应再次命中转跳页。
+      location.replace("/?" + p + "#explore");
+    } else location.assign("/?" + p + "#explore");
   };
   // A first visit to the square defaults to dark. Both pages share ForumTheme
   // thereafter. An RP-Hub host always has the final say.
@@ -44,6 +55,15 @@ const StudioShell = (() => {
   let retry = null;
   let enteredForAuth = false;
   const authEntry = ["login", "register", "forgot"].includes(intent);
+  const fromReviewButton = (() => {
+    if (intent !== "reviews") return false;
+    try {
+      const entry = JSON.parse(sessionStorage.getItem("plaza-review-entry"));
+      sessionStorage.removeItem("plaza-review-entry");
+      return entry?.target === location.pathname + location.search &&
+        Date.now() - entry.at < 60000;
+    } catch { return false; }
+  })();
   const localBack = (() => {
     const fallback = "/?v=5";
     const text = params.get("back") || fallback;
@@ -207,7 +227,36 @@ const StudioShell = (() => {
         path() === "/author/" + id &&
         new URLSearchParams(location.search).get("section") === "templates";
     },
+    openTag(tag) {
+      vm.showTagLibrary = false;
+      // 标签库来自全站，不能把它套在模板、待审或个人作品列表上。
+      // 无收益区的标签来自单独的分区，只在本人的列表内筛选。
+      if (vm.contentSection === "unreviewed") {
+        vm.searchQuery = "";
+        vm.selectedTag = tag;
+        return;
+      }
+      toExplore("", [tag]);
+    },
+    showCards() {
+      if (vm.currentTab === "all" && vm.contentSection === "uitemplates")
+        return toExplore();
+      vm.contentSection = "all";
+    },
+    searchWorks(query, tag) {
+      if (vm.currentTab === "all" && vm.contentSection === "all") {
+        toExplore(query, [tag]);
+        return true;
+      }
+      // 搜索审核作品时，不能让结果留在补档、下架或超时记录的背后。
+      if (vm.isReviewQueue) studio.modTab = "queue";
+      return false;
+    },
     leave() {
+      if (fromReviewButton && history.length > 1 && !history.state?.rphFrom && path() === "/") {
+        history.back();
+        return;
+      }
       const ref = document.referrer;
       try {
         const from = new URL(ref);
@@ -234,7 +283,7 @@ const StudioShell = (() => {
       vm.showNotifications = false;
       if (vm.showEmailBindModal) return;
       // 完整目录已经并进广场的探索页（服务端分页，能翻遍全站），这里只做转跳。
-      if (name === "catalog") return toExplore(vm.searchQuery, vm.selectedTag);
+      if (name === "catalog") return toExplore(vm.searchQuery, [vm.selectedTag]);
       if (
         (protectedViews.includes(name) ||
           (name === "template-upload" && !vm.isAdmin)) &&
@@ -441,12 +490,6 @@ const StudioShell = (() => {
       },
     );
     vm.$watch(
-      () => [vm.searchQuery, vm.selectedTag],
-      ([q, tag]) => {
-        if ((q || tag) && studio.page === "overview") toExplore(q, tag);
-      },
-    );
-    vm.$watch(
       () => vm.currentTab,
       (tab) => {
         if (tab === "mine")
@@ -608,9 +651,10 @@ const StudioShell = (() => {
     }
     if (!itemKinds.includes(intent)) {
       if (intent !== "cup" && !params.has("review")) {
+        if (intent === "catalog") return toExplore(params.get("q"), params.getAll("tag"), true);
         studio.go(intent);
-        const q = (params.get("q") || "").trim().slice(0, 100);
-        if (intent === "catalog") toExplore(q);
+        if (intent === "search" && params.has("q"))
+          vm.searchDraft = params.get("q").trim().slice(0, 100);
       }
       return;
     }
