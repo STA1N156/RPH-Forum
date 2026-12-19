@@ -286,7 +286,7 @@ const SquareAPI = (() => {
       _display: d,
       description: d.description || c.description,
       personality: d.personality || "",
-      templates: (d.uiTemplates || []).map((t) => t.name).filter(Boolean),
+      templates: UiTemplatePreview.forCardPreview(d.uiTemplates).map(t => t.name),
       metrics: c,
     };
   }

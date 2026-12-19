@@ -7127,7 +7127,15 @@ app.get('/api/cards/:id/download/file', authenticateCardFile, requireVisibleCard
 
 async function sendCardDownloadFile(req, res) {
     try {
-        const card = db.prepare('SELECT id, name, avatar_url, data, review_status, uploader_user_id FROM character_cards WHERE id = ?').get(req.params.id);
+        // 审核插件只读 PNG 中的卡片数据。仍经过下载鉴权、可见性和待审版本选择。
+        const reviewData = req.method === 'GET' && req.query.format === 'review-json';
+        if (reviewData && !req.admin && !isModeratorUser(req.user)) {
+            return res.status(403).set('Cache-Control', 'private, no-store').json({ error: '仅审核员可用' });
+        }
+        const card = db.prepare(reviewData
+            ? 'SELECT id, data, review_status, uploader_user_id FROM character_cards WHERE id = ?'
+            : 'SELECT id, name, avatar_url, data, review_status, uploader_user_id FROM character_cards WHERE id = ?'
+        ).get(req.params.id);
         if (!card) {
             return res.status(404).json({ error: '卡片不存在' });
         }
@@ -7144,6 +7152,12 @@ async function sendCardDownloadFile(req, res) {
             card.data = null;
         }
 
+        if (reviewData) {
+            res.set('Cache-Control', 'private, no-store');
+            const payload = sanitizeCardDataForStorage(card.data).value;
+            if (!payload) return res.status(422).json({ error: '缺少角色卡数据' });
+            return res.json(payload);
+        }
         const fileBuffer = await getCardDownloadFile(card);
         const fileName = sanitizeDownloadFilename(card.name);
         res.set('Content-Type', 'image/png');

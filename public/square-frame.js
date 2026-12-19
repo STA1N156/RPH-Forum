@@ -6,7 +6,59 @@
     /^\s*<(?:!doctype|html|body|head|div|section|article|aside|header|footer|span|style|script|table|img|svg|canvas|main|form|button|details)\b/i;
   const fence = /^ {0,3}(?:`{3,}|~{3,})/m;
 
-  function openingBlocks(source) {
+  // 正则给中文词条套上 span 后，紧挨汉字的 **<span>词</span>** 可能被当成普通文本。
+  // 只处理 Markdown 解析后仍然相邻的五个行内节点，不改写脚本、属性或代码块。
+  function inlineEmphasis({ tokens }) {
+    if (!Array.isArray(tokens)) return;
+    for (let i = 0; i + 4 < tokens.length; i++) {
+      const left = tokens[i], right = tokens[i + 4];
+      if (left.type !== "text" || right.type !== "text" || !left.text.endsWith("**") || !right.text.startsWith("**")) continue;
+      const open = tokens[i + 1], close = tokens[i + 3];
+      if (open.type !== "html" || !/^<span\b/i.test(open.text) || tokens[i + 2].type !== "text" ||
+          close.type !== "html" || !/^<\/span>$/i.test(close.text)) continue;
+      left.text = left.text.slice(0, -2);
+      right.text = right.text.slice(2);
+      open.text = "<strong>" + open.text;
+      close.text += "</strong>";
+    }
+  }
+
+  // RPH 的正文共用 .markdown-body，完整 HTML 文档另开 iframe。规则可能先输出
+  // 样式和定位标记，再输出一页手册和正文。标记必须跟着正文，不能单独占一帧。
+  function styledOpening(source) {
+    const raw = String(source || "").trim();
+    if (!/^<(?:hr|style)\b/i.test(raw) || fence.test(raw)) return null;
+    const prefix = raw.match(/^(?:(?:<hr\b[^>]*>|<style\b[^>]*>[\s\S]*?<\/style>)\s*)+/i)?.[0];
+    if (!prefix || !/<style\b/i.test(prefix)) return null;
+    const rest = raw.slice(prefix.length);
+    const start = rest.search(documentStart);
+    const end = rest.toLowerCase().lastIndexOf("</html>");
+    if (start >= 0 && end < start) return null;
+    if (start < 0 && !/\.markdown-body\b/.test(prefix)) return null;
+    const blocks = [];
+    function appendBody(text) {
+      if (!text.trim()) return;
+      const body = marked.parse(text.trim(), { breaks: true, walkTokens: inlineEmphasis });
+      // 供作者写入选项的本地预览框。只读，不接入聊天，也不访问父页面。
+      const reply = /querySelector\s*\([^)]*textarea/i.test(body) && !/<textarea\b/i.test(body)
+        ? '<label hidden style="font:14px/1.6 sans-serif">已选内容（仅预览，不会发送）' +
+          '<textarea readonly placeholder="输入预览" oninput="this.parentElement.hidden=false" ' +
+          'style="display:block;width:100%;font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:.5em;margin-top:.4em"></textarea></label>'
+        : "";
+      blocks.push({ html: '<div class="markdown-body">' + prefix + body + reply + '</div>', markdown: true });
+    }
+    if (start < 0) appendBody(rest);
+    else {
+      appendBody(rest.slice(0, start));
+      blocks.push({ html: rest.slice(start, end + 7) });
+      appendBody(rest.slice(end + 7));
+    }
+    return blocks.some(block => block.markdown) ? blocks : null;
+  }
+
+  function openingBlocks(source, opening = true) {
+    const styled = opening && styledOpening(source);
+    if (styled) return styled;
     const output = [];
     function prose(text) {
       const value = text.trim();
@@ -68,7 +120,7 @@
     // 不让 Markdown 解析器改写完整文档中脚本里的反引号或换行。
     if (raw.search(documentStart) === 0 && /<\/html>$/i.test(raw)) return [{ html: raw }];
     try {
-      const blocks = openingBlocks(raw);
+      const blocks = openingBlocks(raw, false);
       return blocks.some(b => !b.markdown || richMarkup.test(b.html)) ? blocks : null;
     } catch {
       return null;
@@ -76,15 +128,11 @@
   }
 
   function templates(display) {
-    return UiTemplatePreview.extractItems(display?.uiTemplates || []);
+    return UiTemplatePreview.forCardPreview(display?.uiTemplates);
   }
 
   function renderTemplate(item) {
-    if (!item) return "";
-    return UiTemplatePreview.render(
-      UiTemplatePreview.stripCodeFence(item.htmlTemplate),
-      UiTemplatePreview.initialState(item),
-    );
+    return UiTemplatePreview.renderPreview(item);
   }
 
   // This runs inside the child, before any authored code. The parent does
@@ -188,6 +236,7 @@
   const component = {
     name: "SquareFrame",
     descriptionBlocks,
+    styledOpening,
     emits: ["escape"],
     props: {
       display: Object,

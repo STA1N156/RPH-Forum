@@ -194,6 +194,19 @@
         return extractItems(source);
     }
 
+    // 与 RPH 的聊天预览一致，先上方再下方，每组内保留 extractItems 的降序。
+    // 独立模板、编辑器和下载原件仍保留未启用项。
+    function forCardPreview(source) {
+        const items = extractItems(source).filter(item => item.enabled !== false);
+        return items.filter(item => item.placement === 'top')
+            .concat(items.filter(item => item.placement !== 'top'));
+    }
+
+    function renderPreview(item) {
+        if (!item) return '';
+        return renderUiTemplateString(stripUiTemplateCodeFence(item.htmlTemplate), initialState(item));
+    }
+
     const frameStyle = `<style>
 html,body{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:auto!important;word-wrap:break-word!important;box-sizing:border-box!important;}
 html{overflow-x:hidden!important;overflow-y:auto!important;}
@@ -209,7 +222,7 @@ body>div:first-child{margin:0!important;max-width:100%!important;height:auto!imp
 .bottom-safe{display:none!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;}
 </style>`;
 
-    const api = { render: renderUiTemplateString, escapeHtml: escapeUiValue, stripCodeFence: stripUiTemplateCodeFence, initialState, frameStyle, extractItems, extractEmbedded };
+    const api = { render: renderUiTemplateString, escapeHtml: escapeUiValue, stripCodeFence: stripUiTemplateCodeFence, initialState, frameStyle, extractItems, extractEmbedded, forCardPreview, renderPreview };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else globalThis.UiTemplatePreview = api;
 })();

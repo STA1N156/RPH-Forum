@@ -124,6 +124,12 @@ test('已公开作品的改动先存成新版，旧版照常公开，审核员�
     assert.equal(revisionRow().description, '海边的灯塔，补了一段身世');
     const file = await request('GET', card + '/download/file', reviewer);
     assert.equal(readCardPng(file).first_mes ?? readCardPng(file).data?.first_mes, '第二版开场');
+    const reportSource = card + '/download/file?format=review-json';
+    const beforeReview = credits(reviewer);
+    assert.deepEqual(await request('GET', reportSource, reviewer), readCardPng(file));
+    assert.equal(credits(reviewer), beforeReview);
+    await request('GET', reportSource, player, undefined, 403);
+    await request('GET', reportSource, author, undefined, 403);
 
     // 通过：写回作品、排进最近更新、新版那一行删掉，不送下载次数。
     await new Promise(resolve => setTimeout(resolve, 5));

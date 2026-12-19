@@ -3161,7 +3161,7 @@ const app = createApp({
                 try {
                     previewDisplay = {
                         first_mes: CardOpeningPreview.render(charData),
-                        uiTemplates: UiTemplatePreview.extractEmbedded(charData)
+                        uiTemplates: UiTemplatePreview.forCardPreview(UiTemplatePreview.extractEmbedded(charData))
                     };
                 } catch { /* 预览只是参考，读不出来不影响投稿。 */ }
                 uploadingCard.value = {
@@ -4535,9 +4535,7 @@ const app = createApp({
             return text.replace(/\{\{char\}\}/gi, getCharacterDisplayName(content));
         };
 
-        const renderUiTemplateSource = (template) => {
-            return UiTemplatePreview.render(stripTemplateCodeFence(template.htmlTemplate), UiTemplatePreview.initialState(template));
-        };
+        const renderUiTemplateSource = UiTemplatePreview.renderPreview;
 
         const buildStandaloneUiTemplatePreviewItems = (template) => {
             if (!template) return [];
@@ -4598,7 +4596,7 @@ const app = createApp({
                         personality: card._display.personality || '',
                         first_mes: card._display.first_mes || '',
                         description: card._display.description || card.description || '',
-                        uiTemplates: Array.isArray(card._display.uiTemplates) ? card._display.uiTemplates : [],
+                        uiTemplates: UiTemplatePreview.forCardPreview(card._display.uiTemplates),
                         name: card._display.name || card.name || ''
                     }
                 };
@@ -4609,7 +4607,7 @@ const app = createApp({
             const processedDescription = applyDisplayMacros(sourceDescription, content);
             const processedPersonality = applyDisplayMacros(content.personality || '', content);
             const processedFirstMes = CardOpeningPreview.render(raw);
-            const uiTemplates = UiTemplatePreview.extractEmbedded(raw);
+            const uiTemplates = UiTemplatePreview.forCardPreview(UiTemplatePreview.extractEmbedded(raw));
             return {
                 ...card,
                 data: dataOverride || card.data,
@@ -4753,7 +4751,8 @@ const app = createApp({
         const buildExecutableHtmlDocument = (rawHtml, frameId, frameStyle) => {
             const metaViewport = '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">';
             const resetStyle = frameStyle || '<style>html,body{margin:0!important;padding:0!important;width:100%!important;word-wrap:break-word!important;box-sizing:border-box!important;}::-webkit-scrollbar{display:none;}*,*::before,*::after{box-sizing:inherit!important;}img,video,canvas,svg{max-width:100%!important;}table{max-width:100%!important;}pre{white-space:pre-wrap!important;word-wrap:break-word!important;max-width:100%!important;}</style>';
-            const jqueryScript = '<script src="/jquery-3.7.1.min.js"><\/script>';
+            const jqueryScript = /\bjQuery\b|\$\s*[.(]/.test(rawHtml)
+                ? '<script src="/jquery-3.7.1.min.js"><\/script>' : '';
             const resizeScript = `<script>(${PreviewFrame.installBridge.toString()})(${JSON.stringify(frameId)});<\/script>`;
             const content = String(rawHtml || '');
             const injection = metaViewport + PreviewFrame.gestureStyle + resetStyle + jqueryScript + resizeScript;
@@ -5179,6 +5178,11 @@ const app = createApp({
                 }
                 return DOMPurify.sanitize(html);
             };
+
+            if (opening) {
+                const blocks = window.SquareFrame?.styledOpening?.(trimmed);
+                if (blocks) return blocks.map(block => renderHtmlFrame(block.html).outerHTML).join('');
+            }
 
             // Check for HTML Document
             const htmlDocPattern = /(<!doctype html>|<html\b[^>]*>)/i;

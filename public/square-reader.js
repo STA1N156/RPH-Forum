@@ -151,7 +151,7 @@ const SquareReader = {
     },
     hasTemplates() {
       if (this.data?.previewUnavailable) return false;
-      return !!(this.card.ui_template_count || this.data?.templates?.length);
+      return !!(this.data?.templates?.length ?? this.card.ui_template_count);
     },
     interactiveOpening() {
       return /<(?:div|button|input|select|style|script|svg|canvas|details|form)\b/i.test(
@@ -233,7 +233,7 @@ const SquareReader = {
       return [
         ["世界书条目", this.card.worldbook_entry_count || 0, rank("worldbook_entry_count")],
         ["模板变量", this.card.ui_template_variable_count || 0, rank("ui_template_variable_count")],
-        ["UI 模板", this.card.ui_template_count || 0, null],
+        ["UI 模板", this.data?.templates?.length ?? this.card.ui_template_count ?? 0, null],
       ].map(([label, value, share]) => ({ label, value, share }));
     },
     featured() {

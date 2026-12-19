@@ -36,6 +36,50 @@ test("server-projected mixed openings preserve executable HTML and Markdown boun
   assert.match(sample.html,/&lt;div&gt;/);
 });
 
+test("an opening keeps the style marker with its prose and choices, outside the standalone manual", () => {
+  const css = '<hr class="seed"><style>.markdown-body:has(.seed) .choice{color:red}</style>';
+  const manual = '<!doctype html><html><body><script>const original="**"</script>手册</body></html>';
+  const button = '<button class="choice" onclick="document.querySelector(&quot;textarea&quot;).focus()">选项</button>';
+  const raw = css + "\n\n" + manual + "\n\n**正文**\n\n" + button;
+  const blocks = openingBlocks(raw);
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].html, manual);
+  assert.ok(blocks[1].html.startsWith('<div class="markdown-body">' + css));
+  assert.match(blocks[1].html, /<strong>正文<\/strong>/);
+  assert.ok(blocks[1].html.includes(button));
+  assert.match(blocks[1].html, /<textarea readonly/);
+  assert.deepEqual(component.styledOpening(raw), blocks);
+  assert.match(asset("studio-core.js"), /SquareFrame\?\.styledOpening/);
+  assert.equal(component.styledOpening(manual), null);
+  assert.equal(component.styledOpening("普通前言" + manual + "尾声"), null);
+  assert.equal(component.styledOpening(css + "\n~~~js\nalert(1)\n~~~"), null);
+});
+
+test("themed Markdown preserves both sides, existing inputs and inline emphasis around Chinese spans", () => {
+  const css = '<style>.markdown-body p{color:teal}</style>';
+  const [start, middle, end] = openingBlocks(css + '前言\n<html>手册</html>\n尾声');
+  assert.ok(start.html.includes(css) && start.html.includes('前言'));
+  assert.equal(middle.html, "<html>手册</html>");
+  assert.ok(end.html.includes(css) && end.html.includes('尾声'));
+  const [body] = openingBlocks(css + '领取**<span class="name">物品</span>**之后\n\n<textarea></textarea>');
+  assert.match(body.html, /领取<strong><span class="name">物品<\/span><\/strong>之后/);
+  assert.equal((body.html.match(/<textarea/g) || []).length, 1);
+});
+
+test("embedded previews respect enabled, placement and order without hiding the original upload", () => {
+  const source = [
+    {name:"关闭", enabled:false, htmlTemplate:"<div>不可见</div>"},
+    {name:"下", order:300, htmlTemplate:"<p>末尾</p>"},
+    {name:"上", placement:"top", order:1, htmlTemplate:"<p>上</p>"},
+    {name:"首", placement:"top", htmlTemplate:"<p>{{v}}</p>", initialVariableState:{v:0}, variableState:{v:1}},
+  ];
+  const items=templates({uiTemplates:source});
+  assert.deepEqual(items.map(item => item.name), ["首","上","下"]);
+  assert.equal(renderTemplate(items[0]), "<p>0</p>");
+  assert.equal(ctx.UiTemplatePreview.extractItems(source).length, 4);
+  assert.equal(templates({uiTemplates:[source[0]]}).length, 0);
+});
+
 test("document injection precedes authored scripts and preserves the opaque sandbox", () => {
   const source='开场\n<!doctype html><html lang="zh"><head class="x"><script>start()</script></head><body>欢迎</body></html>\n尾声';
   const blocks=openingBlocks(source);
