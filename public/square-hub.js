@@ -330,15 +330,31 @@ const hubMixin = {
     coverAt(src, width) { return coverAt(src, width); },
     studio(open, id, section) {
       const target = SquareAPI.href(open, id, section);
-      if (this.detailOpen) this.rememberDetail();
-      else if (open === "reviews") {
+      if (open === "reviews" || section === "review") {
+        const enter = () => {
+          // 部分浏览器不发 referrer。只给本标签页刚发起的审核跳转留一次返回标记。
+          try {
+            sessionStorage.setItem("plaza-review-entry", JSON.stringify({ target, at: Date.now() }));
+          } catch {}
+          location.assign(target);
+        };
+        const detail = this.detailOpen && history.state?.detail;
+        if (detail) {
+          // 和关闭详情一样退到列表，再从列表前往审核。否则系统后退会重开详情、触发审核台。
+          if (this.reviewPending) return;
+          this.reviewPending = true;
+          window.addEventListener("popstate", ({ state }) => {
+            this.reviewPending = false;
+            if (state?.square && !state.detail) enter();
+          }, { once: true });
+          history.go(-1 - (detail.depth || 0));
+          return;
+        }
         this.rememberView();
         history.replaceState(this.pageState(), "");
-        // 部分浏览器不发 referrer。只给本标签页刚发起的审核跳转留一次返回标记。
-        try {
-          sessionStorage.setItem("plaza-review-entry", JSON.stringify({ target, at: Date.now() }));
-        } catch {}
+        return enter();
       }
+      if (this.detailOpen) this.rememberDetail();
       location.href = target;
     },
     async syncAdmin() {

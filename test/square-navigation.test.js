@@ -25,9 +25,18 @@ function page(path, previous = null, request = async () => ({})) {
     },
     back() { this.go(-1); },
   };
+  location.assign = address => history.pushState(null, "", address);
   const ctx = vm.createContext({
     URL, URLSearchParams, history, location, innerWidth: 390, setInterval() {}, setTimeout() {},
-    addEventListener(name, cb) { events[name] = cb; },
+    addEventListener(name, cb, options) {
+      const previous = events[name];
+      if (!options?.once) { events[name] = cb; return; }
+      events[name] = event => {
+        events[name] = previous;
+        previous?.(event);
+        cb(event);
+      };
+    },
     matchMedia: () => ({ matches: true }), document: { querySelector() { return null; } },
     Vue: {
       reactive: value => value, nextTick: cb => Promise.resolve().then(cb),
@@ -182,4 +191,24 @@ test("详情进审核再退回时只显示原列表，不能重新选卡", async
   assert.equal(back.hash, "#explore");
   assert.equal(back.searchParams.get("tag"), "雨");
   assert.equal(back.searchParams.has("from"), false);
+});
+
+test("单卡和相关推荐进入工作台审核，系统后退只回原筛选列表", async () => {
+  for (const nested of [false, true]) {
+    const { app, location, mounted, history, entries } = page("/?v=5&tag=雨#explore");
+    await mounted;
+    const card = { id: "night", name: "夜航" };
+    app.readGroup(card, [card]);
+    if (nested) app.openRelated({ id: "sea" }, [{ id: "sea" }], "相关推荐");
+    const id = nested ? "sea" : "night";
+    app.studio("card", id, "review");
+    assert.equal(location.pathname, "/studio.html");
+    assert.equal(location.searchParams.get("id"), id);
+    assert.equal(entries.length, 2);
+    history.back();
+    assert.equal(location.hash, "#explore");
+    assert.equal(location.searchParams.get("tag"), "雨");
+    assert.equal(app.detailOpen, false);
+    assert.equal(history.state.detail, undefined);
+  }
 });

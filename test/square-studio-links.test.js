@@ -6,17 +6,21 @@ const vm = require("node:vm");
 const read = name => readFileSync(join(__dirname, "../public", name), "utf8");
 const core = read("studio-core.js");
 
-async function workspace(search = "?open=overview") {
+async function workspace(search = "?open=overview", reviewEntry = null) {
   const visits = [];
   const browser = {
     URL, URLSearchParams, setTimeout, clearTimeout,
     document: { referrer: "", addEventListener() {} },
     location: {
-      origin: "https://test.invalid", search,
+      origin: "https://test.invalid", pathname: "/studio.html", search,
       assign: href => visits.push(["assign", href]),
       replace: href => visits.push(["replace", href]),
     },
-    history: { replaceState() {} }, scrollTo() {},
+    history: { length: 2, replaceState() {}, back() { visits.push(["back"]); } }, scrollTo() {},
+    sessionStorage: {
+      getItem(key) { return key === "plaza-review-entry" ? JSON.stringify(reviewEntry) : null; },
+      removeItem(key) { if (key === "plaza-review-entry") reviewEntry = null; },
+    },
     Vue: { reactive: value => value, nextTick: f => Promise.resolve().then(f) },
   };
   browser.window = browser;
@@ -38,6 +42,19 @@ async function workspace(search = "?open=overview") {
   );
   return { app, studio: shell.studio, submit, visits };
 }
+
+test("工作台审核作品从列表返回，直达或过期链接改用指定地址", async () => {
+  const search = "?open=card&id=night&section=review&back=%2F%3Fv%3D5%23explore";
+  const target = "/studio.html" + search;
+  const fromList = await workspace(search, { target, at: Date.now() });
+  fromList.studio.leave();
+  assert.deepEqual(fromList.visits, [["back"]]);
+  for (const entry of [null, { target, at: 1 }, { target: "/studio.html?open=reviews", at: Date.now() }]) {
+    const direct = await workspace(search, entry);
+    direct.studio.leave();
+    assert.deepEqual(direct.visits, [["replace", "/?v=5#explore"]]);
+  }
+});
 
 test("工作台标签库在模板、审核、个人和作者列表中均直达广场，不混入旧关键词", async () => {
   assert.match(read("studio.html"), /@click="studio\.openTag\(item\.tag\)"/);

@@ -56,7 +56,7 @@ const StudioShell = (() => {
   let enteredForAuth = false;
   const authEntry = ["login", "register", "forgot"].includes(intent);
   const fromReviewButton = (() => {
-    if (intent !== "reviews") return false;
+    if (intent !== "reviews" && !(intent === "card" && section === "review")) return false;
     try {
       const entry = JSON.parse(sessionStorage.getItem("plaza-review-entry"));
       sessionStorage.removeItem("plaza-review-entry");
@@ -253,7 +253,8 @@ const StudioShell = (() => {
       return false;
     },
     leave() {
-      if (fromReviewButton && history.length > 1 && !history.state?.rphFrom && path() === "/") {
+      if (fromReviewButton && history.length > 1 && !history.state?.rphFrom &&
+          (path() === "/" || (section === "review" && path() === "/card/" + id))) {
         history.back();
         return;
       }
