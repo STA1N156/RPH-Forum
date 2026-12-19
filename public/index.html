@@ -211,6 +211,10 @@
         </header>
         <main ref="main" @scroll.passive="scroll" @click="rememberLinkedView" :inert="drawer">
           <div class="wrap" :class="{landing:home}">
+            <div class="wx-scope" v-if="partitionSummary&&(home||tab==='排行榜'||tab==='抽卡')">
+              <button @click="open('高级筛选')"><ico n="SlidersHorizontal"></ico>{{partitionSummary}}<ico n="ChevronDown"></ico></button>
+              <button @click="showAllPartitions">查看全部分区</button>
+            </div>
             <section
               v-if="home&&p.banner"
               class="hero"
@@ -306,6 +310,7 @@
                   </div>
                   <p v-if="pendingShelves.includes(k)" class="wx-rec-note" role="status">正在加载…</p>
                   <p v-else-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelves.has(k)">{{retryingShelves.has(k)?'正在重试…':'重试'}}</button></p>
+                  <p v-else-if="!ordered[k].length" class="wx-rec-note">当前分区暂无作品</p>
                   <div v-if="k==='newest'" class="arrival-grid" :style="{'--slots':newCount}">
                     <div v-for="c in highlights[k]" :key="c.id" class="arrival" :data-id="c.id">
                       <button class="front-link" @click="readGroup(c,highlights[k],k)" :title="c.name">
@@ -375,6 +380,7 @@
                       <div class="rank-body wx-rank-even" :class="{bare:!p.images}">
                         <p v-if="pendingShelves.includes(k)" class="wx-rec-note" role="status">正在加载…</p>
                         <p v-else-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelves.has(k)">{{retryingShelves.has(k)?'正在重试…':'重试'}}</button></p>
+                        <p v-else-if="!ordered[k].length" class="wx-rec-note">暂无上榜作品</p>
                         <div class="rank-list">
                           <button
                             class="board-entry"
@@ -408,7 +414,7 @@
                     </button>
                   </div>
                   <p v-if="recHome.error&&!recHome.items.length" class="wx-rec-note">{{recHome.error}}<button @click="loadRecHome">重试</button></p>
-                  <p v-else-if="!recHome.items.length" class="wx-rec-note">正在按推荐规则挑选…</p>
+                  <p v-else-if="!recHome.items.length" class="wx-rec-note">{{recHome.busy?'正在按推荐规则挑选…':'当前分区暂无可推荐的作品'}}</p>
                   <div v-else class="arrival-grid wx-rec-grid" :class="{busy:recHome.busy}" style="--slots:6">
                     <div v-for="c in recHome.items" :key="c.id" v-rec="c" class="arrival" :data-id="c.id">
                       <button class="front-link" @click="readGroup(c,recHome.items,'随机推荐')" :title="c.name">
@@ -444,6 +450,7 @@
                   </div>
                   <p v-if="pendingShelves.includes('featured')" class="wx-rec-note" role="status">正在加载…</p>
                   <p v-else-if="failedShelves.includes('featured')&&!ordered['featured'].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf('featured')" :disabled="retryingShelves.has('featured')">{{retryingShelves.has('featured')?'正在重试…':'重试'}}</button></p>
+                  <p v-else-if="!ordered.featured.length" class="wx-rec-note">当前分区暂无精选作品</p>
                   <div class="picks">
                     <button
                       v-for="c in highlights.featured"
@@ -469,7 +476,7 @@
                 </div>
               </template>
             </div>
-            <square-draw v-else-if="tab==='抽卡'" :cards="cards" :images="p.images" :fetch-draw="drawFetch" :load-pool="drawPool" :viewer="user?.id" :site-tags="popularTags" @read="readGroup"></square-draw>
+            <square-draw v-else-if="tab==='抽卡'" :cards="partitionCards" :partition-scope="partitionScope" :images="p.images" :fetch-draw="drawFetch" :load-pool="drawPool" :viewer="user?.id" :site-tags="popularTags" @read="readGroup"></square-draw>
             <section class="ev" v-else-if="tab==='赛事'" aria-label="赛事">
               <div class="ev-hero" @mouseenter="heroHold=true" @mouseleave="heroHold=false">
                 <div v-for="(e,i) in events" :key="e.id" class="ev-slide" :class="{now:i===evSlide}" :aria-hidden="i!==evSlide">
@@ -694,7 +701,7 @@
                   {{v}}
                   <ico n="X"></ico>
                 </button>
-                <button @click="clear">全部清除</button>
+                <button @click="clear()">全部清除</button>
                 <button class="preset" @click="savePreset">
                   <ico :n="activePreset>=0?'BookmarkCheck':'BookmarkPlus'"></ico>
                   {{activePreset>=0?'已保存筛选':'保存筛选'}}
@@ -726,7 +733,7 @@
                 </h3>
                 <button v-if="remoteSpec&&remote.paused" @click="remoteMore">继续往后找</button>
                 <button v-else-if="writer&&!chips.some(([k])=>k!=='writer')" @click="route('探索',{})">去看看别的作品</button>
-                <button v-else-if="chips.length" @click="clear">清除筛选</button>
+                <button v-else-if="chips.length" @click="clear()">清除筛选</button>
                 <button v-else @click="route('探索',{})">浏览全部作品</button>
               </div>
               <div v-else class="shelf" :class="{water:p.mode==='瀑布',list:p.mode==='列表',plain:!p.images,brief:!p.summary}">
@@ -819,7 +826,7 @@
             ref="reader"
             :card="item"
             :rows="sequence.map(id=>byId.get(id)).filter(Boolean)"
-            :cards="cards"
+            :cards="partitionCards"
             :prefs="readerPrefs" :user="user" :admin="admin" @studio="studio" @seen="acknowledge"
             @moderated="afterModeration"
             :source="sectionNames[origin]||origin||writer?.user||genre||tab"
@@ -983,6 +990,7 @@
             <template v-if="modal==='高级筛选'">
               <form class="wx-refine" @submit.prevent="apply">
                 <div class="wx-partitions">
+                  <p class="wx-scope-hint"><b>全局分区</b> {{user?'按账号保存在此浏览器':'保存在此浏览器'}}，首页、榜单和抽卡同步生效。</p>
                   <div role="group" aria-label="内容分级">
                     <strong>内容分级</strong>
                     <label><input type="checkbox" v-model="draft.ratings" value="ordinary">非 R18</label>
@@ -1082,7 +1090,7 @@
                     重置
                   </button>
                   <button class="primary" type="submit" aria-live="polite" :disabled="!draftReady">
-                    {{!draftReady?'每组至少选一项':count==null?'查看作品':'查看 '+count+' 部作品'}}
+                    {{!draftReady?'每组至少选一项':!catalogPage?(localDraft?'去探索查看':'应用分区'):count==null?'查看作品':'查看 '+count+' 部作品'}}
                     <ico v-if="draftReady" n="ArrowRight"></ico>
                   </button>
                 </div>

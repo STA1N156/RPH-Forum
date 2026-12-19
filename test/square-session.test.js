@@ -40,7 +40,7 @@ function setup({ token = "first", blocked = [], firstShelf } = {}) {
   ctx.window = ctx;
   const studio = readFileSync(join(__dirname, "../public/studio-core.js"), "utf8");
   const changeLogin = vm.runInContext("const userTokenStorage = localStorage; (" +
-    studio.match(/function storeLoginChange\(value\) \{[\s\S]*?\n\}/)[0] + ")", ctx);
+    studio.match(/function storeLoginChange\(value, viewerId\) \{[\s\S]*?\n\}/)[0] + ")", ctx);
   for (const name of ["card-import", "square-catalog", "square-discovery", "square-collections", "square-hub", "square-notice", "square-reader"]) {
     vm.runInContext(readFileSync(join(__dirname, "../public", name + ".js"), "utf8"), ctx, { filename: name });
   }
@@ -70,6 +70,23 @@ function setup({ token = "first", blocked = [], firstShelf } = {}) {
   hub.mounted.call(app);
   return { app, api, page, ctx, card, here, events, local, sent, imported, messages, response, changeLogin };
 }
+
+test("本机分区按访客和用户分别读取，不把旧账号的偏好交给新账号", () => {
+  const { api, local, changeLogin } = setup();
+  assert.equal(api.partitionKey(), "");
+  api.bindViewer(7);
+  local[api.partitionKey()] = JSON.stringify({ audiences: ["male"] });
+  assert.equal(api.readPartitions().audiences[0], "male");
+  api.bindViewer(8);
+  assert.equal(api.readPartitions(), null);
+  changeLogin("another", 9);
+  const current = JSON.parse(local["wanxiang-viewer-v1"]);
+  assert.equal(current.id, 9);
+  assert.equal(current.change, local["plaza-account-change-v1"]);
+  changeLogin("");
+  assert.equal(local["wanxiang-viewer-v1"], undefined);
+  assert.equal(setup({token:""}).api.partitionKey(), "wanxiang-partitions-v1:guest");
+});
 
 function logoutPage(options) {
   const state = setup(options);

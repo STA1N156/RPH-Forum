@@ -8791,6 +8791,52 @@ app.get('/api/showcase', optionalUserAuth, async function showcase(req, res, nex
     } catch (err) { next(err); }
 });
 
+// 投稿须知独立存储。允许审核员维护正文，但公告及其他站点设置仍只由管理员修改。
+const UPLOAD_RULES_KEY = 'author_upload_rules';
+function readUploadRules() {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(UPLOAD_RULES_KEY);
+    // content 为 null 时，投稿组件使用随版本发布的原始须知。
+    return row ? JSON.parse(row.value) : { revision: 0, content: null };
+}
+
+app.get('/api/author-upload-rules', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(readUploadRules());
+});
+
+app.put('/api/moderation/author-upload-rules', requireModeration, (req, res) => {
+    const { revision, content } = req.body || {};
+    if (!Number.isSafeInteger(revision) || revision < 0) {
+        return res.status(400).json({ error: '请先读取最新的投稿须知' });
+    }
+    const next = { revision: revision + 1, content: null };
+    if (content !== null) {
+        const fields = {};
+        for (const [key, label, max] of [['intro', '投稿提醒', 1000], ['title', '审核标准标题', 80], ['rules', '审核条目', 12000]]) {
+            const value = content?.[key];
+            if (typeof value !== 'string' || !value.trim() || value.length > max) {
+                return res.status(400).json({ error: label + '不能为空，最多 ' + max + ' 个字' });
+            }
+            fields[key] = value.trim();
+        }
+        next.content = fields;
+    }
+    const saved = db.transaction(() => {
+        if (readUploadRules().revision !== revision) return false;
+        setSettingValue(UPLOAD_RULES_KEY, JSON.stringify(next));
+        return true;
+    }).immediate();
+    if (!saved) {
+        return res.status(409).json({ error: '须知已被更新。请先复制你的改动，再取消编辑，查看最新内容。' });
+    }
+    logOperation({
+        ...getModerationActor(req), action: 'update_author_upload_rules',
+        targetType: 'settings', targetId: UPLOAD_RULES_KEY, ip: getRequestIp(req),
+        details: { revision: next.revision, restored: !next.content }
+    });
+    res.json(next);
+});
+
 const PUBLIC_SETTINGS_KEYS = new Set([
     'site_name',
     'site_description',

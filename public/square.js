@@ -31,7 +31,7 @@ const keys = {
   下载最多: "downloads_count",
 };
 const setting = (id, values) => ({ id, values });
-// Temporary filters for one view. Long-term blocks live in the studio's block settings.
+// 分区偏好跨页面生效，关键词和标签等条件只跟随当前列表。
 const audienceNames = { male: "男性向", female: "女性向", general: "全性向" };
 const ratingNames = { ordinary: "非 R18", r18: "R18" };
 // 老的常用筛选和浏览记录没有分区字段。按固定顺序去重，等价的勾选共用同一条记录。
@@ -43,6 +43,34 @@ function selections(names, values) {
 function matchesPartitions(c, f) {
   return (!f.ratings || f.ratings.includes(c.is_r18 ? "r18" : "ordinary")) &&
     (!f.audiences || f.audiences.includes(c.audience || "general"));
+}
+function partitionsOf(f) {
+  return {
+    audiences: selections(audienceNames, f?.audiences),
+    ratings: selections(ratingNames, f?.ratings),
+  };
+}
+function partitionQuery(f) {
+  const params = new URLSearchParams();
+  remoteMixin.addPartitions?.(params, f);
+  return params.toString();
+}
+function savedPartitions() {
+  const f = typeof SquareAPI !== "undefined" && SquareAPI.readPartitions?.();
+  const scope = partitionsOf(f);
+  if (f && !SquareAPI.token()) scope.ratings = Object.keys(ratingNames);
+  return scope;
+}
+// 频道、常用筛选和分享链接可以临时指定分区。旧历史记录不能撤销后来应用的全局选择。
+function scopedFilters(view, global) {
+  const f = copyFilters(view?.filters || {});
+  if (!view?.filters || (view.partitionScope != null && view.partitionScope !== partitionQuery(global)))
+    Object.assign(f, partitionsOf(global));
+  else {
+    if (!view.filters.audiences) f.audiences = [...global.audiences];
+    if (!view.filters.ratings) f.ratings = [...global.ratings];
+  }
+  return f;
 }
 const blank = () => ({
   audiences: Object.keys(audienceNames),
@@ -59,8 +87,7 @@ const blank = () => ({
 const copyFilters = (f) => ({
   ...blank(),
   ...f,
-  audiences: selections(audienceNames, f.audiences),
-  ratings: selections(ratingNames, f.ratings),
+  ...partitionsOf(f),
   tags: [...(f.tags || [])],
   hideAuthors: [...(f.hideAuthors || [])],
   hideTags: [...(f.hideTags || [])],
@@ -106,7 +133,7 @@ function fromStudioTags() {
     return false;
   }
 }
-function linkedView(hash = location.hash.slice(1)) {
+function linkedView(global, hash = location.hash.slice(1)) {
   const p = new URLSearchParams(location.search);
   const from = hash.startsWith("card/") ? p.get("from") : "";
   const tab = tabAt(hash) || (/^author\/\d+$/.test(from) ? "探索" : tabAt(from));
@@ -123,7 +150,9 @@ function linkedView(hash = location.hash.slice(1)) {
   if (!tab && !sort && !feed && !genre && !query && !tags.length && audiences.length === 3 && ratings.length === 2) return { tab: "广场" };
   return {
     tab: "探索", query, genre, feed, sort: sort || "综合排序",
-    filters: { ...blank(), tags, audiences, ratings, any: p.get("any") === "1" },
+    filters: { ...blank(), tags, any: p.get("any") === "1",
+      audiences: p.has("audiences") || p.has("audience") ? audiences : global.audiences,
+      ratings: p.has("only_r18") || p.has("exclude_r18") ? ratings : global.ratings },
   };
 }
 function viewAddress(view, cardId) {
@@ -136,7 +165,8 @@ function viewAddress(view, cardId) {
     for (const tag of view.filters.tags) p.append("tag", tag);
     if (view.filters.tags.length && view.filters.any) p.set("any", "1");
     if (view.genre) p.set("genre", view.genre);
-    remoteMixin.addPartitions?.(p, view.filters);
+    if (!view.partitionScope || view.partitionScope !== partitionQuery(view.filters))
+      remoteMixin.addPartitions?.(p, view.filters);
     if (feeds.includes(view.feed)) p.set("feed", view.feed);
     const sort = remoteMixin.sortLink?.(view.sort);
     if (sort) p.set("sort", sort);
@@ -229,6 +259,9 @@ const app = createApp({
     term: "",
     suggest: false,
     ...defaultView(),
+    partitions: savedPartitions(),
+    catalogVersion: 0,
+    catalogController: null,
     draft: blank(),
     findTag: "",
     findAuthor: "",
@@ -343,12 +376,29 @@ const app = createApp({
     },
   },
   computed: {
+    partitionScope() {
+      return partitionQuery(this.partitions);
+    },
+    partitionSummary() {
+      const { ratings, audiences } = this.partitions;
+      return [ratings.length === 1 && ratingNames[ratings[0]],
+        audiences.length < 3 && audiences.map(k => audienceNames[k]).join("、")].filter(Boolean).join(" · ");
+    },
+    partitionCards() {
+      return this.partitionScope ? this.cards.filter(c => matchesPartitions(c, this.partitions)) : this.cards;
+    },
+    localDraft() {
+      const f = this.draft;
+      return !!(f.tags.length || f.exclude.trim() || f.ui || Number(f.min) > 0 ||
+        f.hideAuthors.length || f.hideTags.length || f.unseen);
+    },
     browseAddress() {
       if (!this.ready || this.detailOpen) return "";
       return viewAddress(this.view());
     },
     activeAudience() {
       return this.tab === "探索" && !this.genre && !this.writer && !this.query &&
+        this.filters.audiences?.join() !== this.partitions.audiences.join() &&
         this.filters.audiences?.length === 1 && this.filters.audiences[0] !== "general"
         ? this.filters.audiences[0] : "";
     },
@@ -615,12 +665,50 @@ const app = createApp({
       return (window.SquareAPI?.rules?.params?.size || 0) > 0;
     },
     resumeCard() {
-      return this.byId.get(this.resumeId);
+      const c = this.byId.get(this.resumeId);
+      return c && matchesPartitions(c, this.partitions) ? c : null;
     },
   },
   methods: {
+    showAllPartitions() {
+      Object.assign(this.filters, partitionsOf());
+      this.changePartitions(this.filters);
+      this.reset();
+    },
+    restorePartitions() {
+      const saved = savedPartitions();
+      if (partitionQuery(saved) === this.partitionScope) return;
+      this.changePartitions(saved, false);
+      this.reset();
+    },
+    changePartitions(filters, persist = true) {
+      const next = partitionsOf(filters);
+      if (partitionQuery(next) === this.partitionScope) return;
+      this.partitions = next;
+      Object.assign(this.filters, partitionsOf(next));
+      if (persist) {
+        try {
+          const name = SquareAPI.partitionKey();
+          if (!name) throw Error();
+          if (this.partitionScope) localStorage.setItem(name, JSON.stringify(next));
+          else localStorage.removeItem(name);
+        } catch { this.notify("分区仅本次生效，暂时无法保存"); }
+      }
+      // 保留收藏、足迹和已打开的详情，只丢弃旧筛选的排名与翻页位置。
+      this.catalogController?.abort();
+      this.loadingCatalog = this.catalogReady = false;
+      this.retryingShelves = new Set();
+      this.editions = { newest: 0, releases: 0, featured: 0 };
+      for (const card of this.cards) if (card.feedRanks) delete card.feedRanks;
+      this.reading.views.clear();
+      this.genreCounts = this.audienceCounts = null;
+      this.recHome = { items: [], busy: false, error: "" };
+      this.loadCatalog();
+    },
     async loadCatalog(onFirstShelf) {
       if (this.loadingCatalog) return false;
+      const version = ++this.catalogVersion;
+      const controller = this.catalogController = typeof AbortController === "undefined" ? null : new AbortController();
       this.loadingCatalog = true;
       this.error = "";
       this.failedShelves = [];
@@ -629,12 +717,13 @@ const app = createApp({
         if (this.catalogReady) return;
         this.catalogReady = true;
         this.lab = SquareAPI.isolated();
-        onFirstShelf?.(true);
+        if (typeof onFirstShelf === "function") onFirstShelf(true);
         this.loadSiteFacts();
         this.loadRecHome();
       };
       try {
         const list = await SquareAPI.catalog((key, rows) => {
+          if (version !== this.catalogVersion) return;
           this.pendingShelves = this.pendingShelves.filter(k => k !== key);
           if (!rows) {
             this.failedShelves.push(key);
@@ -642,17 +731,21 @@ const app = createApp({
           }
           this.mergeCatalog(rows);
           show();
-        });
+        }, this.partitionScope, controller?.signal);
+        if (version !== this.catalogVersion) return false;
         if (list.length) this.mergeCatalog(list);
         show();
       } catch {
+        if (version !== this.catalogVersion) return false;
         this.catalogReady = false;
         this.error = "作品暂时加载失败";
         return false;
       } finally {
-        this.lab = SquareAPI.isolated();
-        this.pendingShelves = [];
-        this.loadingCatalog = false;
+        if (version === this.catalogVersion) {
+          this.lab = SquareAPI.isolated();
+          this.pendingShelves = [];
+          this.loadingCatalog = false;
+        }
       }
       return true;
     },
@@ -761,6 +854,7 @@ const app = createApp({
     },
     usePreset(preset) {
       const next = plainState(preset.view);
+      delete next.partitionScope;
       if (next.tab === "广场") next.tab = "探索";
       next.feed =
         legacySections[next.feed] || (sectionNames[next.feed] ? next.feed : "");
@@ -807,8 +901,14 @@ const app = createApp({
         ...copyFilters(this.draft),
         min: Math.max(0, Number(this.draft.min) || 0),
       };
+      this.changePartitions(filters);
       if (!this.catalogPage) {
-        this.route("探索", { filters });
+        if (this.localDraft) this.route("探索", { filters });
+        else {
+          this.filters = filters;
+          this.panel.close();
+          this.reset();
+        }
         return;
       }
       this.filters = filters;
@@ -984,11 +1084,14 @@ const app = createApp({
         if (card) return this.read(card);
       }
     },
-    clear() {
+    clear(keepPartitions = false) {
       const sort = this.sort;
+      const temporary = partitionQuery(this.filters) !== this.partitionScope;
+      if (!keepPartitions && !temporary && this.partitionScope) this.changePartitions(blank());
       // 作者主页属于探索。退出作者筛选时也要更新地址，否则刷新或登录后会回到作者页。
       if (this.writer && this.tab === "探索") return this.route("探索", { sort });
       Object.assign(this, defaultView(), { term: "", sort });
+      Object.assign(this.filters, partitionsOf(this.partitions));
       this.reset();
     },
     remove(k, v) {
@@ -1004,7 +1107,12 @@ const app = createApp({
       else if (k === "query") this.query = this.term = "";
       else if (k === "genre") this.genre = "";
       else if (k === "writer") this.writer = null;
-      else this.filters[k] = blank()[k];
+      else if (k === "ratings" || k === "audiences") {
+        if (this.filters[k].join() === this.partitions[k].join()) {
+          this.filters[k] = blank()[k];
+          this.changePartitions({ ...this.partitions, [k]: this.filters[k] });
+        } else this.filters[k] = [...this.partitions[k]];
+      } else this.filters[k] = blank()[k];
       this.reset();
     },
     rememberLinkedView(event) {
@@ -1033,6 +1141,7 @@ const app = createApp({
         query: this.query,
         sort: this.sort,
         filters: copyFilters(this.filters),
+        partitionScope: this.partitionScope,
       };
     },
     route(name, changes = null, back = false) {
@@ -1052,9 +1161,11 @@ const app = createApp({
         this.canBack = true;
       }
       const target = changes || this.savedViews[name];
-      const { anchor, ...state } = target || {};
+      const { anchor, partitionScope, ...state } = target || {};
+      const stale = partitionScope != null && partitionScope !== this.partitionScope;
       Object.assign(this, defaultView(), { tab: name }, state);
-      this.filters = copyFilters(this.filters);
+      this.filters = scopedFilters(target, this.partitions);
+      if (stale && name === "广场") this.editions = { newest: 0, releases: 0, featured: 0 };
       if (!this.sorts.includes(this.sort)) this.sort = "综合排序";
       this.term = this.query;
       if (!back) {
@@ -1069,8 +1180,8 @@ const app = createApp({
         this.navIndex = state.navIndex;
       }
 
-      if (back) this.reading.views.set(name, anchor);
-      if (changes && !back) this.reset();
+      if (back) this.reading.views.set(name, stale ? null : anchor);
+      if (stale || (changes && !back)) this.reset();
       else this.restoreView();
       // 历史导航由 popstate 判断方向，侧栏、底栏由 go() 刷屏。
       if (back) return;
@@ -1101,7 +1212,7 @@ const app = createApp({
       this.drawer = this.suggest = false;
       if (name === this.tab) {
         this.navigationVersion++;
-        if (this.catalogPage) this.clear();
+        if (this.catalogPage) this.clear(true);
         else this.reset();
         return;
       }
@@ -1132,13 +1243,13 @@ const app = createApp({
       this.route("探索", { genre: g });
     },
     audienceChannel(key) {
-      this.route("探索", { filters: { ...blank(), audiences: [key] } });
+      this.route("探索", { filters: { audiences: [key] } });
     },
     author(c) {
       this.route("探索", { writer: { id: c.uploader_user_id, user: c.user } });
     },
     pick(t) {
-      this.route("探索", { filters: { ...blank(), tags: [t] } });
+      this.route("探索", { filters: { tags: [t] } });
     },
     swipe(e) {
       if (!this.touch) return;
@@ -1207,18 +1318,20 @@ const app = createApp({
     history.scrollRestoration = "manual";
     const prior = history.state;
     const initialVersion = this.navigationVersion;
-    const link = linkedView();
+    const link = linkedView(this.partitions);
     const restoring = prior?.square && prior.view && (
       prior.view.tab === link.tab ||
       (prior.detail?.id && location.hash === "#card/" + prior.detail.id) ||
       (prior.view.writer?.id && location.hash === "#author/" + prior.view.writer.id)
     );
     Object.assign(this, link);
+    this.filters = scopedFilters(link, this.partitions);
     this.term = this.query;
     const viaTags = fromStudioTags();
     if (restoring) {
-      Object.assign(this, prior.view);
-      this.filters = copyFilters(this.filters);
+      const { partitionScope, ...view } = prior.view;
+      Object.assign(this, view);
+      this.filters = scopedFilters(prior.view, this.partitions);
       if (!this.sorts.includes(this.sort)) this.sort = "综合排序";
       this.term = this.query;
       this.canBack = prior.canBack;
@@ -1231,7 +1344,7 @@ const app = createApp({
       const version = ++this.navigationVersion;
       const state = e.state;
       const previousTab = this.tab;
-      const view = state?.view || linkedView();
+      const view = state?.view || linkedView(this.partitions);
       const tab = view.tab;
       this.canBack = !!state?.canBack;
       const go = () =>

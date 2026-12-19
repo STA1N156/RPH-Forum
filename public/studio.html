@@ -1398,10 +1398,10 @@
                     <template v-if="contentSection !== 'uitemplates' && uploadStep !== 'file'">
                         <p v-if="cardPauseNotice" class="author-quiz-error" role="status">{{ cardPauseNotice }}</p>
                         <template v-if="uploadStep === 'rules'">
-                            <author-upload-rules></author-upload-rules>
-                            <div class="author-upload-actions">
+                            <author-upload-rules ref="rulesPanel" :can-edit="canModerate" :auth-headers="moderationAuthHeaders"></author-upload-rules>
+                            <div v-if="!rulesPanel?.editing" class="author-upload-actions">
                                 <button type="button" @click="closeUpload">取消</button>
-                                <button type="button" class="btn-primary" :disabled="!authorRulesState.ready || !!cardPauseNotice" @click="continueUpload">
+                                <button type="button" class="btn-primary" :disabled="!rulesPanel?.ready || !!cardPauseNotice" @click="continueUpload">
                                     {{ !isLoggedIn && !isAdmin ? '已阅读，登录后继续' : needsCertification ? '已阅读，开始答题' : '已阅读，继续上传' }}
                                 </button>
                             </div>

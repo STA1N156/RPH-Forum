@@ -56,7 +56,7 @@ const SquareDraw = (() => {
 
   return {
     name: "SquareDraw",
-    props: ["cards", "images", "fetchDraw", "loadPool", "siteTags", "viewer"],
+    props: ["cards", "images", "fetchDraw", "loadPool", "siteTags", "viewer", "partitionScope"],
     emits: ["read"],
     data: () => ({
       drawing: false,
@@ -120,7 +120,7 @@ const SquareDraw = (() => {
       },
       rangeKey() {
         return JSON.stringify([this.viewer || 0, this.genre, [...this.include].sort(),
-          [...this.exclude].sort(), this.include.length > 1 && this.matchAll]);
+          [...this.exclude].sort(), this.include.length > 1 && this.matchAll, this.partitionScope || ""]);
       },
       available() {
         return this.eligible?.length ?? null;
@@ -167,6 +167,7 @@ const SquareDraw = (() => {
       rangeKey: {
         immediate: true,
         handler() {
+          this.restoreRequest?.abort();
           this.cancelLoad();
           this.eligible = null;
           this.failed = "";
@@ -300,7 +301,7 @@ const SquareDraw = (() => {
           </div>
           <div class="wx-draw-options">
             <h2>随机抽卡</h2>
-            <p aria-live="polite">{{constrained ? '按你的范围' : '全站作品'}}<template v-if="size"> · {{size}}可抽</template></p>
+            <p aria-live="polite">{{constrained ? '按你的范围' : partitionScope ? '已选分区' : '全站作品'}}<template v-if="size"> · {{size}}可抽</template></p>
             <div class="wx-draw-scope" v-if="constrained" aria-label="当前范围">
               <button v-if="genre" @click="genre=''" :aria-label="'取消题材 '+genre">{{genre}}<ico n="X"></ico></button>
               <button v-for="t in include" :key="'+'+t" class="wx-draw-yes" @click="drop(t)" :aria-label="'取消包含 '+t">+ {{t}}<ico n="X"></ico></button>

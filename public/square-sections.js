@@ -166,9 +166,11 @@ const sectionsMixin = {
     },
     async retryShelf(k) {
       if (this.retryingShelves.has(k)) return;
+      const version = this.catalogVersion;
       this.retryingShelves.add(k);
       try {
-        const rows = await SquareAPI.reloadShelf(k);
+        const rows = await SquareAPI.reloadShelf(k, this.partitionScope, this.catalogController?.signal);
+        if (version !== this.catalogVersion) return;
         for (const card of this.cards) {
           if (card.feedRanks) delete card.feedRanks[k];
         }
@@ -182,9 +184,9 @@ const sectionsMixin = {
         }
         this.failedShelves = this.failedShelves.filter((x) => x !== k);
       } catch {
-        this.notify?.("这一栏还是没取到，稍后再试");
+        if (version === this.catalogVersion) this.notify?.("这一栏还是没取到，稍后再试");
       } finally {
-        this.retryingShelves.delete(k);
+        if (version === this.catalogVersion) this.retryingShelves.delete(k);
       }
     },
     rankLabel(k) {

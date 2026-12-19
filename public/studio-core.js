@@ -105,11 +105,14 @@ try { localStorage.removeItem('admin_token'); } catch(e) {}
 try { sessionStorage.removeItem('admin_token'); } catch(e) {}
 const userTokenStorage = safeStorage;
 // 只在登录状态实际变更时通知其他页面。标记不含账号信息，也不用于鉴权。
-function storeLoginChange(value) {
+function storeLoginChange(value, viewerId) {
     if (value) {
         if (userTokenStorage.setItem('user_token', value) === false) return false;
     } else userTokenStorage.removeItem('user_token');
-    userTokenStorage.setItem('plaza-account-change-v1', Date.now() + '-' + Math.random());
+    const change = Date.now() + '-' + Math.random();
+    if (value && viewerId) userTokenStorage.setItem('wanxiang-viewer-v1', JSON.stringify({ change, id: viewerId }));
+    else userTokenStorage.removeItem('wanxiang-viewer-v1');
+    userTokenStorage.setItem('plaza-account-change-v1', change);
     return true;
 }
 
@@ -1191,6 +1194,7 @@ const app = createApp({
         // 小R explains the upload steps or the review console when someone asks (never by herself).
         const guide = id => window.SquareOnboard?.run(id);
         const uploadDialog = ref(null);
+        const rulesPanel = ref(null);
         const uploadTitle = ref(null);
         const uploadStep = ref('rules');
         let uploadOrigin;
@@ -1897,7 +1901,7 @@ const app = createApp({
                 }
                 userToken.value = data.token;
                 currentUser.value = data.user;
-                StudioShell.studio.loginStored = storeLoginChange(data.token);
+                StudioShell.studio.loginStored = storeLoginChange(data.token, data.user.id);
                 showUserAuthModal.value = false;
                 userAuthForm.username = '';
                 userAuthForm.email = '';
@@ -1969,7 +1973,7 @@ const app = createApp({
                 if (!resp.ok) throw new Error(data.error || '绑定失败');
                 userToken.value = data.token;
                 currentUser.value = data.user;
-                StudioShell.studio.loginStored = storeLoginChange(data.token);
+                StudioShell.studio.loginStored = storeLoginChange(data.token, data.user.id);
                 bindEmailForm.email = '';
                 bindEmailForm.emailCode = '';
                 showToast(emailChangeMode.value ? '邮箱已更换，旧邮箱不能再用于登录' : '邮箱绑定成功', 'success');
@@ -2046,7 +2050,7 @@ const app = createApp({
                     // The login token names the user, so a rename comes with a fresh one.
                     userToken.value = renamed.token;
                     currentUser.value = { ...currentUser.value, ...renamed.user };
-                    storeLoginChange(renamed.token);
+                    storeLoginChange(renamed.token, currentUser.value.id);
                 }
                 if (userSettingsForm.avatarImage || userSettingsForm.removeAvatar) {
                     const avatar = userSettingsForm.avatarImage
@@ -3988,9 +3992,13 @@ const app = createApp({
             }
         };
         const certificationEndpoint = API_BASE + '/api/user/author-certification';
-        const closeUpload = () => { showUploadModal.value = false; };
+        const closeUpload = () => {
+            if (rulesPanel.value?.editing) return rulesPanel.value.cancelEdit();
+            showUploadModal.value = false;
+        };
         const continueUpload = () => {
             if (!authorRules.state.ready || cardPauseNotice.value) return;
+            if (showUploadModal.value && uploadStep.value === 'rules' && !rulesPanel.value?.ready) return;
             if (!isLoggedIn.value && !isAdmin.value) {
                 resumeCardAfterLogin = true;
                 closeUpload();
@@ -6291,7 +6299,7 @@ const app = createApp({
             openNotification, notificationDestination, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
             TIP_PRESETS, tipsEnabled, canTipAuthor, showTipModal, danmakuItems, removeDanmaku, tipCookies, tipMessage, tipCookiesValid, tipSubmitting, openTipModal, submitTip, receivedTips, authorHueStyle, formatJoinDate, isSelf, followBusy, toggleFollow, pickAvatar, loading, searchQuery, selectedTag, clearCardFilters, pagedCards, defaultAvatar,
             showUploadModal, guide, uploadDialog, uploadTitle, uploadStep, closeUpload, continueUpload, finishCertification,
-            isCertifiedAuthor, needsCertification, certificationEndpoint, userAuthHeaders, authorRulesState: authorRules.state, showSearchModal, searchTrigger, searchInput, openSearch, closeSearch,
+            isCertifiedAuthor, needsCertification, certificationEndpoint, userAuthHeaders, rulesPanel, showSearchModal, searchTrigger, searchInput, openSearch, closeSearch,
             searchDraft, searchMode, setSearchMode, searchPlaceholder, publicAuthors: authorLookup.result, submitWorkSearch, onSearchEnter, showUserMenu, uploadingCard, uploadingTemplate, isUploading, isUploadingTemplate,
             editingTemplate, showTemplateEditModal, isTemplateEditSaving, startEditTemplate, handleEditTemplateFileSelect, confirmEditTemplate,
             selectedTemplate, selectedTemplateLoading, selectedTemplatePreviewItems, openTemplateDetail, closeTemplateDetail,

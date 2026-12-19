@@ -15,6 +15,26 @@ const SquareAPI = (() => {
   const pageChange = stored(changeKey);
   const pageToken = stored("user_token") || "";
   const token = () => Boolean(pageToken);
+  // 只用于在首屏请求前找到当前账号在本机的偏好，实际身份仍由服务端核对。
+  const viewerKey = "wanxiang-viewer-v1";
+  let owner = pageToken ? null : "guest";
+  if (pageToken) {
+    try {
+      const cached = JSON.parse(stored(viewerKey));
+      if (cached?.id && cached.change === pageChange) owner = cached.id;
+    } catch {}
+  }
+  const partitionKey = () => owner ? "wanxiang-partitions-v1:" + owner : "";
+  function readPartitions() {
+    try { return owner ? JSON.parse(stored(partitionKey())) : null; }
+    catch { return null; }
+  }
+  function bindViewer(id) {
+    if (!id || !pageToken || owner === id) return false;
+    owner = id;
+    try { localStorage.setItem(viewerKey, JSON.stringify({ id, change: pageChange })); } catch {}
+    return true;
+  }
   let reloading = false;
   function ensureAccount(event) {
     if (reloading) return false;
@@ -55,6 +75,7 @@ const SquareAPI = (() => {
     const current = localStorage.getItem("user_token");
     if (current && current !== pageToken) return ensureAccount({ key: "user_token", newValue: current });
     localStorage.removeItem("user_token");
+    try { localStorage.removeItem(viewerKey); } catch {}
     try { localStorage.removeItem("r18_confirmed"); } catch {}
     try { localStorage.setItem(changeKey, Date.now() + "-" + Math.random()); } catch {}
     // 当前标签页不会收到自己触发的 storage 事件。
@@ -171,9 +192,9 @@ const SquareAPI = (() => {
   const isolated = () => labData;
   const rules = SquareDiscovery.rules();
   // 与后续脚本和页面编译并行。和正常加载共用同一条请求，保留账号与屏蔽条件。
-  let firstShelf = !lab && globalThis.document?.currentScript?.hasAttribute("data-preload-newest")
+  let firstShelf = !lab && !readPartitions() && globalThis.document?.currentScript?.hasAttribute("data-preload-newest")
     ? shelf("newest").catch(() => null) : null;
-  async function catalog(onShelf) {
+  async function catalog(onShelf, partitions = "", signal) {
     const limits = rules.params.size ? "&" + rules.params : "";
     // 访客不看 R18；登录后照原广场按账号显示，封面要先确认年龄才露出。
     const signedIn = !!token();
@@ -183,7 +204,7 @@ const SquareAPI = (() => {
         .then((r) => r.isolated)
         .catch(() => false);
     const map = new Map();
-    if (labData) {
+    if (labData && !partitions) {
       // Revalidate the snapshot so a refreshed sample is never hidden by the cache.
       for (const c of await fetch("/samples/cards.json", {
         cache: "no-cache",
@@ -204,14 +225,15 @@ const SquareAPI = (() => {
     }
     // 每栏各自取，一栏出错只空那一栏（页面上有重试），全部出错才算整页加载失败。
     const failed = [];
-    if (!labData) {
+    if (!labData || partitions) {
       const keys = Object.keys(sectionNames);
-      const newest = firstShelf;
+      const newest = partitions ? null : firstShelf;
       firstShelf = null;
       const load = async (key) => {
+        if (signal?.aborted) return;
         let list;
         try {
-          list = await (key === "newest" && newest ? newest : shelf(key));
+          list = await (key === "newest" && newest ? newest : shelf(key, partitions, signal));
           if (!Array.isArray(list)) throw Error("作品加载失败");
         } catch {
           failed.push(key);
@@ -258,17 +280,17 @@ const SquareAPI = (() => {
     rules.allows(c, signedIn) &&
     (!c.review_status || c.review_status === "approved");
   // 首页某一栏（最新上架、本周热门……）的前 42 部。
-  function shelf(key) {
+  function shelf(key, partitions = "", signal) {
     const limits = rules.params.size ? "&" + rules.params : "";
     const r18 = token() ? "" : "&exclude_r18=1";
-    const path = "/api/cards?view=list&limit=42&shelf=1" + r18 + "&sort=" + key + limits;
+    const path = "/api/cards?view=list&limit=42&shelf=1" + r18 + "&sort=" + key + limits + (partitions ? "&" + partitions : "");
     const priority = key === "newest" || key === "releases" ? "high" : "low";
-    return api(path, undefined, "GET", undefined, false, priority);
+    return api(path, undefined, "GET", signal, false, priority);
   }
   // 单独重取一栏：按原顺序给出这一栏的作品。
-  async function reloadShelf(key) {
+  async function reloadShelf(key, partitions, signal) {
     const signedIn = !!token();
-    const list = (await shelf(key)).filter((c) => publicCard(c, signedIn));
+    const list = (await shelf(key, partitions, signal)).filter((c) => publicCard(c, signedIn));
     return prepareCatalog(list).map((c, i) => ({ card: c, rank: i + 1 }));
   }
   async function getCard(id, signal) {
@@ -374,6 +396,7 @@ const SquareAPI = (() => {
     page,
     authors,
     token,
+    partitionKey, readPartitions, bindViewer,
     logout,
     ensureAccount,
     href,
@@ -468,6 +491,7 @@ const hubMixin = {
       }
       try {
         this.user = (await SquareAPI.api("/api/user/me")).user;
+        if (SquareAPI.bindViewer(this.user.id)) this.restorePartitions?.();
         this.loadMyWorks();
         this.r18Viewer = SquareR18.viewer();
         const page = await SquareCollections.load(SquareAPI.api, {
@@ -602,7 +626,7 @@ const hubMixin = {
         ).catch(() => null);
         if (version !== this.navigationVersion) return;
         if (info?.id) {
-          const filters = linkedView("explore");
+          const filters = linkedView(this.partitions, "explore");
           history.replaceState(null, "", "/?v=5");
           this.route("探索", { ...filters, writer: { id: info.id, user: info.username } });
         } else {
@@ -675,6 +699,7 @@ const hubMixin = {
         if (blocksChanged()) location.reload();
         else {
           refreshAdmin();
+          this.restorePartitions?.();
           this.syncAccount();
         }
       }
@@ -685,6 +710,8 @@ const hubMixin = {
         SquareAPI.ensureAccount(e);
       if (SquareDiscovery.keys.includes(e.key) && blocksChanged())
         location.reload();
+      if (e.key && e.key === SquareAPI.partitionKey() && SquareAPI.ensureAccount())
+        this.restorePartitions?.();
     });
     window.addEventListener("forum-theme-change", (e) => {
       this.p.light = e.detail === "light";

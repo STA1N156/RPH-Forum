@@ -114,6 +114,32 @@ function rankingList(token = "") {
   return { app, calls };
 }
 
+test("分页榜、随机推荐、抽卡候选及回填共用全局分区，旧推荐迟到不回填", async () => {
+  const { app, calls } = rankingList("member");
+  app.partitions = { audiences: ["female", "general"], ratings: ["r18"] };
+  for (const key of ["hot", "favorites"]) {
+    app.ranking = key;
+    const p = new URLSearchParams(app.remoteSpec.params);
+    assert.equal(p.get("audiences"), "female,general");
+    assert.equal(p.get("only_r18"), "1");
+  }
+  const range = { include: [], exclude: [] }, ctl = new AbortController();
+  const pending = [app.loadRecHome(), app.drawPool(range, ctl.signal), app.drawFetch(range, ["a"], ctl.signal)];
+  assert.deepEqual(calls.map(c => c.p.get("sort")), ["random", "draw", "draw"]);
+  assert.equal(calls[1].p.get("ids_only"), "1");
+  assert.deepEqual(JSON.parse(calls[2].p.get("draw_ids")), ["a"]);
+  app.recHome = { items: [], busy: false, error: "" };
+  for (const { p, resolve } of calls) {
+    assert.equal(p.get("audiences"), "female,general");
+    assert.equal(p.get("only_r18"), "1");
+    assert.equal(p.get("exclude_r18"), null);
+    resolve({ items: [card({id:"a"})] });
+  }
+  await Promise.all(pending);
+  assert.equal(app.recHome.items.length, 0);
+  assert.equal(app.exploreLinked, false);
+});
+
 test("周期榜复用首页；总榜和收藏最多按需分页、保留服务端顺序和名次", async () => {
   const { app, calls } = rankingList();
   for (const key of app.homeCharts) {

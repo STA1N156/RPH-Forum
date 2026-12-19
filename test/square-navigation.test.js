@@ -27,7 +27,11 @@ function page(path, previous = null, request = async () => ({}), storage = new M
   };
   location.assign = address => history.pushState(null, "", address);
   const ctx = vm.createContext({
-    URL, URLSearchParams, history, location, innerWidth: 390, setInterval() {}, setTimeout() {},
+    URL, URLSearchParams, AbortController, history, location, innerWidth: 390, setInterval() {}, setTimeout() {},
+    localStorage: {
+      getItem: k => storage.get("local:" + k) ?? null, setItem: (k,v) => storage.set("local:" + k,v),
+      removeItem: k => storage.delete("local:" + k),
+    },
     sessionStorage: {
       getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k),
     },
@@ -67,7 +71,9 @@ function page(path, previous = null, request = async () => ({}), storage = new M
   };
   for (const [key, get] of Object.entries({ detailOpen: root.computed.detailOpen, home: root.computed.home,
     sorts: remote.computed.sortChoices, browseAddress: root.computed.browseAddress,
-    activeAudience: root.computed.activeAudience, draftReady: root.computed.draftReady }))
+    activeAudience: root.computed.activeAudience, draftReady: root.computed.draftReady, localDraft: root.computed.localDraft,
+    partitionScope: root.computed.partitionScope, partitionCards: root.computed.partitionCards,
+    catalogPage: sections.computed.catalogPage }))
     Object.defineProperty(app, key, { get });
   const mounted = root.mounted.call(app);
   return { app, api, location, entries, history, mounted, ctx, sync: root.watch.browseAddress.bind(app) };
@@ -122,6 +128,71 @@ test("工作台和旧链接的标签、关键词与排序可以独立打开", as
   await mounted;
   assert.equal(app.tab, "探索");
   assert.equal(app.filters.tags[0], "纯爱");
+});
+
+test("应用分区留在当前页，主页、榜单和抽卡同步，频道与分享链接临时覆盖，重复导航不清偏好", async () => {
+  const storage = new Map();
+  const { app, mounted, history } = page("/?v=5#home", null, undefined, storage);
+  await mounted;
+  app.cards = [{id:1, audience:"male"}, {id:2, audience:"female"}];
+  app.open("高级筛选");
+  app.draft.audiences = ["female"];
+  app.apply();
+  assert.equal(app.tab, "广场");
+  assert.deepEqual(app.partitionCards.map(c => c.id), [2]);
+  assert.equal(app.panel.open, false);
+  app.browse("hot");
+  app.open("高级筛选");
+  app.draft.audiences = ["male"];
+  app.apply();
+  assert.equal(app.tab, "排行榜");
+  assert.equal(app.ranking, "hot");
+  history.back();
+  assert.equal(app.partitionScope, "audiences=male");
+  assert.deepEqual([...app.filters.audiences], ["male"]);
+  app.route("抽卡");
+  app.open("高级筛选");
+  app.draft.audiences = ["female"];
+  app.apply();
+  assert.equal(app.tab, "抽卡");
+  app.audienceChannel("male");
+  assert.equal(app.activeAudience, "male");
+  app.go("探索");
+  app.go("探索");
+  assert.equal(app.partitionScope, "audiences=female");
+  const share = page("/?v=5&audiences=general#explore", null, undefined, storage);
+  await share.mounted;
+  assert.deepEqual([...share.app.filters.audiences], ["general"]);
+  const fresh = page("/?v=5#explore", null, undefined, storage);
+  await fresh.mounted;
+  assert.deepEqual([...fresh.app.filters.audiences], ["female"]);
+  fresh.app.showAllPartitions();
+  assert.equal(fresh.app.partitionScope, "");
+  assert.equal(storage.has("local:wanxiang-partitions-v1:guest"), false);
+});
+
+test("旧首页慢回包和重试都不能把上一个分区的作品放回去", async () => {
+  const slow = Promise.withResolvers(), retry = Promise.withResolvers();
+  let old;
+  const { app, api, mounted } = page("/?v=5#home", null, undefined, undefined, async (show, query, signal) => {
+    if (!query) {
+      old = signal;
+      await slow.promise;
+      show("newest", [{ id: "old" }]);
+      show("weekly", null);
+    } else show("daily", [{ id: query }]);
+    return [];
+  });
+  app.mergeCatalog = rows => app.cards.push(...rows);
+  api.reloadShelf = () => retry.promise;
+  const pending = app.retryShelf("newest");
+  app.changePartitions({ audiences: ["female"] });
+  assert.ok(old.aborted);
+  slow.resolve();
+  retry.resolve([{card:{id:"retried"},rank:1}]);
+  await Promise.all([mounted, pending]);
+  assert.deepEqual(Array.from(app.cards, c => c.id), ["audiences=female"]);
+  assert.equal(app.failedShelves.length, 0);
 });
 
 test("受众频道与分级多选能随详情、工作台和历史导航返回，清除后不污染其他页面", async () => {

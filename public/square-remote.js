@@ -242,8 +242,9 @@ const remoteMixin = (() => {
     computed: {
       remoteSpec() {
         if (this.pagedRanking) {
-          // 只继承长期屏蔽和访客限制，不带探索关键词、作者、无收益区等条件。
+          // 榜单继承全局分区，不带探索关键词、作者、无收益区等条件。
           const p = baseParams();
+          addPartitions(p, this.partitions);
           p.set("zone", "reviewed");
           p.set("ranking", "1");
           p.set("sort", this.ranking);
@@ -804,6 +805,7 @@ const remoteMixin = (() => {
       // 仅加载候选 ID。抽中后一次取齐卡面，服务端会再次检查下架、屏蔽和分级。
       drawParams(range) {
         const p = baseParams();
+        addPartitions(p, this.partitions);
         p.set("sort", "draw");
         if (range.genre) p.set("genre", range.genre);
         mergeList(p, "blocked", range.exclude);
@@ -831,14 +833,15 @@ const remoteMixin = (() => {
         home.busy = true;
         home.error = "";
         const p = baseParams();
+        addPartitions(p, this.partitions);
         p.set("sort", "random");
         p.set("seed", String(this.seed));
         for (const [k, value] of Object.entries(this.recSnapshot)) p.set(k, value);
         p.set("limit", "12");
         const seed = this.seed;
         try {
-          const page = await SquareAPI.page("/api/cards?" + p);
-          if (seed !== this.seed) return;
+          const page = await SquareAPI.page("/api/cards?" + p, this.catalogController?.signal);
+          if (seed !== this.seed || home !== this.recHome) return;
           home.items = this.adopt(page.items.filter((c) => c.review_status === "approved"));
           // 这个标签页第一次装好首页推荐时，探索页的随机推荐记下这 12 张，开头就不再重复它们。
           if (!this.exploreLinked && this.tab !== "探索") {
@@ -847,7 +850,7 @@ const remoteMixin = (() => {
             this.saveSession();
           }
         } catch (e) {
-          home.error = e.message || "推荐加载失败";
+          if (seed === this.seed && home === this.recHome) home.error = e.message || "推荐加载失败";
         } finally {
           if (seed === this.seed) home.busy = false;
         }
@@ -879,24 +882,34 @@ const remoteMixin = (() => {
         this.reset();
         this.pageMotion("tab");
       },
-      // 全站热门标签和各频道作品数，开页时取一次。
+      // 题材随全局分区更新。受众频道是切换入口，各自统计当前分级内可见的作品。
       async loadSiteFacts() {
-        const tags = SquareAPI.api("/api/cards/tags?limit=200&scope=public")
+        const version = this.catalogVersion;
+        const signal = this.catalogController?.signal;
+        const tags = this.siteTags.length ? null : SquareAPI.api("/api/cards/tags?limit=200&scope=public")
           .then((rows) => {
             if (Array.isArray(rows)) this.siteTags = rows;
           })
           .catch(() => {});
         const p = baseParams();
+        addPartitions(p, this.partitions);
         p.set("sort", "newest");
         p.set("group", "genre");
-        const counts = SquareAPI.api("/api/cards/counts?" + p).then(({ counts, audiences }) => {
-          this.audienceCounts = audiences || null;
+        const fetchCounts = params => SquareAPI.api("/api/cards/counts?" + params, undefined, "GET", signal);
+        const filtered = fetchCounts(p);
+        const byRating = new URLSearchParams(p);
+        byRating.delete("audiences");
+        const channels = (p.has("audiences") ? fetchCounts(byRating) : filtered).then(({ audiences }) => {
+          if (version === this.catalogVersion) this.audienceCounts = audiences || null;
+        }).catch(() => {});
+        const counts = filtered.then(({ counts }) => {
+          if (version !== this.catalogVersion) return;
           if (!Array.isArray(counts)) return;
           const map = Object.fromEntries([...GENRES, "其他"].map(g => [g, 0]));
           for (const { genre, count } of counts) map[GENRES.includes(genre) ? genre : "其他"] += count;
           this.genreCounts = map;
         }).catch(() => {});
-        await Promise.all([tags, counts]);
+        await Promise.all([tags, counts, channels]);
       },
     },
   };

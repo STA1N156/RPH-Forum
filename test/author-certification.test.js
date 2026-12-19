@@ -68,6 +68,58 @@ async function forum(t) {
     return { base, start, stop, db, account, request, login };
 }
 
+test('upload notice supports shared moderator/admin edits without granting other settings access', async t => {
+    const { db, base, start, stop, account, login, request } = await forum(t);
+    const readerId = account('writer', 100000001);
+    const moderatorId = account('reviewer', 100000002);
+    db.prepare('UPDATE users SET is_certified_author=1 WHERE id=?').run(readerId);
+    db.prepare('UPDATE users SET is_moderator=1 WHERE id=?').run(moderatorId);
+    const { token: author } = await login('writer');
+    const { token: moderator } = await login('reviewer');
+    const view = '/api/author-upload-rules';
+    const edit = '/api/moderation/author-upload-rules';
+    const load = () => request('GET', view);
+    const initial = { revision: 0, content: null };
+    const content = { intro: '请标明来源。', title: '自定义标题', rules: '甲。说明\n乙 <b>原样文字</b>' };
+    const draft = { revision: 0, content };
+    assert.deepEqual(await load(), initial);
+    await request('PUT', edit, null, draft, 401);
+    await request('PUT', edit, author, draft, 403);
+    await request('PUT', '/api/admin/settings', moderator, { announcement_title: 'test' }, 401);
+    await request('PUT', edit, moderator, { content: null }, 400);
+    for (const invalid of [{ title: ' ' }, { intro: 99 }, { rules: [] }, { rules: 'a'.repeat(12001) }]) {
+        await request('PUT', edit, moderator, { revision: 0, content: { ...content, ...invalid } }, 400);
+    }
+    assert.deepEqual(await load(), initial);
+    const first = await request('PUT', edit, moderator,
+        { revision: 0, content: { ...content, announcement_title: 'ignored' } });
+    assert.deepEqual(first, { revision: 1, content });
+    assert.deepEqual(await load(), first);
+    await request('PUT', edit, moderator, draft, 409);
+    db.prepare('UPDATE users SET is_moderator=0 WHERE id=?').run(moderatorId);
+    await request('PUT', edit, moderator, { revision: 1, content: null }, 403);
+    await stop();
+    await start();
+    assert.deepEqual(await load(), first);
+    const session = await fetch(base + '/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password })
+    });
+    assert.equal(session.status, 200);
+    const headers = { cookie: session.headers.get('set-cookie').split(';')[0], Origin: base, 'Content-Type': 'application/json' };
+    async function publish(revision, content) {
+        const result = await fetch(base + edit, { method: 'PUT', headers, body: JSON.stringify({ revision, content }) });
+        assert.equal(result.status, 200);
+        return result.json();
+    }
+    const second = await publish(1, { ...content, rules: '管理员修订' });
+    assert.equal(second.content.rules, '管理员修订');
+    assert.deepEqual(await load(), second);
+    await publish(2, null);
+    assert.deepEqual(await load(), { revision: 3, content: null });
+    const log = db.prepare("SELECT user_type FROM operation_logs WHERE action='update_author_upload_rules' ORDER BY id").all();
+    assert.deepEqual(log.map(row => row.user_type), ['user', 'admin', 'admin']);
+});
+
 test('historical card submissions certify their authors, including reliable records of deleted works', async t => {
     const { db, start, stop, account, login, request } = await forum(t);
     await stop();
@@ -175,4 +227,53 @@ test('certification gates first publication, survives deletion and restart, and 
     const paused = await request('POST', '/api/cards', returning.token, work, 429);
     assert.equal(paused.code, 'CARD_SUBMISSION_PAUSED');
     assert.equal((await request('GET', '/api/user/card-submission-quota', returning.token)).used, 0);
+});
+
+test('upload rules stay read-only until loaded, bind plain text and retain failed edits', async () => {
+    const vm = require('node:vm');
+    const asset = file => fs.readFile(path.join(__dirname, '..', 'public', file), 'utf8');
+    const Vue = vm.runInNewContext(await asset('vue.global.js') + '\nVue');
+    let load, api, panel;
+    const ctx = { Vue: { ...Vue, onMounted: cb => { load = cb; }, onBeforeUnmount() {} },
+        AbortController, clearTimeout, setTimeout, fetch: (...args) => api(...args) };
+    const component = vm.runInNewContext((await asset('author-upload-rules.js')).replace('export default', 'const component =') + '\ncomponent', ctx);
+    const props = Vue.reactive({ canEdit: false, authHeaders: () => ({}) });
+    const state = component.setup(props, { expose(p) { panel = Vue.proxyRefs(p); } });
+    const render = Vue.compile(component.template, { decodeEntities: s => s, hoistStatic: false });
+    function elements() {
+        const out = [];
+        function visit(node) {
+            if (typeof node.type === 'string') out.push(node);
+            if (Array.isArray(node.children)) node.children.forEach(visit);
+        }
+        visit(render(Vue.proxyRefs({ ...props, ...state }), []));
+        return out;
+    }
+    const offline = async () => { throw Error('offline'); };
+    api = offline;
+    await load();
+    assert.equal(panel.ready, false);
+    assert.match(state.error.value, /失败/);
+    api = async () => Response.json({ revision: 0, content: null });
+    await state.request();
+    assert.equal(panel.ready, true);
+    assert.equal(elements().filter(n => n.type === 'li').length, 10);
+    assert.equal(elements().some(n => n.type === 'button'), false);
+    props.canEdit = true;
+    elements().find(n => n.children === '编辑须知').props.onClick();
+    assert.equal(panel.ready, false);
+    assert.equal(elements().filter(n => n.type === 'textarea').length, 2);
+    state.draft.value.rules = '第一条。示例\n\n第二条。\n<b>文本</b>';
+    state.preview.value = true;
+    assert.equal(elements().filter(n => n.type === 'li').length, 3);
+    assert.equal(elements().some(n => n.type === 'b' || n.props?.innerHTML), false);
+    api = offline;
+    await state.request(true);
+    assert.match(state.error.value, /草稿已保留/);
+    assert.equal(state.items.value[2].body, '<b>文本</b>');
+    panel.cancelEdit();
+    assert.equal(state.discard.value, true);
+    panel.cancelEdit();
+    assert.equal(panel.ready, true);
+    assert.equal(state.items.value.length, 10);
 });

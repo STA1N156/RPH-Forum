@@ -746,6 +746,70 @@ body.studio {
 .studio .author-upload-rules h3 {
   font-size: 16px !important;
 }
+.studio .author-upload-rules .author-attribution {
+  white-space: pre-line;
+}
+.rules-editor-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.rules-editor-actions > :first-child {
+  margin-inline-end: auto;
+}
+.rules-editor-actions [role="status"],
+.rules-draft-note {
+  color: var(--c-accent-text);
+  margin-bottom: 6px;
+}
+.rules-editor-actions button {
+  border-radius: 10px;
+  background: var(--c-accent-soft);
+  color: var(--c-accent-text);
+  padding: 6px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.rules-editor-actions button:disabled {
+  cursor: default;
+  opacity: .52;
+}
+.rules-editor label {
+  display: block;
+  margin-bottom: 14px;
+  font-weight: 600;
+  color: var(--c-text);
+}
+.rules-editor label span {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--c-text-2);
+}
+.rules-editor :is(input, textarea) {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  margin-top: 5px;
+  border: 1px solid var(--c-border);
+  font-weight: 400;
+  line-height: 1.65;
+  resize: vertical;
+}
+.rules-editor :is(input, textarea):focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}
+@media (max-width: 510px) {
+  .rules-editor-actions button {
+    flex: 1 0 40%;
+    min-height: 42px;
+  }
+  .rules-editor-actions > strong { width: 100%; }
+  .rules-editor :is(input, textarea) { font-size: 16px; }
+}
 .studio .upload-drop {
   background: var(--c-accent-soft) !important;
   border: 1px dashed var(--c-accent-edge) !important;

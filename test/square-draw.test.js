@@ -38,6 +38,28 @@ function setup(pool, localStorage = storage(), sessionStorage = storage()) {
   };
 }
 
+test("换全局分区保留抽卡标签，隔离轮次并丢弃旧分区在途结果", async () => {
+  const { page, changeRange, leave } = setup(poolOf(25));
+  page.include = ["日常"];
+  page.partitionScope = "audiences=male";
+  const first = page.rangeKey;
+  const late = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  page.fetchDraw = (_, ids, signal) => { started.resolve(signal); return late.promise; };
+  const request = page.draw(1);
+  const signal = await started.promise;
+  page.partitionScope = "audiences=female";
+  changeRange();
+  assert.equal(signal.aborted, true);
+  assert.notEqual(page.rangeKey, first);
+  assert.equal(page.eligible, null);
+  assert.deepEqual(page.include, ["日常"]);
+  late.resolve([approved("card-0")]);
+  await request;
+  assert.equal(page.result.length, 0);
+  leave();
+});
+
 for (const n of [1, 7, 13, 144]) {
   test(`抽卡池 ${n} 部，单抽和十连交替，每轮遍历全池，跨轮同一手也不重复`, async () => {
     const pool = poolOf(n);
