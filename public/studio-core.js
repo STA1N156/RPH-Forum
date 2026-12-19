@@ -905,7 +905,7 @@ const app = createApp({
     components: {
         AuthorUploadRules: authorRules.component,
         AuthorUploadGate: uploadComponent('/author-upload-gate.js').component,
-        WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, TyphonCup, RejectionHistory, PreviewTimeouts, CardHolds, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
+        WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, RejectionHistory, PreviewTimeouts, CardHolds, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
     setup() {
         const defaultAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==';
 
@@ -1113,11 +1113,6 @@ const app = createApp({
             if (titleWords.value.length) params.set('blocked_titles', JSON.stringify(titleWords.value));
             if (blockedAuthors.value.length) params.set('blocked_authors', JSON.stringify(blockedAuthors.value.map(a => a.id)));
             return params;
-        };
-        const cupOpen = ref(StudioShell.path().replace(/\/$/, '') === '/events/typhon');
-        const enterCup = () => {
-            cupOpen.value = true;
-            window.scrollTo(0, 0);
         };
         // An author page lists one uploader's public works; this is the profile shown above them.
         const viewingAuthor = ref(null);
@@ -2641,7 +2636,7 @@ const app = createApp({
             } catch {}
         };
         const fetchCards = async (options = {}) => {
-            if (cupOpen.value || contentSection.value === 'uitemplates') return;
+            if (contentSection.value === 'uitemplates') return;
             const { page = 1 } = options;
             const force = options.force ?? Object.keys(options).length === 0;
             uiTemplatesRequestController?.abort();
@@ -2773,7 +2768,7 @@ const app = createApp({
         };
 
         const fetchUiTemplates = async (options = {}) => {
-            if (cupOpen.value || contentSection.value !== 'uitemplates') return;
+            if (contentSection.value !== 'uitemplates') return;
             const pageSize = catalogPageSize.value;
             const { page = 1 } = options;
             const force = options.force ?? Object.keys(options).length === 0;
@@ -3279,7 +3274,6 @@ const app = createApp({
             return match ? { type: match[1], id: decodeURIComponent(match[2]) } : { type: 'home', id: '' };
         };
         const routePath = computed(() => {
-            if (cupOpen.value) return '/events/typhon';
             if (selectedCard.value?.id) return '/card/' + encodeURIComponent(selectedCard.value.id);
             if (selectedTemplate.value?.id) return '/template/' + encodeURIComponent(selectedTemplate.value.id);
             if (currentTab.value === 'author' && viewingAuthor.value?.id) return '/author/' + viewingAuthor.value.id;
@@ -3332,9 +3326,7 @@ const app = createApp({
             pendingR18Card = null;
         });
         const applyLocationRoute = async () => {
-            cupOpen.value = StudioShell.path().replace(/\/$/, '') === '/events/typhon';
             if (!selectedCard.value && detailRequest) stopPreviewOpening();
-            if (cupOpen.value) return;
             const path = StudioShell.path();
             const route = parseRoute(path);
             if (route.type !== 'card' && selectedCard.value) closeSelectedCard();
@@ -4042,7 +4034,7 @@ const app = createApp({
                 showToast('模板已删除', 'success');
                 if (selectedTemplate.value?.id === template.id) closeTemplateDetail();
                 uiTemplatePageCache.clear();
-                const active = !cupOpen.value && contentSection.value === 'uitemplates';
+                const active = contentSection.value === 'uitemplates';
                 if (active) fetchUiTemplates({ page: currentPage.value, force: true });
                 if ((!active || !isReviewQueue.value) && template.review_status === 'pending') {
                     StudioShell.requestReviewCount('templates');
@@ -5092,11 +5084,14 @@ const app = createApp({
             rulesDialog.value.showModal();
             rulesDialog.value.scrollTop = 0;
         };
+        const isRulesLink = link => {
+            const url = window.ForumLinks.destination(link.getAttribute('href'));
+            return url?.origin === location.origin && url.pathname === '/recommendation-rules.html';
+        };
         const onAnnouncementLink = event => {
             const link = event.target.closest('a[href]');
-            if (!link || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-            const url = new URL(link.href);
-            if (url.origin === location.origin && url.pathname === '/recommendation-rules.html') {
+            if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            if (isRulesLink(link)) {
                 event.preventDefault();
                 openRecommendationRules();
             }
@@ -5114,14 +5109,8 @@ const app = createApp({
             try {
                 const parser = new DOMParser();
                 const doc = parser.parseFromString(html, 'text/html');
-                doc.querySelectorAll('a').forEach(link => {
-                    if (link.getAttribute('href') === '/recommendation-rules.html') {
-                        link.removeAttribute('target');
-                        link.setAttribute('aria-haspopup', 'dialog');
-                        return;
-                    }
-                    link.setAttribute('target', '_blank');
-                    link.setAttribute('rel', 'noopener noreferrer');
+                doc.querySelectorAll('a[href]').forEach(link => {
+                    if (window.ForumLinks.prepare(link) && isRulesLink(link)) link.setAttribute('aria-haspopup', 'dialog');
                 });
                 return doc.body.innerHTML;
             } catch {
@@ -5641,7 +5630,7 @@ const app = createApp({
         const pendingCardPage = ref(null);
         const jumpPageInput = ref('');
         watch(viewportPageSize, (size, previousSize) => {
-            if (!isDiscoveryList.value || cupOpen.value) return;
+            if (!isDiscoveryList.value) return;
             const firstItem = ((pendingCardPage.value ?? currentPage.value) - 1) * previousSize;
             fetchCards({ page: Math.floor(firstItem / size) + 1 });
         });
@@ -5918,24 +5907,6 @@ const app = createApp({
                 if (!isReviewQueue.value) fetchCardTags({ reset: true });
             }
         });
-        watch(cupOpen, (open) => {
-            if (!open && isDiscoveryList.value && !cards.value.length) fetchCards({ page: 1 });
-            if (document.hidden || showSearchModal.value || selectedCard.value || selectedTemplate.value) return;
-            const page = document.querySelector(open ? '.cup-page' : '.site-main.plaza-home');
-            if (!page) return;
-            if (document.activeElement === document.body) {
-                const focusTarget = open ? page : page.querySelector('.cup-banner');
-                focusTarget?.focus({ preventScroll: true });
-            }
-            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-            page.animate?.([
-                { transform: open ? 'translateX(9px)' : 'translateX(-9px)' },
-                { transform: 'none' }
-            ], { id: 'cup-route', duration: 180, easing: 'cubic-bezier(.2,.75,.25,1)' });
-        }, { flush: 'post' });
-        watch([showSearchModal, currentTab, selectedCard, selectedTemplate], () => {
-            if (cupOpen.value) cupOpen.value = false;
-        });
         watch(() => showUserAuthModal.value, (val) => {
             if (val) resetTurnstile();
             else if (!showEmailBindModal.value) resetTurnstile();
@@ -6019,6 +5990,7 @@ const app = createApp({
         };
 
         onMounted(() => {
+            if (StudioShell.studio.intent === 'cup') return StudioShell.start();
             // A shared address opens once the session is known, so permissions and the R18 choice are the visitor's own.
             // 公共公告和上传设置不参与审核授权，网络慢时也不阻塞队列首屏。
             const settings = loadPublicSettings();
@@ -6122,7 +6094,7 @@ const app = createApp({
             notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
             openNotification, notificationDestination, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
             TIP_PRESETS, tipsEnabled, canTipAuthor, showTipModal, danmakuItems, removeDanmaku, tipCookies, tipMessage, tipCookiesValid, tipSubmitting, openTipModal, submitTip, receivedTips, authorHueStyle, formatJoinDate, isSelf, followBusy, toggleFollow, pickAvatar, loading, searchQuery, selectedTag, clearCardFilters, pagedCards, defaultAvatar,
-            cupOpen, enterCup, showUploadModal, guide, uploadDialog, uploadTitle, uploadStep, closeUpload, continueUpload, finishCertification,
+            showUploadModal, guide, uploadDialog, uploadTitle, uploadStep, closeUpload, continueUpload, finishCertification,
             isCertifiedAuthor, needsCertification, certificationEndpoint, userAuthHeaders, authorRulesState: authorRules.state, showSearchModal, searchTrigger, searchInput, openSearch, closeSearch,
             searchDraft, searchMode, setSearchMode, searchPlaceholder, publicAuthors: authorLookup.result, submitWorkSearch, onSearchEnter, showUserMenu, uploadingCard, uploadingTemplate, isUploading, isUploadingTemplate,
             editingTemplate, showTemplateEditModal, isTemplateEditSaving, startEditTemplate, handleEditTemplateFileSelect, confirmEditTemplate,

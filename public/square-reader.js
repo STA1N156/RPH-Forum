@@ -16,10 +16,7 @@ function readerProse(source) {
       ALLOWED_ATTR: ["href", "src", "alt", "title", "open"],
       ALLOW_DATA_ATTR: false,
     });
-    for (const a of fragment.querySelectorAll("a[href]")) {
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-    }
+    fragment.querySelectorAll("a[href]").forEach(window.ForumLinks.prepare);
     for (const img of fragment.querySelectorAll("img")) {
       img.referrerPolicy = "no-referrer";
       img.loading = "lazy";

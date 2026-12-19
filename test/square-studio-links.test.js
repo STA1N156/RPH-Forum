@@ -6,13 +6,13 @@ const vm = require("node:vm");
 const read = name => readFileSync(join(__dirname, "../public", name), "utf8");
 const core = read("studio-core.js");
 
-async function workspace(search = "?open=overview", reviewEntry = null) {
+async function workspace(search = "?open=overview", reviewEntry = null, hash = "") {
   const visits = [];
   const browser = {
     URL, URLSearchParams, setTimeout, clearTimeout,
     document: { referrer: "", addEventListener() {} },
     location: {
-      origin: "https://test.invalid", pathname: "/studio.html", search,
+      origin: "https://test.invalid", pathname: "/studio.html", search, hash,
       assign: href => visits.push(["assign", href]),
       replace: href => visits.push(["replace", href]),
     },
@@ -79,6 +79,62 @@ test("工作台标签库在模板、审核、个人和作者列表中均直达�
 test("旧目录链接只替换一次地址，保留搜索、标签、排序和频道", async () => {
   const { visits } = await workspace("?open=catalog&q=wind+%26+rain&tag=RPG&tag=AI&tag=RPG&sort=hot&genre=现代&back=/");
   assert.deepEqual(visits, [["replace", "/?v=5&q=wind+%26+rain&tag=RPG&tag=AI&sort=hot&genre=%E7%8E%B0%E4%BB%A3#explore"]]);
+});
+
+test("提丰杯从工作台同页进入，旧链接只替换一次并保留赛区和指定章节", async () => {
+  const html = read("studio.html");
+  const anchor = html.match(/<a href="\/events\/typhon\.html"[^>]*>/)?.[0];
+  assert.ok(anchor);
+  assert.doesNotMatch(anchor, /target=|\.prevent/);
+  assert.doesNotMatch(html, /<typhon-cup|\/events\/typhon\.(js|css)/);
+  assert.doesNotMatch(core, /\bcupOpen\b/);
+  const old = await workspace("?open=cup&track=sandbox&back=%2F%3Fv%3D5", null, "#entry-title");
+  assert.deepEqual(old.visits, [["replace", "/events/typhon.html?track=sandbox#entry-title"]]);
+  assert.deepEqual((await workspace("?open=cup")).visits, [["replace", "/events/typhon.html"]]);
+  const fromTemplates = await workspace("?open=templates");
+  fromTemplates.studio.go("cup");
+  assert.deepEqual(fromTemplates.visits, [["assign", "/events/typhon.html"]]);
+  assert.equal(fromTemplates.app.contentSection, "uitemplates");
+});
+
+test("工作台公告交给共用链接工具处理，仅本地推荐规则的普通点击触发弹窗", () => {
+  const html = read("studio.html");
+  assert.match(html, /<script src="\/forum-links\.js[^"]*"><\/script>[\s\S]*<script src="\/studio-core\.js/);
+  const hrefs = ["/events/typhon.html?track=sandbox#schedule-title",
+    "https://test.invalid/recommendation-rules.html?v=2", "https://else.invalid/recommendation-rules.html"];
+  const links = hrefs.map(href => ({
+    target: "_blank",
+    getAttribute: key => key === "href" ? href : null,
+    setAttribute(key, value) { this[key] = value; },
+    removeAttribute(key) { delete this[key]; },
+  }));
+  let dialogs = 0, prevented = 0;
+  const browser = {
+    URL, location: new URL("https://test.invalid/studio.html?open=announcement"),
+    window: {}, document: { baseURI: "https://test.invalid/studio.html?open=announcement" },
+    DOMPurify: { sanitize: s => s }, marked: { parse: s => s },
+    DOMParser: class {
+      parseFromString() { return { querySelectorAll: () => links, body: { innerHTML: "ok" } }; }
+    },
+    openRecommendationRules() { dialogs++; },
+  };
+  const { render, click } = vm.runInNewContext(
+    read("forum-links.js") + "\n" +
+    core.slice(core.indexOf("const isRulesLink ="), core.indexOf("const sendCardToRPHub =")) +
+    "\n({render: renderAnnouncementMarkdown, click: onAnnouncementLink})", browser);
+  assert.equal(render("公告"), "ok");
+  assert.equal(links[0].target, undefined);
+  assert.equal(links[1].target, undefined);
+  assert.equal(links[2].target, "_blank");
+  assert.equal(links[2].rel, "noopener noreferrer");
+  assert.equal(links[1]["aria-haspopup"], "dialog");
+  assert.equal(links[2]["aria-haspopup"], undefined);
+  const press = (link, ctrlKey = false) => click({ target: { closest: () => link }, ctrlKey, preventDefault() { prevented++; } });
+  press(links[0]); press(links[2]); press(links[1], true);
+  assert.equal(prevented, 0);
+  press(links[1]);
+  assert.equal(prevented, 1);
+  assert.equal(dialogs, 1);
 });
 
 test("搜索按所在页面区分，审核记录页搜索时回到可见的作品队列", async () => {

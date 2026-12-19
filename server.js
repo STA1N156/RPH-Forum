@@ -354,7 +354,7 @@ app.use(readJsonBody, readFormBody);
 const htmlAssetCache = new Map();
 const publicAssetCache = new Map();
 const CACHED_PUBLIC_ASSETS = new Set([
-    'card-import.js', 'card-import.css',
+    'card-import.js', 'card-import.css', 'forum-links.js',
     'square-polish.css', 'square-remote.css', 'square-onboard.css', 'square-onboard.js',
     'square-remote.js', 'square-notice.js', 'square-motion.js', 'square-mate.js',
     'square-catalog.js', 'square-collections.js', 'square-discovery.js', 'square-draw.css', 'square-draw.js', 'square-frame.css', 'square-frame.js', 'square-hub.css', 'square-hub.js', 'square-reader.css', 'square-reader.js', 'square-reading.js', 'square-sections.css', 'square-sections.js', 'square-tools.css', 'square.css', 'square.js', 'studio-core.js', 'studio-shell.js', 'studio.css', 'admin-modern.css', 'lucide.min.js', 'lucide-plaza.js',
@@ -504,7 +504,12 @@ function sendCachedPublicAsset(req, res, fileName) {
 app.get('/', (req, res) => sendCachedHtml(req, res, 'index.html'));
 app.get('/index.html', (req, res) => sendCachedHtml(req, res, 'index.html'));
 // Shared addresses of a card, a UI template or an author page; the page opens the item from the path.
-app.get(['/card/:id', '/template/:id', '/author/:id', '/events/typhon'], (req, res) => sendCachedHtml(req, res, 'index.html'));
+app.get(['/card/:id', '/template/:id', '/author/:id'], (req, res) => sendCachedHtml(req, res, 'index.html'));
+// 旧分享地址直达赛事，不必先加载整套广场。浏览器会沿用原链接的章节锚点。
+app.get('/events/typhon', (req, res) => {
+    const query = req.originalUrl.indexOf('?');
+    res.redirect(302, '/events/typhon.html' + (query < 0 ? '' : req.originalUrl.slice(query)));
+});
 // Sandboxed card frames have an opaque origin. The exception applies only to
 // this public, pinned library. Card assets and APIs retain the same-origin policy.
 app.get('/jquery-3.7.1.min.js', (req, res) => {

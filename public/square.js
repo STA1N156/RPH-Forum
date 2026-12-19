@@ -206,24 +206,24 @@ const app = createApp({
         status: "live",
         label: "第一届角色卡创作赛",
         org: "RP Hub 官方赛事",
-        art: "events/typhon/key-v3.webp",
+        art: "/events/typhon/key-v3.webp",
         pos: "50% 40%",
         stats: [
           ["赛道", "3 条", "Route"],
           ["届次", "第一届", "Flag"],
           ["状态", "进行中", "Activity"],
         ],
-        href: "events/typhon.html",
+        href: "/events/typhon.html",
         tracks: [
           ["心动纯爱", "纯爱、陪伴与双向奔赴"],
           ["万象沙盒", "多角色、多势力的自由探索"],
           ["脑洞大开", "非常规视角与特殊互动规则"],
         ],
         links: [
-          ["赛事详情", "events/typhon.html"],
-          ["投稿方式", "events/typhon.html#entry-title"],
-          ["奖池", "events/typhon.html#prize-title"],
-          ["赛程", "events/typhon.html#schedule-title"],
+          ["赛事详情", "/events/typhon.html"],
+          ["投稿方式", "/events/typhon.html#entry-title"],
+          ["奖池", "/events/typhon.html#prize-title"],
+          ["赛程", "/events/typhon.html#schedule-title"],
         ],
       },
       {
@@ -232,18 +232,18 @@ const app = createApp({
         status: "past",
         label: "成绩已公布",
         org: "往届赛事",
-        art: "events/pure-love/key-v3.webp",
+        art: "/events/pure-love/key-v3.webp",
         pos: "50% 72%",
         stats: [
           ["参赛作品", "33 部", "BookOpen"],
           ["已关联广场", "25 部", "Link"],
           ["冠军得分", "91 分", "Crown"],
         ],
-        href: "events/pure-love.html",
+        href: "/events/pure-love.html",
         champion: { work: "第17天的长椅", author: "紫临", score: 91 },
         links: [
-          ["成绩册", "events/pure-love.html"],
-          ["往届目录", "events/archive.html"],
+          ["成绩册", "/events/pure-love.html"],
+          ["往届目录", "/events/archive.html"],
         ],
       },
     ],
@@ -545,9 +545,9 @@ const app = createApp({
     },
     heroSlides() {
       return [
-        { id: "typhon", art: "events/typhon/key-v3.webp", icon: "Trophy", kicker: "第一届角色卡创作赛", title: "提丰杯", text: "心动纯爱　·　万象沙盒　·　脑洞大开", cta: "查看赛事", href: "events/typhon.html" },
+        { id: "typhon", art: "/events/typhon/key-v3.webp", icon: "Trophy", kicker: "第一届角色卡创作赛", title: "提丰杯", text: "心动纯爱　·　万象沙盒　·　脑洞大开", cta: "查看赛事", href: "/events/typhon.html" },
         { id: "guide", art: "/mascot/r3/welcome-bg.webp?v=1", icon: "Compass", kicker: "新手指南", title: "第一次来广场？", text: "挑一张角色卡，试试开场，再带回 RP-Hub。" },
-        { id: "pure-love", art: "events/pure-love/key-v3.webp", icon: "Trophy", kicker: "往届赛事", title: "纯爱杯", text: "33 部参赛作品 · 25 部已关联广场", cta: "查看成绩册", href: "events/pure-love.html" },
+        { id: "pure-love", art: "/events/pure-love/key-v3.webp", icon: "Trophy", kicker: "往届赛事", title: "纯爱杯", text: "33 部参赛作品 · 25 部已关联广场", cta: "查看成绩册", href: "/events/pure-love.html" },
       ];
     },
     shownEvents() {
@@ -758,13 +758,19 @@ const app = createApp({
       this.origin = title;
       this.read(card, true);
     },
-    openSharedCard() {
+    openSharedCard(fromResults = false) {
       if (!location.hash.startsWith("#card/")) return;
       const c = this.byId.get(location.hash.slice(6));
       history.replaceState(this.pageState(), "", viewAddress(this.view()));
       if (!c) {
         this.notify("本地样本没有收录这部作品");
         return;
+      }
+      // 成绩册点作品本身就增加了一条历史记录。复用它，关闭时直接回到赛果和原筛选。
+      if (fromResults) {
+        this.sequence = [c.id];
+        this.origin = "纯爱杯成绩册";
+        return this.read(c, false, true);
       }
       const key = ["newest", "releases", "featured"].find(
         (k) => c.feedRanks?.[k],
@@ -798,9 +804,9 @@ const app = createApp({
       this.item = card;
       this.open("作品详情");
     },
-    read(c, related = false) {
+    read(c, related = false, replaceEntry = false) {
       if (!c) return;
-      if (this.needsR18(c)) return this.askR18(c, () => this.read(c, related));
+      if (this.needsR18(c)) return this.askR18(c, () => this.read(c, related, replaceEntry));
       // 推荐规则里的「兴趣推荐」要知道点开过哪些推荐卡，和原广场共用这份记录。
       if (typeof discoveryHistory !== "undefined") discoveryHistory.open(c);
       const stepping = this.detailOpen && this.panel.open;
@@ -819,7 +825,7 @@ const app = createApp({
         });
         const state = { ...history.state, detail };
         const href = viewAddress(this.view(), c.id);
-        if (stepping && !related) history.replaceState(state, "", href);
+        if (replaceEntry || (stepping && !related)) history.replaceState(state, "", href);
         else history.pushState(state, "", href);
         this.item = c;
         if (this.tab !== "足迹" || !this.p.history.includes(c.id))
@@ -902,9 +908,17 @@ const app = createApp({
       else this.filters[k] = blank()[k];
       this.reset();
     },
+    rememberLinkedView(event) {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.("a[href]");
+      if (!link || link.target === "_blank" || link.hasAttribute("download") || link.origin !== location.origin) return;
+      this.rememberView();
+      history.replaceState(this.pageState(), "");
+    },
     view() {
       return {
         tab: this.tab,
+        ...(this.tab === "赛事" ? { evSlide: this.evSlide, evFilter: this.evFilter, evView: this.evView } : {}),
         ...(this.home
           ? {
               editions: { ...this.editions },
@@ -1083,7 +1097,8 @@ const app = createApp({
     this.main = this.$refs.main;
     SquareAPI.api("/api/track/visit", { path: location.pathname }).catch(() => {});
     SquareAPI.api("/api/showcase?activity_only=1").then(({ activity }) => {
-      if (activity?.title && /^https?:\/\//i.test(activity.url)) this.activity = activity;
+      const url = activity?.title && window.ForumLinks.destination(activity.url);
+      if (url) this.activity = { ...activity, url: url.href, external: url.origin !== location.origin };
     }).catch(() => {});
     history.scrollRestoration = "manual";
     const prior = history.state;

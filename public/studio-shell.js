@@ -86,7 +86,6 @@ const StudioShell = (() => {
   function path() {
     const q = new URLSearchParams(location.search);
     const type = q.get("open");
-    if (type === "cup") return "/events/typhon";
     return itemKinds.includes(type) && validId(q.get("id"))
       ? "/" + type + "/" + q.get("id")
       : "/";
@@ -99,7 +98,7 @@ const StudioShell = (() => {
   }
   function url(target) {
     const [, kind, value] = target.split("/");
-    if (target === "/events/typhon") return address("cup");
+    if (target === "/events/typhon") return "/events/typhon.html";
     if (itemKinds.includes(kind)) return address(kind, value);
     return address(studio.page);
   }
@@ -384,7 +383,10 @@ const StudioShell = (() => {
           if (vm.isAdmin) studio.go("reviews");
           else vm.showAdminLogin = true;
         },
-        cup: () => vm.enterCup(),
+        cup: () => {
+          window.rememberEventLink?.("/events/typhon.html");
+          location.assign("/events/typhon.html");
+        },
       };
       actions[name]?.();
     },
@@ -689,6 +691,12 @@ const StudioShell = (() => {
     });
   }
   async function start() {
+    // 旧工作台赛事链接只做一次替换，避免后退时再次进入转跳页。
+    if (intent === "cup") {
+      const track = params.get("track");
+      const query = track ? "?" + new URLSearchParams({ track }) : "";
+      return location.replace("/events/typhon.html" + query + (location.hash || ""));
+    }
     studio.ready = true;
     if (vm.showEmailBindModal) {
       const done = vm.$watch(
@@ -708,7 +716,7 @@ const StudioShell = (() => {
       return;
     }
     if (!itemKinds.includes(intent)) {
-      if (intent !== "cup" && !params.has("review")) {
+      if (!params.has("review")) {
         if (intent === "catalog") return toExplore(params.get("q"), params.getAll("tag"), true);
         studio.go(intent);
         if (intent === "search" && params.has("q"))

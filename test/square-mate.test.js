@@ -52,7 +52,7 @@ test("广场横幅只用夜景，个人空间、空列表和工作台只保留�
   assert.match(studio, /guide\('upload'\)/);
 });
 
-test("往届赛事和提丰杯显示档案盒与奖杯，独立页和工作台共用同一版赛事组件", () => {
+test("往届赛事和提丰杯显示档案盒与奖杯，工作台指向同一赛事页", () => {
   const archive = read("events/archive.html");
   assert.doesNotMatch(archive, /archive\/hall/);
   assert.match(archive, /archive\/collection-small\.webp/);
@@ -63,7 +63,8 @@ test("往届赛事和提丰杯显示档案盒与奖杯，独立页和工作台�
   const source = html => html.match(/src="(\/events\/typhon\.js\?v=[^"]+)"/)?.[1];
   const script = source(read("events/typhon.html"));
   assert.ok(script);
-  assert.equal(source(read("studio.html")), script);
+  assert.match(read("studio.html"), /<a href="\/events\/typhon\.html"/);
+  assert.equal(source(read("studio.html")), undefined);
   for (const file of ["archive/collection.webp", "archive/collection-small.webp", "typhon/trophy.webp"]) {
     const image = readFileSync(join(__dirname, "../public/events", file));
     assert.equal(image.toString("ascii", 8, 12), "WEBP");

@@ -35,9 +35,7 @@
     <link rel="stylesheet" href="/rejection-dialog.css?v=20261203-approval">
     <script src="/rejection-dialog.js?v=20261219-r7"></script>
     <script src="/vue.global.js"></script>
-    <script src="/events/typhon.js?v=20261219-v12c"></script>
-    <script src="/events/page-motion.js?v=abda34a70e" defer></script>
-    <link rel="stylesheet" href="/events/typhon.css?v=20261219-v12">
+    <script src="/events/page-motion.js?v=20261219-nav4" defer></script>
     <script src="/ui-template-preview.js"></script>
     <script src="/preview-frame.js"></script>
     <script src="/square-frame.js?v=r9"></script>
@@ -262,6 +260,7 @@
     <link rel="stylesheet" href="/plaza-refresh.css?v=20261219-plain">
     <link rel="stylesheet" href="/plaza-discovery.css?v=20261219-plain">
     <script src="/lucide-plaza.js"></script>
+    <script src="/forum-links.js"></script>
     <script src="/studio-shell.js?v=20261219.6"></script>
     <link rel="stylesheet" href="/studio.css?v=20261219.8">
     <link rel="stylesheet" href="/square-onboard.css?v=15">
@@ -300,7 +299,7 @@
             <button @click="studio.go('settings')"><st-icon name="UserRoundCog"></st-icon>个人设置</button>
             <button @click="studio.go('blocks')"><st-icon name="EyeOff"></st-icon>屏蔽设置<small v-if="blockCount">{{blockCount}}</small></button>
             <b>更多</b>
-            <button @click="studio.go('cup')"><st-icon name="Trophy"></st-icon>提丰杯</button>
+            <a href="/events/typhon.html" @click.exact="studio.drawer=false"><st-icon name="Trophy"></st-icon>提丰杯</a>
             <button @click="studio.go('tags')"><st-icon name="Tags"></st-icon>标签库</button>
             <button @click="studio.go('announcement')"><st-icon name="Megaphone"></st-icon>广场公告</button>
             <button @click="studio.go('rules')"><st-icon name="BookOpen"></st-icon>推荐规则</button>
@@ -452,9 +451,8 @@
             </section>
         </dialog>
 
-        <typhon-cup v-if="cupOpen" aria-labelledby="cup-title" tabindex="-1" @leave="cupOpen = false"></typhon-cup>
         <!-- Main Content -->
-        <main v-else :inert="Boolean(selectedCard||selectedTemplate)" :class="{ 'discovery-home': isDiscoveryList, 'author-catalog': currentTab === 'author', 'plaza-home': currentTab === 'all' }" class="site-main flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full">
+        <main :inert="Boolean(selectedCard||selectedTemplate)" :class="{ 'discovery-home': isDiscoveryList, 'author-catalog': currentTab === 'author', 'plaza-home': currentTab === 'all' }" class="site-main flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full">
             <p v-if="isLoggedIn && !studio.loginStored" class="earn-note is-warn" role="alert">已登录，但浏览器未能保存登录状态。刷新或离开工作台后需要重新登录。请检查是否允许网站存储数据。</p>
             <section v-if="studio.overview" class="st-home">
               <div class="st-profile">

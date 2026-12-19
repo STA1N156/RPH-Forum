@@ -646,7 +646,7 @@
   .landing .heroText h1 {
     font-size: 58px;
   }
-  .landing .heroText a {
+  .landing .heroText .hero-cta {
     margin-top: 13px;
     height: 36px;
   }

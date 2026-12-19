@@ -122,10 +122,7 @@ const noticeMixin = (() => {
           FORBID_ATTR: ["style", "onclick", "onerror", "onload"],
         });
         const doc = new DOMParser().parseFromString(html, "text/html");
-        doc.querySelectorAll("a").forEach((a) => {
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-        });
+        doc.querySelectorAll("a[href]").forEach(window.ForumLinks.prepare);
         return doc.body.innerHTML;
       },
     },

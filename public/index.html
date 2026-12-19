@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="/square-draw.css?v=11" />
     <link rel="preload" href="fonts/ma-shan-zheng-cup.ttf" as="font" type="font/ttf" crossorigin />
     <script defer src="/square-motion.js?v=20261219.2"></script>
+    <script defer src="/events/page-motion.js?v=20261219-nav4"></script>
+    <script defer src="/forum-links.js"></script>
     <script defer fetchpriority="high" src="/vue.global.js"></script>
     <script defer fetchpriority="high" src="/square-discovery.js?v=8"></script>
     <script defer fetchpriority="high" data-preload-newest src="/square-hub.js?v=20261219.1"></script>
@@ -198,7 +200,7 @@
             随机抽卡
           </button>
         </header>
-        <main ref="main" @scroll.passive="scroll" :inert="drawer">
+        <main ref="main" @scroll.passive="scroll" @click="rememberLinkedView" :inert="drawer">
           <div class="wrap" :class="{landing:home}">
             <section
               v-if="home&&p.banner"
@@ -209,7 +211,8 @@
               @touchstart="touch=$event.touches[0];heroHold=true"
               @touchend="swipe($event);heroHold=false"
             >
-              <div v-for="(b,i) in heroSlides" :key="b.id" class="hero-slide" :class="[b.id,{now:i===slide}]" :aria-hidden="i!==slide" :inert="i!==slide">
+              <component v-for="(b,i) in heroSlides" :key="b.id" :is="b.href?'a':'div'" :href="b.href"
+                         class="hero-slide" :class="[b.id,{now:i===slide}]" :aria-hidden="i!==slide" :inert="i!==slide">
                 <img :src="b.art" alt="" :fetchpriority="i===0?'high':'low'" />
                 <div class="heroText">
                   <span>
@@ -222,12 +225,12 @@
                     跟小R逛一圈
                     <ico n="ArrowRight"></ico>
                   </button>
-                  <a v-else class="hero-cta" :href="b.href" target="_blank" rel="noopener">
+                  <strong v-else class="hero-cta">
                     {{b.cta}}
                     <ico n="ArrowRight"></ico>
-                  </a>
+                  </strong>
                 </div>
-              </div>
+              </component>
               <div class="switch">
                 <button
                   v-for="(b,i) in heroSlides"
@@ -242,7 +245,7 @@
                 <button aria-label="下一张" @click="turnHero(1)"><ico n="ChevronRight"></ico></button>
               </div>
             </section>
-            <a v-if="home&&activity" class="wx-activity" :href="activity.url" target="_blank" rel="noopener noreferrer">
+            <a v-if="home&&activity" class="wx-activity" :href="activity.url" :target="activity.external?'_blank':null" :rel="activity.external?'noopener noreferrer':null">
               <ico n="Trophy"></ico><span>{{activity.title}}</span>
               <small v-if="activity.ends_at">至 {{activity.ends_at}}</small><ico n="ArrowRight"></ico>
             </a>
@@ -457,13 +460,15 @@
                   <img :src="e.art" alt="" :style="{objectPosition:e.pos}" />
                 </div>
                 <span class="ev-chip"><ico n="Trophy"></ico>赛事</span>
+                <a class="ev-banner-link" :href="events[evSlide].href">
                 <div class="ev-hero-copy" :key="'c'+evSlide">
                   <span class="ev-pill" :class="events[evSlide].status">{{events[evSlide].status==='live'?'进行中':'往届'}}</span>
                   <small>精选赛事</small>
                   <h2>{{events[evSlide].name}}</h2>
                   <p>{{events[evSlide].label}}</p>
-                  <a class="ev-cta" :href="events[evSlide].href" target="_blank" rel="noopener">{{events[evSlide].status==='live'?'查看赛事':'查看成绩册'}}<ico n="ArrowRight"></ico></a>
+                  <strong class="ev-cta">{{events[evSlide].status==='live'?'查看赛事':'查看成绩册'}}<ico n="ArrowRight"></ico></strong>
                 </div>
+                </a>
                 <div class="ev-dots">
                   <button v-for="(e,i) in events" :key="'d'+e.id" :aria-label="e.name" :class="{now:i===evSlide}" @click="evSlide=i"></button>
                 </div>
@@ -483,14 +488,14 @@
               </div>
               <div class="ev-list" :class="evView">
                 <article v-for="e in shownEvents" :key="e.id" class="ev-item" :class="e.status">
-                  <a class="ev-art" :href="e.href" target="_blank" rel="noopener" :aria-label="e.name">
+                  <a class="ev-art" :href="e.href" :aria-label="e.name">
                     <img :src="e.art" alt="" :style="{objectPosition:e.pos}" loading="lazy" />
                     <span class="ev-pill" :class="e.status">{{e.status==='live'?'进行中':'往届'}}</span>
                   </a>
                   <span class="ev-badge" aria-hidden="true"><img src="/wanxiang.svg?v=3" alt="" width="34" height="34" /></span>
                   <div class="ev-body">
                     <p class="ev-crumb"><ico n="Trophy"></ico>{{e.org}}<i>/</i>{{e.label}}</p>
-                    <h3>{{e.name}}</h3>
+                    <h3><a :href="e.href">{{e.name}}</a></h3>
                     <ul v-if="e.tracks" class="ev-tracks">
                       <li v-for="[t,d] in e.tracks" :key="t"><b>{{t}}</b><span>{{d}}</span></li>
                     </ul>
@@ -499,7 +504,7 @@
                       <div v-for="[k,v,icon] in e.stats" :key="k"><dt><ico :n="icon"></ico>{{k}}</dt><dd>{{v}}</dd></div>
                     </dl>
                     <div class="ev-links">
-                      <a v-for="[l,href] in e.links" :key="l" :href="href" target="_blank" rel="noopener">{{l}}<ico n="ArrowUpRight"></ico></a>
+                      <a v-for="[l,href] in e.links" :key="l" :href="href">{{l}}<ico n="ArrowRight"></ico></a>
                     </div>
                   </div>
                 </article>
@@ -851,7 +856,7 @@
             <div v-if="modal==='推荐规则'" class="wx-rules">
               <div v-if="rulesHtml" v-html="rulesHtml"></div>
               <p v-else class="wx-inbox-empty">正在读取…</p>
-              <a class="wx-inbox-more" href="/recommendation-rules.html" target="_blank" rel="noopener">在新页面打开完整规则<ico n="ArrowUpRight"></ico></a>
+              <a class="wx-inbox-more" href="/recommendation-rules.html">查看完整规则<ico n="ArrowRight"></ico></a>
             </div>
             <div v-if="modal==='消息'" class="wx-inbox">
               <p class="wx-inbox-sub">审核、关注与互动消息</p>

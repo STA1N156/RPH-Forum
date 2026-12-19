@@ -18,12 +18,53 @@
     window.addEventListener('forum-theme-change', syncTheme);
     window.addEventListener('pageshow', syncTheme);
 
-    // 返回上一级：刚从上一级点进来的，就退回去（保留在那一页的位置和状态，翻页动画按「后退」走）；
-    // 直接打开或从别处来的，就打开上一级页面。
+    // 只接受当前历史项记录的站内点击来源。分享链接和直接打开的页面使用 HTML 里的默认上级。
+    function parentPage() {
+        const parent = history.state?.eventParent;
+        switch (parent?.path) {
+            case '/':
+            case '/index.html':
+                return parent.events ? ['赛事', '/?v=5#events'] : ['广场', '/?v=5#home'];
+            case '/studio.html': return ['工作台', '/studio.html?open=overview'];
+            case '/events/archive.html': return ['往届赛事', '/events/archive.html'];
+            case '/events/pure-love.html': return ['纯爱杯', '/events/pure-love.html'];
+            case '/events/typhon.html': return ['提丰杯', '/events/typhon.html'];
+            default: return null;
+        }
+    }
+    function setParentLink() {
+        const up = document.querySelector('a[data-up]');
+        const parent = parentPage();
+        if (!up || !parent) return;
+        const [label, href] = parent;
+        up.href = href;
+        up.title = '返回' + label;
+        up.setAttribute('aria-label', up.title);
+        up.querySelector('span').textContent = label;
+    }
+    window.addEventListener('pageshow', setParentLink);
+    window.addEventListener('pagereveal', () => requestAnimationFrame(setParentLink));
+    document.addEventListener('DOMContentLoaded', setParentLink);
     document.addEventListener('click', event => {
         const up = event.target.closest?.('a[data-up]');
         if (!up || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        if (window.eventFromPath === up.dataset.up && history.length > 1) {
+        if (!parentPage()) return;
+        // The frame's entry list is safer than the joint history length in RP-Hub.
+        const nav = window.navigation;
+        if (nav?.currentEntry && nav.entries && nav.back) {
+            const previous = nav.entries()[nav.currentEntry.index - 1];
+            const parent = history.state.eventParent;
+            if (!previous) return;
+            // no-referrer 下 Chrome 可能隐藏上一项的 URL，此时只认离开前记录的同一历史项。
+            if (previous.url) {
+                const source = new URL(previous.url);
+                if (source.origin !== location.origin || source.pathname !== parent.path) return;
+            } else if (!parent.key || parent.key !== previous.key) return;
+            event.preventDefault();
+            nav.back().finished.catch(error => {
+                if (error.name !== 'AbortError') location.assign(up.href);
+            });
+        } else if (history.length > 1) {
             event.preventDefault();
             history.back();
         }

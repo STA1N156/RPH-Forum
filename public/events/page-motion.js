@@ -1,12 +1,13 @@
 // Keep browser navigation, focus and scroll restoration intact.
 (() => {
-    const handoffKey = 'forum-event-navigation';
+    const handoffKey = 'forum-event-navigation-v2';
     let clickedPath = '';
+    let sourceKey;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     const standalone = document.documentElement.hasAttribute('data-event-page');
 
     function depth(path) {
-        if (path === '/' || path === '/index.html') return 0;
+        if (path === '/' || path === '/index.html' || path === '/studio.html') return 0;
         if (path === '/events/archive.html') return 1;
         if (/^\/events\/[\w-]+\.html$/.test(path)) return 2;
         return -1;
@@ -18,24 +19,61 @@
         return page.origin === location.origin ? page.pathname : '';
     }
 
-    // The plaza sends Referrer-Policy: no-referrer. Carry just the local route
-    // pair across an ordinary link click when the browser omits activation.from.
+    // Keep the table of contents inside the current history entry. Otherwise
+    // every section would add a Back step, including in the embedded studio.
+    function jumpToSection(link) {
+        if (!standalone && !link.closest?.('.cup-page')) return false;
+        if (link.origin !== location.origin || link.pathname !== location.pathname) return false;
+        if (standalone && link.getAttribute?.('aria-current') === 'page') {
+            history.replaceState(history.state, '', location.pathname + location.search);
+            window.scrollTo({ top: 0 });
+            return true;
+        }
+        if (!link.hash || link.search !== location.search) return false;
+        const top = link.hash === '#top';
+        const section = document.getElementById(link.hash.slice(1));
+        if (!top && !section) return false;
+        history.replaceState(history.state, '', link.href);
+        if (top) window.scrollTo({ top: 0 });
+        else {
+            section.focus({ preventScroll: true });
+            section.scrollIntoView({ block: 'start' });
+        }
+        return true;
+    }
+
+    // Referrers may be absent in the RP-Hub frame. Hand off only an ordinary
+    // same-frame click, without saving account, search or other URL parameters.
+    window.rememberEventLink = url => {
+        const path = sameSitePath(url);
+        sourceKey = window.navigation?.currentEntry?.key;
+        clickedPath = /^\/events\/typhon\/?$/.test(path) ? '/events/typhon.html' : path;
+    };
     document.addEventListener('click', e => {
         if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
         const link = e.target.closest?.('a[href]');
         if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
-        clickedPath = sameSitePath(link.href);
+        if (jumpToSection(link)) {
+            e.preventDefault();
+            return;
+        }
+        // A direct visit's fallback parent must not point back to this child.
+        window.rememberEventLink(link.hasAttribute('data-up') ? '' : link.href);
     });
 
     window.addEventListener('pagehide', () => {
         try {
             if (depth(location.pathname) >= 0) {
-                sessionStorage.setItem(handoffKey, JSON.stringify([location.pathname, clickedPath]));
+                sessionStorage.setItem(handoffKey, JSON.stringify({
+                    from: location.pathname, to: clickedPath, at: Date.now(),
+                    events: location.hash === '#events', key: sourceKey
+                }));
             } else {
                 sessionStorage.removeItem(handoffKey);
             }
         } catch { /* Storage is optional in embedded browsers. */ }
         clickedPath = '';
+        sourceKey = undefined;
     });
 
     function previousPath(restored) {
@@ -47,10 +85,23 @@
             sessionStorage.removeItem(handoffKey);
         } catch { /* Fall back to browser navigation information. */ }
         if (!restored && (navigation?.navigationType === 'reload' || timing?.type === 'reload')) return '';
-        if (navigation?.from?.url) return sameSitePath(navigation.from.url);
-        if (handoff && (restored || timing?.type === 'back_forward' || handoff[1] === location.pathname)) {
-            return handoff[0];
+        const from = sameSitePath(navigation?.from?.url);
+        const traversal = restored || timing?.type === 'back_forward' || navigation?.navigationType === 'traverse';
+        const arrived = handoff?.to === location.pathname && Date.now() - handoff.at < 60000;
+        const directClick = !traversal && arrived && handoff.from !== location.pathname &&
+            (!navigation?.from?.url || from === handoff.from) && navigation?.navigationType !== 'replace';
+        // Animation follows the last movement. Return follows the original
+        // arrival, even after reload or returning from a deeper event page.
+        if (standalone && directClick) {
+            history.replaceState({
+                ...history.state, eventParent: { path: handoff.from, events: handoff.events, key: handoff.key }
+            }, '');
+        } else if (!standalone && directClick && handoff.from === '/events/pure-love.html' &&
+            /^\/card\/[\w-]+\/?$/.test(location.pathname)) {
+            window.eventCardEntry = true;
         }
+        if (from) return from;
+        if (handoff && (traversal || arrived)) return handoff.from;
         return sameSitePath(document.referrer);
     }
 

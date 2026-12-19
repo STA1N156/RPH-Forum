@@ -66,8 +66,43 @@ function page(path, previous = null, request = async () => ({})) {
     sorts: remote.computed.sortChoices, browseAddress: root.computed.browseAddress }))
     Object.defineProperty(app, key, { get });
   const mounted = root.mounted.call(app);
-  return { app, api, location, entries, history, mounted, sync: root.watch.browseAddress.bind(app) };
+  return { app, api, location, entries, history, mounted, ctx, sync: root.watch.browseAddress.bind(app) };
 }
+
+test("成绩册进入作品不多塞首页，直接打开分享链接仍然能回广场", async () => {
+  for (const eventCardEntry of [true, false]) {
+    const { app, entries, location, history, mounted, ctx } = page("/?v=5#card/story", null, async () => ({ id: "story" }));
+    ctx.eventCardEntry = eventCardEntry;
+    await mounted;
+    assert.equal(app.item.id, "story");
+    assert.equal(location.hash, "#card/story");
+    assert.equal(history.state.detail.id, "story");
+    assert.equal(entries.length, eventCardEntry ? 1 : 2);
+    assert.equal(ctx.eventCardEntry, false);
+    if (eventCardEntry) assert.equal(app.origin, "纯爱杯成绩册");
+  }
+});
+
+test("赛事区普通点击保存列表样式和筛选，修饰键和站外点击不改变历史", async () => {
+  const { app, mounted, location, history } = page("/?v=5#events");
+  await mounted;
+  Object.assign(app, { evView: "grid", evSlide: 1, evFilter: "past" });
+  const link = { origin: location.origin, hasAttribute: () => false };
+  const click = { button: 0, target: { closest: () => link } };
+  const before = history.state;
+  app.rememberLinkedView({ ...click, metaKey: true });
+  assert.equal(history.state, before);
+  app.rememberLinkedView(click);
+  const restored = page("/?v=5#events", history.state);
+  await restored.mounted;
+  assert.equal(restored.app.evFilter, "past");
+  assert.equal(restored.app.evSlide, 1);
+  assert.equal(restored.app.evView, "grid");
+  link.origin = "https://other.invalid";
+  const saved = history.state;
+  app.rememberLinkedView(click);
+  assert.equal(history.state, saved);
+});
 
 test("工作台和旧链接的标签、关键词与排序可以独立打开", async () => {
   for (const suffix of ["", "#explore"]) {

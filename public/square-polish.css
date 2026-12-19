@@ -1176,6 +1176,8 @@ html[data-morph="prev"]::view-transition-new(wx-panel) {
   line-height: 1.7;
 }
 #app .hero-cta {
+  display: inline-flex;
+  align-items: center;
   height: 39px;
   font-weight: 600;
   border-radius: 22px;
@@ -1382,7 +1384,15 @@ html[data-morph="prev"]::view-transition-new(wx-panel) {
 .ev-hero-copy p {
   color: #ece8ff;
 }
+.ev-banner-link {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+.ev-banner-link:focus-visible, .hero-slide:focus-visible { outline-offset: -4px; }
 .ev-cta {
+  display: inline-flex;
+  align-items: center;
   margin-top: 12px;
   height: 40px;
   padding: 0 18px;
@@ -1429,7 +1439,7 @@ html[data-morph="prev"]::view-transition-new(wx-panel) {
   position: absolute;
   left: 50%;
   bottom: 26px;
-  z-index: 2;
+  z-index: 3;
   display: flex;
   gap: 6px;
   translate: -50% 0;

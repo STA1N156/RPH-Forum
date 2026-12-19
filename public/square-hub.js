@@ -507,7 +507,7 @@ const hubMixin = {
         return;
       }
       if (parts[1] === "events" && parts[2] === "typhon") {
-        location.replace("/events/typhon.html");
+        location.replace("/events/typhon.html" + location.search + location.hash);
         return;
       }
       // 作者页在广场里打开，作品从服务端按作者分页取。
@@ -532,6 +532,8 @@ const hubMixin = {
           ? parts[2]
           : location.hash.match(/^#card\/([\w-]+)$/)?.[1];
       if (!id) return;
+      const fromResults = window.eventCardEntry === true;
+      window.eventCardEntry = false;
       if (!this.byId.has(id)) {
         try {
           const c = await SquareAPI.api("/api/cards/" + encodeURIComponent(id));
@@ -566,7 +568,7 @@ const hubMixin = {
           if (info?.id) this.writer = { id: info.id, user: info.username };
         }
       }
-      this.openSharedCard();
+      this.openSharedCard(fromResults);
     },
   },
   mounted() {

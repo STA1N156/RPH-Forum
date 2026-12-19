@@ -144,6 +144,7 @@ body.studio {
   border-right: 1px solid var(--st-line);
 }
 .st-rail button,
+.st-rail nav a,
 .st-brand,
 .st-account button {
   display: flex;
@@ -151,7 +152,9 @@ body.studio {
   gap: 12px;
 }
 .st-rail button,
+.st-rail nav a,
 .st-account button {
+  text-decoration: none;
   padding: 0 14px;
   min-height: 41px;
   border-radius: 11px;
@@ -869,7 +872,7 @@ body.studio {
   box-shadow: var(--shadow-1);
 }
 @media (hover: hover) {
-  .st-rail nav button:hover,
+  .st-rail nav :is(button, a):hover,
   .st-rail-base button:hover,
   .st-square:hover,
   .st-account button:hover,
@@ -952,7 +955,7 @@ body.studio {
   .st-rail.shown {
     display: flex;
   }
-  .st-rail nav button,
+  .st-rail nav :is(button, a),
   .st-rail-base button {
     min-height: 45px;
   }

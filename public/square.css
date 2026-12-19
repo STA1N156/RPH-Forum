@@ -676,7 +676,7 @@ main {
   color: #efedff;
   letter-spacing: 0.06em;
 }
-.heroText a {
+.heroText .hero-cta {
   height: 39px;
   font-weight: 600;
   border-radius: 22px;
@@ -688,14 +688,14 @@ main {
   margin-top: 21px;
   font-size: 13px;
 }
-.heroText a:hover {
+.heroText .hero-cta:hover {
   background: #e7e0ff;
 }
-.heroText a svg {
+.heroText .hero-cta svg {
   width: 16px;
   transition: transform 0.2s;
 }
-.heroText a:hover svg {
+.heroText .hero-cta:hover svg {
   transform: translateX(3px);
 }
 .arrows,
@@ -1530,7 +1530,7 @@ dialog::backdrop,
   .heroText span svg {
     width: 14px;
   }
-  .heroText a {
+  .heroText .hero-cta {
     height: 33px;
     font-size: 12px;
     margin-top: 12px;
@@ -1748,7 +1748,7 @@ dialog::backdrop,
   .hero:after {
     background: linear-gradient(90deg, #00000097, transparent 74%);
   }
-  .heroText a {
+  .heroText .hero-cta {
     margin-top: 10px;
   }
 }
@@ -1942,7 +1942,7 @@ footer .theme {
   .switch button {
     min-width: 30px;
   }
-  .heroText a {
+  .heroText .hero-cta {
     height: 38px;
   }
 }
