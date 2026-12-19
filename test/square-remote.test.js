@@ -12,7 +12,7 @@ function setup({ token = "", blocks = {} } = {}) {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(blocks)) params.set(k, JSON.stringify(v));
   const ctx = {
-    URLSearchParams, AbortController,
+    URLSearchParams, AbortController, setTimeout, clearTimeout,
     SquareAPI: { rules: { params }, token: () => token },
     sessionStorage: { getItem: () => null, setItem: () => {} },
   };
@@ -36,6 +36,64 @@ const view = (over = {}) => ({
 });
 const env = { seed: 42, snapshot: { rv: "v1", seen: "AQ", base: "0", opened: "", last: "" } };
 const card = (over = {}) => ({ id: "x", g: "其他", labels: [], tags: [], hay: "", user: "u", review_status: "approved", ...over });
+
+test("全选沿用原请求，分区组合进入服务端分页、随机种子和缓存键", () => {
+  const { build } = setup({ token: "member" });
+  const all = { ratings: ["ordinary", "r18"], audiences: ["male", "female", "general"] };
+  assert.equal(build(view({filters: all}), env).key, build(view(), env).key);
+  const filters = { ratings: ["r18"], audiences: ["male", "female"] };
+  const subset = build(view({filters}), env);
+  assert.equal(subset.exact, true);
+  assert.notEqual(subset.key, build(view(), env).key);
+  const p = new URLSearchParams(subset.params);
+  assert.equal(p.get("audiences"), "male,female");
+  assert.equal(p.get("only_r18"), "1");
+  assert.equal(p.has("exclude_r18"), false);
+  assert.equal(p.get("seed"), "42");
+  const guest = setup().build(view({filters}), env);
+  assert.equal(new URLSearchParams(guest.params).get("exclude_r18"), "1");
+  const work = build(view({ query: "海", genre: "现代", filters: { ratings: ["ordinary"], audiences: ["general"] } }), env);
+  const q = new URLSearchParams(work.params);
+  assert.deepEqual(["exclude_r18", "audiences", "genre", "q"].map(k => q.get(k)), ["1", "general", "现代", "海"]);
+  assert.equal(q.has("only_r18"), false);
+});
+
+test("同一关键词换分区，过期的搜索候选不会覆盖新作品", async () => {
+  const { mixin, methods, api } = setup({ token: "member" });
+  const app = { term: "海", filters: { audiences: ["male"], ratings: ["ordinary"] }, adopt: rows => rows };
+  Object.defineProperty(app, "suggestionKey", { get: mixin.computed.suggestionKey });
+  const late = Promise.withResolvers();
+  const calls = [];
+  api.authors = async () => [];
+  api.page = async path => {
+    const p = new URL(path, "https://example.invalid").searchParams;
+    calls.push([p.get("audiences"), p.get("exclude_r18")]);
+    return calls.length === 1 ? late.promise : { items: [card({ id: "new" })] };
+  };
+  const old = methods.loadSuggestions.call(app, "海");
+  app.filters.audiences = ["female"];
+  await methods.loadSuggestions.call(app, "海");
+  late.resolve({ items: [card({ id: "old" })] });
+  await old;
+  assert.deepEqual(calls, [["male","1"], ["female","1"]]);
+  assert.equal(app.suggestWorks[0].id, "new");
+});
+
+test("筛选估数丢弃慢响应，空组选项不再发请求", async () => {
+  const { methods, api } = setup({ token: "member" });
+  const app = { tab: "探索", modal: "高级筛选", panel: { open: true }, draftReady: true, view, p: {history: []},
+    draft: { audiences: ["female"] }, exploreSeed: 42 };
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  api.page = path => { started.resolve(path); return pending.promise; };
+  methods.countDraft.call(app);
+  assert.match(await started.promise, /audiences=female/);
+  app.draftReady = false;
+  methods.countDraft.call(app);
+  pending.resolve({ total: 7 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.draftTotal, null);
+});
 
 function rankingList(token = "") {
   const { mixin, sections, api } = setup({ token, blocks: { blocked_authors: [7] } });

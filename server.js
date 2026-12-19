@@ -1946,6 +1946,30 @@ function readDiscoveryFilter(query) {
     return { conditions, params, cacheSuffix: JSON.stringify([genre, tagList, authors, titles]) };
 }
 
+// 频道数量和作品列表必须使用同一组可见条件。旧工作台只传单个 audience。
+function readCatalogFilter(req) {
+    const discovery = readDiscoveryFilter(req.query);
+    if (!discovery) return null;
+    const { conditions, params } = discovery;
+    const requested = typeof req.query.audiences === 'string'
+        ? req.query.audiences.split(',').map(value => value.trim())
+        : [req.query.audience];
+    // 固定顺序并去重，全选和不传共用同一个缓存。
+    const selected = CARD_AUDIENCES.filter(value => requested.includes(value));
+    const audiences = selected.length === CARD_AUDIENCES.length ? [] : selected;
+    if (audiences.length) {
+        conditions.push(`cc.audience IN (${audiences.map(() => '?').join(',')})`);
+        params.push(...audiences);
+    }
+    const excludeR18 = isGuestViewer(req) || req.query.exclude_r18 === '1';
+    const onlyR18 = req.query.only_r18 === '1';
+    if (onlyR18 && excludeR18) conditions.push('0');
+    else if (onlyR18) conditions.push(R18_CARD);
+    else if (excludeR18) conditions.push(NON_R18_CARD);
+    discovery.cacheSuffix = JSON.stringify([discovery.cacheSuffix, audiences, excludeR18, onlyR18]);
+    return discovery;
+}
+
 // 抽卡先取可抽的 ID，再按同一条件复核本次抽到的作品。两次都只查公开目录。
 function applyDrawFilter(query, discovery) {
     const tags = parseDiscoveryList(query.draw_tags, t => typeof t === 'string');
@@ -3704,7 +3728,8 @@ app.get('/api/user/favorites', authenticateUser, (req, res) => {
     const total = db.prepare('SELECT COUNT(*) AS n FROM card_favorites WHERE user_id = ?').get(req.user.id).n;
     const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
     const rows = db.prepare(`SELECT f.card_id AS id, cc.name, cc.updated_at, cc.uploader_user_id, u.username AS uploader_username,
-        cc.creator_notes, cc.is_featured, cc.worldbook_entry_count, cc.ui_template_count, cc.ui_template_variable_count,
+        cc.creator_notes, cc.audience, cc.is_featured, cc.worldbook_entry_count, cc.has_ui_templates, cc.ui_template_count, cc.ui_template_variable_count,
+        ${favoriteCountSql} AS favorite_count,
         ${catalogGenreSql} AS discovery_genre,
         strftime('%Y-%m-%dT%H:%M:%SZ', f.created_at) AS saved_at,
         cc.id IS NOT NULL AND f.unread_approval IS NOT NULL AS has_update,
@@ -3940,22 +3965,23 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
                 params.push(req.user.id);
             }
         }
-        const discovery = readDiscoveryFilter(req.query);
+        const discovery = readCatalogFilter(req);
         if (!discovery) return res.status(400).json({ error: '屏蔽设置格式无效' });
-        if (isGuestViewer(req)) discovery.conditions.push(NON_R18_CARD);
-        const audience = parseCardAudience(req.query.audience);
-        if (audience) {
-            discovery.conditions.push('cc.audience = ?');
-            discovery.params.push(audience);
-        }
         const from = `FROM visible_card_catalog cc ${DISCOVERY_JOIN}`;
         const filtered = discovery.conditions.map(condition => ` AND ${condition}`).join('');
         if (req.query.group === 'genre' && req.query.sort === 'newest') {
-            // 频道侧栏只需公开作品数，不必为每个题材重复查询模板和无收益区。
-            const counts = await sqliteReadPool.fastAll(
-                `SELECT ${catalogGenreSql} AS genre, COUNT(*) AS count ${from}
-                 WHERE ${reviewedWhere}${filtered} GROUP BY 1`, discovery.params);
-            return res.json({ counts });
+            // 一次取回题材和受众的交叉计数，两类频道使用相同的公开范围和屏蔽设置。
+            const rows = await sqliteReadPool.fastAll(
+                `SELECT ${catalogGenreSql} AS genre, cc.audience, COUNT(*) AS count ${from}
+                 WHERE ${reviewedWhere}${filtered} GROUP BY 1, 2`, discovery.params);
+            const genres = new Map();
+            const audiences = { general: 0, male: 0, female: 0 };
+            for (const { genre, audience, count } of rows) {
+                genres.set(genre, (genres.get(genre) || 0) + count);
+                audiences[parseCardAudience(audience) || 'general'] += count;
+            }
+            const counts = Array.from(genres, ([genre, count]) => ({ genre, count }));
+            return res.json({ counts, audiences });
         }
         const reviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE ${reviewedWhere}${filtered}`, [...params, ...discovery.params]);
         const unreviewedQuery = sqliteReadPool.fastGet(`SELECT COUNT(*) AS count ${from} WHERE review_status = 'unreviewed'${filtered}`, discovery.params);
@@ -4110,7 +4136,7 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
     const visibilityAtStart = visibilityRevision;
     try {
         const sortMode = req.query.sort || 'latest';
-        const discovery = readDiscoveryFilter(req.query);
+        const discovery = readCatalogFilter(req);
         if (!discovery) return res.status(400).json({ error: '屏蔽设置格式无效' });
         const seed = req.query.seed === undefined ? Math.floor(Date.now() / 86400000) : Number(req.query.seed);
         if (sortMode === 'random' && !Number.isSafeInteger(seed)) return res.status(400).json({ error: '随机种子须为整数' });
@@ -4139,13 +4165,10 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
             return res.status(400).json({ error: '抽卡范围无效' });
         }
         const catalog = mineOnly ? 'character_card_catalog' : 'visible_card_catalog';
-        const audience = parseCardAudience(req.query.audience);
         const authorId = parseAuthorId(req.query.author);
         if (countOnly && (!reviewQueue || idsOnly || req.query.author !== undefined || zone !== 'reviewed')) {
             return res.status(403).json({ error: '仅审核队列可查询待审数' });
         }
-        // The audience gate asks for covers without R18 cards: same rule as the page, a #R18 tag in the notes.
-        const excludeR18 = isGuestViewer(req) || req.query.exclude_r18 === '1';
         const requestedLimit = parseInt(req.query.limit, 10);
         const limit = !idsOnly
             ? (Number.isFinite(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 100) : 10)
@@ -4155,7 +4178,7 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
             ? Math.min(requestedOffset, 1000000)
             : 0;
         markPerf(req, 'cards-start', { sortMode, zone, idsOnly, limit, offset, hasSearch: Boolean(searchQuery), hasTag: Boolean(tagFilter), mineOnly });
-        const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, workSearch, tagFilter, mineOnly, ownCards, audience, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
+        const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, workSearch, tagFilter, mineOnly, ownCards, authorId, discovery.cacheSuffix])).digest('hex').slice(0, 12);
         // Homepage rails never paginate on the server. Only this explicit, public first page
         // skips COUNT. Keep separate cache entries for the paginated explorer and its totals.
         const ranking = publicCardRanking(req.query);
@@ -4232,15 +4255,6 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
             } else {
                 whereParts.push('1 = 0');
             }
-        }
-
-        if (audience) {
-            whereParts.push('cc.audience = ?');
-            params.push(audience);
-        }
-
-        if (excludeR18) {
-            whereParts.push(NON_R18_CARD);
         }
 
         if (searchQuery && !workSearch) {
@@ -5857,6 +5871,7 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, async (req, res)
              WHERE cc.id = ?`
         ).get(req.user?.id || 0, req.params.id);
         let card = readCard();
+        let access = res.locals.cardAccess;
         markPerf(req, 'card-detail-db-read', {
             found: Boolean(card),
             previewBytes: card ? Buffer.byteLength(card.detail_preview || '', 'utf8') : 0,
@@ -5868,10 +5883,12 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, async (req, res)
             await refreshStoredCardPreview(card.id, req);
             // The card may have changed, been hidden or been deleted while rendering.
             card = readCard();
-            if (!card || !canReadCard(req, cardAccess(req.params.id))) {
+            access = cardAccess(req.params.id);
+            if (!card || !canReadCard(req, access)) {
                 return res.status(404).json({ error: '卡片不存在' });
             }
         }
+        card.is_r18 = Boolean(access.is_r18);
         // 审核员和作者看到的是待审新版（审核台脚本也是在这里认卡），玩家看到的仍是公开的旧版。
         const revision = visibleRevision(req, card);
         if (canSeeRevision(req, card.uploader_user_id)) card.card_version = cardVersion(card, revision);

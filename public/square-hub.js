@@ -153,7 +153,7 @@ const SquareAPI = (() => {
     const plaza = ["/", "/index.html"].includes(location.pathname);
     if (plaza) {
       for (const [key, value] of new URLSearchParams(location.search)) {
-        if (["q", "tag", "any", "genre", "feed", "sort", "ranking", "from"].includes(key))
+        if (["q", "tag", "any", "genre", "audience", "audiences", "only_r18", "exclude_r18", "feed", "sort", "ranking", "from"].includes(key))
           back.append(key, value);
       }
     }

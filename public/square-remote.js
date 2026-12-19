@@ -85,10 +85,19 @@ const remoteMixin = (() => {
     return p;
   }
 
+  // 列表、预估件数和可分享链接使用同一套分区参数。全选时沿用原查询。
+  function addPartitions(p, f) {
+    if (f?.audiences?.length && f.audiences.length < 3)
+      p.set("audiences", f.audiences.join(","));
+    if (f?.ratings?.length === 1)
+      p.set(f.ratings[0] === "r18" ? "only_r18" : "exclude_r18", "1");
+  }
+
   // 把当前视图换成一次服务端查询，再加上服务端做不到、要在本机补筛的条件。
   function buildSpec(v, env) {
     const f = v.filters || {};
     const p = baseParams();
+    addPartitions(p, f);
     const checks = [];
     let narrow = false;
     const unreviewed = v.zone === "unreviewed";
@@ -209,6 +218,7 @@ const remoteMixin = (() => {
         recHome: { items: [], busy: false, error: "" },
         siteTags: [],
         genreCounts: null,
+        audienceCounts: null,
         writerInfo: null,
         bioDraft: null,
         bioSaving: false,
@@ -282,6 +292,13 @@ const remoteMixin = (() => {
           .map((t) => t.tag)
           .filter((t) => t && t.length <= 12 && !adult.test(t) && !GENRES.includes(t));
         return fromSite.length ? fromSite : this.tagIndex;
+      },
+      suggestionKey() {
+        const q = this.term.trim();
+        if (!q) return "";
+        const params = new URLSearchParams({ q });
+        addPartitions(params, this.filters);
+        return params.toString();
       },
       // 搜索框的作品候选：服务端结果到之前先用已装好的作品顶上。
       searchHits() {
@@ -369,11 +386,11 @@ const remoteMixin = (() => {
         if (this.remoteSpec && !this.remote.paused) this.remoteLoad(n);
       },
       // route() 总会把 term 设成 query，所以搜索后「相关作者」也从这里取。
-      term(q) {
+      suggestionKey() {
         clearTimeout(this.suggestTimer);
-        const term = q.trim();
+        const term = this.term.trim();
+        this.suggestWorks = [];
         if (!term) {
-          this.suggestWorks = [];
           this.suggestAuthors = [];
           this.suggestFor = "";
           return;
@@ -451,6 +468,7 @@ const remoteMixin = (() => {
               recommendation_receipt: raw.recommendation_receipt,
             });
           // 分级以服务端这次给的为准（本地样本或早先装好的那份可能是旧的）。
+          if (raw.audience) c.audience = raw.audience;
           if (typeof raw.is_r18 === "boolean" && raw.is_r18 !== !!c.is_r18) {
             SquareR18.unlock(c);
             c.is_r18 = raw.is_r18;
@@ -627,7 +645,9 @@ const remoteMixin = (() => {
         this.remoteLoad(this.remote.items.length + this.batch, true);
       },
       async loadSuggestions(term) {
+        const key = this.suggestionKey;
         const p = baseParams();
+        addPartitions(p, this.filters);
         p.set("q", term);
         p.set("search_scope", "work");
         p.set("sort", "newest");
@@ -638,7 +658,7 @@ const remoteMixin = (() => {
             .catch(() => null),
           SquareAPI.authors(term).catch(() => null),
         ]);
-        if (this.term.trim() !== term) return;
+        if (this.term.trim() !== term || key !== this.suggestionKey) return;
         this.suggestFor = term;
         this.suggestWorks = works ? this.adopt(works).slice(0, 4) : [];
         this.suggestAuthors = (authors || [])
@@ -765,8 +785,11 @@ const remoteMixin = (() => {
       // 高级筛选里「查看 N 部」：探索页按服务端总数；要在本机补筛时只说「查看作品」。
       countDraft() {
         clearTimeout(this.draftTimer);
-        if (this.tab !== "探索" || this.modal !== "高级筛选") return;
+        const request = this.draftRequest = (this.draftRequest || 0) + 1;
+        this.draftTotal = null;
+        if (this.tab !== "探索" || this.modal !== "高级筛选" || !this.draftReady) return;
         this.draftTimer = setTimeout(async () => {
+          if (this.modal !== "高级筛选" || !this.panel?.open) return;
           const spec = buildSpec(
             { ...this.view(), filters: this.draft },
             { seed: this.exploreSeed, snapshot: this.exploreSnapshot, history: this.p.history },
@@ -775,7 +798,7 @@ const remoteMixin = (() => {
           const p = new URLSearchParams(spec.params);
           p.set("limit", "1");
           const page = await SquareAPI.page("/api/cards?" + p).catch(() => null);
-          this.draftTotal = page ? page.total : null;
+          if (request === this.draftRequest) this.draftTotal = page ? page.total : null;
         }, 250);
       },
       // 仅加载候选 ID。抽中后一次取齐卡面，服务端会再次检查下架、屏蔽和分级。
@@ -863,10 +886,11 @@ const remoteMixin = (() => {
             if (Array.isArray(rows)) this.siteTags = rows;
           })
           .catch(() => {});
-        const p = new URLSearchParams(SquareAPI.rules.params);
+        const p = baseParams();
         p.set("sort", "newest");
         p.set("group", "genre");
-        const counts = SquareAPI.api("/api/cards/counts?" + p).then(({ counts }) => {
+        const counts = SquareAPI.api("/api/cards/counts?" + p).then(({ counts, audiences }) => {
+          this.audienceCounts = audiences || null;
           if (!Array.isArray(counts)) return;
           const map = Object.fromEntries([...GENRES, "其他"].map(g => [g, 0]));
           for (const { genre, count } of counts) map[GENRES.includes(genre) ? genre : "其他"] += count;
@@ -877,6 +901,7 @@ const remoteMixin = (() => {
     },
   };
   mixin.hasTag = hasTag;
+  mixin.addPartitions = addPartitions;
   mixin.buildSpec = buildSpec;
   mixin.sortFromLink = key => Object.keys(SERVER_SORTS).find(label => SERVER_SORTS[label] === key);
   mixin.sortLink = label => SERVER_SORTS[label];

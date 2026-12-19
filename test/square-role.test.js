@@ -55,7 +55,7 @@ function setup({ viewer = 1, writer = 1, cards = 0, unreviewed = 0, info = {} } 
     user: viewer ? { id: viewer } : null,
     writer: { id: writer, user: "小白" },
     ready: true, loadingCatalog: false, tipsEnabled: true, results: [], p: { follows: [] },
-    tab: "", scrolled: false, sort: "", error: "",
+    tab: "", scrolled: false, sort: "", error: "", exploreHeader: false,
     chips: [["writer", "小白"]], mine: {}, modes: {}, sorts: [],
     mateSrc: () => "", notify() {},
     toggle(a, id) { a.includes(id) ? a.splice(a.indexOf(id), 1) : a.unshift(id); },

@@ -113,6 +113,52 @@ dialog.tools-panel {
   font-weight: 600;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ac) 22%, transparent);
 }
+.tools-panel .wx-partitions {
+  display: grid;
+  gap: 10px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tools-panel .wx-partitions [role="group"] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tools-panel .wx-partitions strong {
+  font-weight: 600;
+  margin-right: 10px;
+}
+.tools-panel .wx-partitions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 7px 11px;
+  min-height: 36px;
+  background: var(--hover);
+  color: var(--dim);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.tools-panel .wx-partitions label:has(:checked) {
+  color: var(--ac);
+  background: color-mix(in srgb, var(--ac) 8%, transparent);
+  border-color: color-mix(in srgb, var(--ac) 22%, transparent);
+}
+.tools-panel .wx-partitions label:has(:disabled) { color: var(--muted); cursor: default; }
+.tools-panel .wx-partitions input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--ac);
+  cursor: inherit;
+}
+@media (max-width: 480px) {
+  .tools-panel .wx-partitions strong { width: 100%; }
+  .tools-panel .wx-partitions label { padding: 8px; gap: 5px; }
+}
 .tools-panel .wx-refine {
   margin-top: 8px;
 }

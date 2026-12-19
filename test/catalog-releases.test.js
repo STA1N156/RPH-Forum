@@ -201,6 +201,63 @@ test('public new arrivals are paged by first approval, including late debuts and
     assert.equal(Date.parse(second[0].first_approved_at), Date.parse('2020-05-02'));
 });
 
+test('catalog audience and rating filters intersect before counts, ranking, recommendation and pagination', async t => {
+    const { db, base, password } = await startForum(t);
+    const login = await fetch(base + '/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password })
+    });
+    assert.equal(login.status, 200);
+    const admin = { cookie: login.headers.get('set-cookie').split(';')[0] };
+    const insert = db.prepare(`INSERT INTO character_cards (id, name, review_status, reviewed_at, audience, creator_notes)
+        VALUES (?, ?, 'approved', CURRENT_TIMESTAMP, ?, ?)`);
+    for (const audience of ['general', 'male', 'female']) {
+        for (const rated of [false, true]) {
+            const id = audience + (rated ? '-18' : '');
+            insert.run(id, '分区 ' + id, audience, rated ? '#R18' : '');
+            db.prepare('INSERT INTO card_discovery(card_id,genre) VALUES (?,?)').run(id, audience === 'general' ? '西幻' : '现代');
+            db.prepare('INSERT INTO recommendation_publications(card_id,first_at) VALUES (?,unixepoch())').run(id);
+            if (rated) db.prepare("INSERT INTO character_card_tags(card_id,tag,tag_key) VALUES (?, 'R18','r18')").run(id);
+        }
+    }
+    db.prepare("INSERT INTO character_cards(id,name,review_status,audience) VALUES ('pending','待审','pending','male')").run();
+    async function page(params, headers = admin) {
+        const query = new URLSearchParams({ sort: 'newest', view: 'list', ...params });
+        const response = await fetch(base + '/api/cards?' + query, { headers });
+        assert.equal(response.status, 200, query.toString());
+        return { ids: (await response.json()).map(row => row.id).sort(), total: Number(response.headers.get('X-Total-Count')) };
+    }
+    const both = { audiences: 'male,female' };
+    const adult = { ...both, only_r18: 1 };
+    assert.equal((await page({})).total, 6);
+    assert.deepEqual(await page(both), { ids: ['female', 'female-18', 'male', 'male-18'], total: 4 });
+    assert.deepEqual(await page({ audience: 'female' }), { ids: ['female', 'female-18'], total: 2 });
+    assert.deepEqual(await page({ ...both, exclude_r18: 1 }), { ids: ['female', 'male'], total: 2 });
+    assert.deepEqual(await page(both, {}), { ids: ['female', 'male'], total: 2 });
+    assert.deepEqual(await page(adult, {}), { ids: [], total: 0 });
+    assert.deepEqual(await page({ ...adult, exclude_r18: 1 }), { ids: [], total: 0 });
+    for (const options of [{}, { sort: 'random', seed: 7 }, { sort: 'hot', ranking: 1 }, { sort: 'favorites' },
+        { q: '分区', search_scope: 'work', genre: '现代' }]) {
+        assert.deepEqual(await page({ ...adult, ...options }), { ids: ['female-18', 'male-18'], total: 2 });
+    }
+    assert.equal((await page({ sort: 'random', seed: 7, audiences: 'general,male,female' })).total, 6);
+    const first = await page({ ...adult, limit: 1 });
+    const next = await page({ ...adult, limit: 1, offset: 1 });
+    assert.deepEqual([first.total, next.total], [2, 2]);
+    assert.deepEqual([...first.ids, ...next.ids].sort(), ['female-18', 'male-18']);
+    async function channels(params, headers = admin) {
+        const query = new URLSearchParams({ sort: 'newest', group: 'genre', ...params });
+        const response = await fetch(base + '/api/cards/counts?' + query, { headers });
+        assert.equal(response.status, 200);
+        return response.json();
+    }
+    assert.deepEqual((await channels({})).audiences, { general: 2, male: 2, female: 2 });
+    assert.deepEqual((await channels({}, {})).audiences, { general: 1, male: 1, female: 1 });
+    assert.deepEqual(await channels({ ...adult, blocked_titles: '["female"]' }), {
+        counts: [{ genre: '现代', count: 1 }], audiences: { general: 0, male: 1, female: 0 }
+    });
+    assert.deepEqual(await channels(adult, {}), { counts: [], audiences: { general: 0, male: 0, female: 0 } });
+});
+
 test('work search ranks titles and tags before full description matches across shelves and pages', async t => {
     const { db, base, password } = await startForum(t);
     const insert = db.prepare(`INSERT INTO character_cards
@@ -546,7 +603,7 @@ test('favorite cards expose the same tag and cover metadata as the catalog only 
         VALUES (?, ?, ?, CURRENT_TIMESTAMP, '#西幻#剧情 一段备注，详见 https://example.org/map#route', 41, 1, 9, ?)`);
     for (const [id, status] of [['public-work', 'approved'], ['returned-work', 'rejected']]) {
         add.run(id, id, status, member);
-        db.prepare("UPDATE character_cards SET is_featured=1 WHERE id=?").run(id);
+        db.prepare("UPDATE character_cards SET is_featured=1, audience='female', has_ui_templates=1 WHERE id=?").run(id);
         db.prepare('INSERT INTO card_favorites (user_id, card_id) VALUES (?, ?)').run(member, id);
     }
     const login = await fetch(base + '/api/user/login', {
@@ -566,6 +623,11 @@ test('favorite cards expose the same tag and cover metadata as the catalog only 
     assert.equal(unavailable.uploader_user_id, null);
     assert.equal(work.is_featured, 1);
     assert.equal(unavailable.is_featured, null);
+    assert.equal(work.audience, 'female');
+    assert.equal(unavailable.audience, null);
+    assert.equal(work.favorite_count, 1);
+    assert.equal(work.has_ui_templates, 1);
+    assert.equal(unavailable.has_ui_templates, null);
     assert.deepEqual(work.tags, ['西幻', '剧情']);
     assert.equal(work.discovery_genre, '西幻');
     assert.equal(work.worldbook_entry_count, 41);
@@ -611,6 +673,7 @@ test('compact browse rows preserve full-detail text, cache isolation and visibil
     assert.deepEqual(tags, ['西幻', '沙盒']);
     assert.equal(is_r18, false);
     const details = await fetch(base + '/api/cards/edition').then(r => r.json());
+    assert.equal(details.is_r18, false);
     assert.equal(details.description, body);
     assert.equal(details.creator_notes, authorNotes);
     db.prepare(`UPDATE character_cards SET created_at = '2026-01-01', latest_rank_at = '2026-01-02',
@@ -635,6 +698,7 @@ test('compact browse rows preserve full-detail text, cache isolation and visibil
     const headers = { authorization: 'Bearer ' + (await login.json()).token };
     const rated = (await get({ view: 'list' }, headers)).find(card => card.id === 'rated');
     assert.equal(rated.is_r18, true);
+    assert.equal((await fetch(base + '/api/cards/rated', { headers }).then(r => r.json())).is_r18, true);
     assert.ok(rated.tags.includes('r18'));
     assert.deepEqual(rated.list_copy.tags, ['西幻', '沙盒']);
     assert.deepEqual((await get({ view: 'list', exclude_r18: '1' }, headers)).map(card => card.id), ['edition']);

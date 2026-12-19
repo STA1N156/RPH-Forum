@@ -32,7 +32,21 @@ const keys = {
 };
 const setting = (id, values) => ({ id, values });
 // Temporary filters for one view. Long-term blocks live in the studio's block settings.
+const audienceNames = { male: "男性向", female: "女性向", general: "全性向" };
+const ratingNames = { ordinary: "非 R18", r18: "R18" };
+// 老的常用筛选和浏览记录没有分区字段。按固定顺序去重，等价的勾选共用同一条记录。
+function selections(names, values) {
+  const all = Object.keys(names);
+  const selected = all.filter(key => Array.isArray(values) && values.includes(key));
+  return selected.length ? selected : all;
+}
+function matchesPartitions(c, f) {
+  return (!f.ratings || f.ratings.includes(c.is_r18 ? "r18" : "ordinary")) &&
+    (!f.audiences || f.audiences.includes(c.audience || "general"));
+}
 const blank = () => ({
+  audiences: Object.keys(audienceNames),
+  ratings: Object.keys(ratingNames),
   tags: [],
   exclude: "",
   ui: false,
@@ -45,6 +59,8 @@ const blank = () => ({
 const copyFilters = (f) => ({
   ...blank(),
   ...f,
+  audiences: selections(audienceNames, f.audiences),
+  ratings: selections(ratingNames, f.ratings),
   tags: [...(f.tags || [])],
   hideAuthors: [...(f.hideAuthors || [])],
   hideTags: [...(f.hideTags || [])],
@@ -102,15 +118,17 @@ function linkedView(hash = location.hash.slice(1)) {
   const query = (p.get("q") || "").trim().slice(0, 100);
   const tags = [...new Set(p.getAll("tag").map(t => t.trim().slice(0, 100)).filter(Boolean))];
   const genre = [...(remoteMixin.genres || []), "其他"].includes(p.get("genre")) ? p.get("genre") : "";
-  if (!tab && !sort && !feed && !genre && !query && !tags.length) return { tab: "广场" };
+  const audiences = selections(audienceNames, (p.get("audiences") || p.get("audience") || "").split(","));
+  const ratings = p.get("only_r18") === "1" ? ["r18"] : p.get("exclude_r18") === "1" ? ["ordinary"] : Object.keys(ratingNames);
+  if (!tab && !sort && !feed && !genre && !query && !tags.length && audiences.length === 3 && ratings.length === 2) return { tab: "广场" };
   return {
     tab: "探索", query, genre, feed, sort: sort || "综合排序",
-    filters: { ...blank(), tags, any: p.get("any") === "1" },
+    filters: { ...blank(), tags, audiences, ratings, any: p.get("any") === "1" },
   };
 }
 function viewAddress(view, cardId) {
   const p = new URLSearchParams(location.search);
-  for (const key of ["q", "tag", "any", "genre", "feed", "sort", "ranking", "from"]) p.delete(key);
+  for (const key of ["q", "tag", "any", "genre", "audience", "audiences", "only_r18", "exclude_r18", "feed", "sort", "ranking", "from"]) p.delete(key);
   let hash = paths[view.tab];
   if (view.tab === "探索") {
     if (view.writer?.id) hash = "author/" + view.writer.id;
@@ -118,6 +136,7 @@ function viewAddress(view, cardId) {
     for (const tag of view.filters.tags) p.append("tag", tag);
     if (view.filters.tags.length && view.filters.any) p.set("any", "1");
     if (view.genre) p.set("genre", view.genre);
+    remoteMixin.addPartitions?.(p, view.filters);
     if (feeds.includes(view.feed)) p.set("feed", view.feed);
     const sort = remoteMixin.sortLink?.(view.sort);
     if (sort) p.set("sort", sort);
@@ -161,6 +180,7 @@ const app = createApp({
       我的: "UserRound",
     },
     lastMine: "收藏",
+    audienceNames, ratingNames,
     genreIcons: {
       现代: "Building2",
       古代: "Landmark",
@@ -327,6 +347,17 @@ const app = createApp({
       if (!this.ready || this.detailOpen) return "";
       return viewAddress(this.view());
     },
+    activeAudience() {
+      return this.tab === "探索" && !this.genre && !this.writer && !this.query &&
+        this.filters.audiences?.length === 1 && this.filters.audiences[0] !== "general"
+        ? this.filters.audiences[0] : "";
+    },
+    exploreHeader() {
+      return this.width > 820 && this.tab === "探索" && !this.writer;
+    },
+    draftReady() {
+      return this.draft.audiences.length > 0 && (this.user ? this.draft.ratings.length > 0 : this.draft.ratings.includes("ordinary"));
+    },
     genres() {
       // 频道作品数按全站算；服务端数字到之前先用已装好的作品数。
       let tally = this.genreCounts ? { ...this.genreCounts } : {};
@@ -412,6 +443,8 @@ const app = createApp({
         ["query", this.query],
         ["genre", this.genre],
         ["writer", this.writer?.user],
+        ["ratings", f.ratings?.length === 1 && ratingNames[f.ratings[0]]],
+        ["audiences", f.audiences?.length < 3 && f.audiences.map(key => audienceNames[key]).join("、")],
         ...f.tags.map((t) => ["tag", t]),
         ["exclude", f.exclude && "排除 " + f.exclude],
         ...(f.hideAuthors || []).map((a) => ["hideAuthor", "隐藏 " + a.user]),
@@ -458,7 +491,8 @@ const app = createApp({
     },
     // 高级筛选按钮上的件数。收藏、足迹、关注在本机数；探索按服务端总数。
     count() {
-      return this.mine[this.tab] ? this.match(this.draft).length : this.draftTotal;
+      if (!this.draftReady) return null;
+      return this.mine[this.tab] ? this.match(this.draft).length : this.tab === "探索" ? this.draftTotal : null;
     },
     sorts() {
       return this.sortChoices;
@@ -519,7 +553,7 @@ const app = createApp({
       const q = this.term.trim().toLowerCase();
       return q
         ? this.cards
-            .filter((c) => c.hay.includes(q))
+            .filter((c) => c.hay.includes(q) && matchesPartitions(c, this.filters))
             .sort(
               (a, b) =>
                 Number(b.name.toLowerCase().includes(q)) -
@@ -660,8 +694,9 @@ const app = createApp({
       const unseen = f.unseen && this.tab !== "足迹" ? new Set(this.p.history) : null;
       return this.scope.filter(
         (c) =>
+          matchesPartitions(c, f) &&
           (!f.ui || c.has_ui_templates) &&
-          c.favorite_count >= Number(f.min || 0) &&
+          (c.favorite_count || 0) >= Number(f.min || 0) &&
           !terms.some((t) => c.hay.includes(t)) &&
           !authors.some((a) =>
             a.id != null ? a.id === c.uploader_user_id : a.user === c.user,
@@ -767,8 +802,9 @@ const app = createApp({
       if (previous) this.open(previous, { returning: true });
     },
     apply() {
+      if (!this.draftReady) return;
       const filters = {
-        ...this.draft,
+        ...copyFilters(this.draft),
         min: Math.max(0, Number(this.draft.min) || 0),
       };
       if (!this.catalogPage) {
@@ -1018,6 +1054,7 @@ const app = createApp({
       const target = changes || this.savedViews[name];
       const { anchor, ...state } = target || {};
       Object.assign(this, defaultView(), { tab: name }, state);
+      this.filters = copyFilters(this.filters);
       if (!this.sorts.includes(this.sort)) this.sort = "综合排序";
       this.term = this.query;
       if (!back) {
@@ -1093,6 +1130,9 @@ const app = createApp({
     },
     channel(g) {
       this.route("探索", { genre: g });
+    },
+    audienceChannel(key) {
+      this.route("探索", { filters: { ...blank(), audiences: [key] } });
     },
     author(c) {
       this.route("探索", { writer: { id: c.uploader_user_id, user: c.user } });
@@ -1178,6 +1218,7 @@ const app = createApp({
     const viaTags = fromStudioTags();
     if (restoring) {
       Object.assign(this, prior.view);
+      this.filters = copyFilters(this.filters);
       if (!this.sorts.includes(this.sort)) this.sort = "综合排序";
       this.term = this.query;
       this.canBack = prior.canBack;

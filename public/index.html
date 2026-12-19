@@ -64,7 +64,7 @@
             </button>
           </div>
           <nav aria-label="广场导航">
-            <button v-for="(icon,name) in nav" @click="go(name)" :class="{on:tab===name&&!genre}" :aria-current="tab===name&&!genre?'page':null" :aria-label="name">
+            <button v-for="(icon,name) in nav" @click="go(name)" :class="{on:tab===name&&!genre&&!activeAudience}" :aria-current="tab===name&&!genre&&!activeAudience?'page':null" :aria-label="name">
               <ico :n="icon"></ico>
               <span>{{name}}</span>
             </button>
@@ -77,6 +77,15 @@
             </button>
             <section v-if="!mini||drawer">
               <small class="sectionTitle">作品频道</small>
+              <button v-for="key in ['male','female']" :key="key" @click="audienceChannel(key)"
+                :class="{on:activeAudience===key}" :aria-current="activeAudience===key?'page':null">
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <template v-if="key==='male'"><circle cx="9" cy="15" r="6"></circle><path d="M13.25 10.75 21 3M14 3h7v7"></path></template>
+                  <template v-else><circle cx="12" cy="8" r="6"></circle><path d="M12 14v8m-4-4h8"></path></template>
+                </svg>
+                {{audienceNames[key]}}
+                <small v-if="audienceCounts">{{audienceCounts[key]}}</small>
+              </button>
               <button v-for="(num,g) in genres" @click="channel(g)" :class="{on:genre===g}">
                 <ico :n="genreIcons[g]||'Hash'"></ico>
                 {{g}}
@@ -618,8 +627,8 @@
               </div>
               <p v-if="zone==='unreviewed'" class="wx-zone-note">这些作品不产生收益。取消隐藏或通过复核后，作品仍保留在无收益区。</p>
               <button v-if="tab==='收藏'&&otherSaved.some(c=>savedIds.includes(c.id))" class="wx-hidden" @click="studio('favorites')">另有已下架、分级或屏蔽的作品，前往收藏管理 <ico n="ChevronRight"></ico></button>
-              <div class="wx-page-title" v-if="!writer">
-                <h1>{{query?'搜索结果':genre||headings[tab]}}</h1>
+              <div class="wx-page-title" v-if="!writer&&!exploreHeader">
+                <h1>{{query?'搜索结果':genre||audienceNames[activeAudience]||headings[tab]}}</h1>
                 <p>
                   <span>{{countLabel}}</span>
                   <span v-if="tab==='探索'&&!genre&&!query">{{sort==='综合排序'?(catalogFeeds[feed]||sectionNames[feed]):sort}}</span>
@@ -627,9 +636,14 @@
                   <span v-if="blocking"><ico n="EyeOff"></ico>已按你的屏蔽设置筛选</span>
                 </p>
               </div>
-              <div class="toolbar">
-                <div class="heading" :class="{quiet:!scrolled&&!writer}">
-                  <h2>{{writer?'作者作品':genre||sectionNames[feed]||headings[tab]}}</h2>
+              <div class="toolbar" :class="{'wx-explore-toolbar':exploreHeader}">
+                <div v-if="exploreHeader" class="wx-explore-heading">
+                  <h1>{{query?'搜索结果':genre||audienceNames[activeAudience]||headings[tab]}}</h1>
+                  <span>{{countLabel}}</span>
+                  <span v-if="blocking" class="wx-blocking"><ico n="EyeOff"></ico>已按你的屏蔽设置筛选</span>
+                </div>
+                <div v-else class="heading" :class="{quiet:!scrolled&&!writer}">
+                  <h2>{{writer?'作者作品':genre||audienceNames[activeAudience]||sectionNames[feed]||headings[tab]}}</h2>
                   <small>{{countLabel}}</small>
                 </div>
                 <div class="controls">
@@ -968,6 +982,18 @@
             </template>
             <template v-if="modal==='高级筛选'">
               <form class="wx-refine" @submit.prevent="apply">
+                <div class="wx-partitions">
+                  <div role="group" aria-label="内容分级">
+                    <strong>内容分级</strong>
+                    <label><input type="checkbox" v-model="draft.ratings" value="ordinary">非 R18</label>
+                    <label v-if="user"><input type="checkbox" v-model="draft.ratings" value="r18">R18</label>
+                    <label v-else><input type="checkbox" disabled>R18 <small>登录后可选</small></label>
+                  </div>
+                  <div role="group" aria-label="作品受众">
+                    <strong>作品受众</strong>
+                    <label v-for="(name,key) in audienceNames" :key="key"><input type="checkbox" v-model="draft.audiences" :value="key">{{name}}</label>
+                  </div>
+                </div>
                 <div class="wx-tool-row">
                   <span>
                     <ico n="Tags"></ico>
@@ -1055,9 +1081,9 @@
                     <ico n="RotateCcw"></ico>
                     重置
                   </button>
-                  <button class="primary" type="submit" aria-live="polite">
-                    {{count==null?'查看作品':'查看 '+count+' 部作品'}}
-                    <ico n="ArrowRight"></ico>
+                  <button class="primary" type="submit" aria-live="polite" :disabled="!draftReady">
+                    {{!draftReady?'每组至少选一项':count==null?'查看作品':'查看 '+count+' 部作品'}}
+                    <ico v-if="draftReady" n="ArrowRight"></ico>
                   </button>
                 </div>
               </form>

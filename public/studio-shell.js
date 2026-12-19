@@ -106,7 +106,7 @@ const StudioShell = (() => {
       const browse = url => {
         const p = new URLSearchParams();
         for (const [key, value] of url.searchParams)
-          if (["q", "tag", "any", "genre", "feed", "sort", "ranking", "from"].includes(key))
+          if (["q", "tag", "any", "genre", "audience", "audiences", "only_r18", "exclude_r18", "feed", "sort", "ranking", "from"].includes(key))
             p.append(key, value);
         p.sort();
         return p.toString();

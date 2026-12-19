@@ -66,7 +66,8 @@ function page(path, previous = null, request = async () => ({}), storage = new M
     adopt(cards) { for (const c of cards) this.byId.set(c.id, c); },
   };
   for (const [key, get] of Object.entries({ detailOpen: root.computed.detailOpen, home: root.computed.home,
-    sorts: remote.computed.sortChoices, browseAddress: root.computed.browseAddress }))
+    sorts: remote.computed.sortChoices, browseAddress: root.computed.browseAddress,
+    activeAudience: root.computed.activeAudience, draftReady: root.computed.draftReady }))
     Object.defineProperty(app, key, { get });
   const mounted = root.mounted.call(app);
   return { app, api, location, entries, history, mounted, ctx, sync: root.watch.browseAddress.bind(app) };
@@ -121,6 +122,60 @@ test("工作台和旧链接的标签、关键词与排序可以独立打开", as
   await mounted;
   assert.equal(app.tab, "探索");
   assert.equal(app.filters.tags[0], "纯爱");
+});
+
+test("受众频道与分级多选能随详情、工作台和历史导航返回，清除后不污染其他页面", async () => {
+  const { app, api, location, mounted, sync } = page("/?v=5&audiences=female,male,female&only_r18=1#explore");
+  await mounted;
+  assert.deepEqual([...app.filters.audiences], ["male", "female"]);
+  assert.deepEqual([...app.filters.ratings], ["r18"]);
+  assert.equal(app.activeAudience, "");
+  app.readGroup({ id: "tide" }, [{ id: "tide" }]);
+  const back = new URL(api.href("login"), "https://example.invalid").searchParams.get("back");
+  const resumed = page(back, null, async () => ({ id: "tide" }));
+  await resumed.mounted;
+  resumed.app.panel.close();
+  resumed.app.closePanel();
+  assert.equal(resumed.location.hash, "#explore");
+  assert.equal(resumed.location.searchParams.get("audiences"), "male,female");
+  assert.equal(resumed.location.searchParams.get("only_r18"), "1");
+  app.audienceChannel("female");
+  assert.equal(app.activeAudience, "female");
+  assert.equal(location.searchParams.has("only_r18"), false);
+  assert.equal(location.searchParams.get("audiences"), "female");
+  const old = app.browseAddress;
+  app.remove("audiences");
+  sync(app.browseAddress, old);
+  assert.equal(location.searchParams.has("audiences"), false);
+  app.audienceChannel("male");
+  app.browse("weekly");
+  assert.equal(location.searchParams.has("audiences"), false);
+});
+
+test("旧筛选默认全选，草稿、重置、取消和我的空间本机筛选互不干扰", async () => {
+  const { app, mounted } = page("/?v=5#explore");
+  await mounted;
+  app.usePreset({ view: { tab: "探索", filters: { tags: ["雨"] } } });
+  assert.deepEqual([...app.filters.audiences], ["male", "female", "general"]);
+  assert.deepEqual([...app.filters.ratings], ["ordinary", "r18"]);
+  app.open("高级筛选");
+  app.draft.audiences.splice(0);
+  assert.equal(app.draftReady, false);
+  app.apply();
+  assert.equal(app.panel.open, true);
+  app.resetDraft();
+  app.draft.ratings.shift();
+  assert.equal(app.draftReady, false);
+  app.user = { id: 12 };
+  assert.equal(app.draftReady, true);
+  app.panel.close();
+  assert.equal(app.filters.ratings.length, 2);
+  assert.equal(app.filters.audiences.length, 3);
+  app.scope = [{id: 1, audience: "female", is_r18: true}, {id: 2, audience: "female"}, {id: 3}];
+  app.draft.audiences = ["female"];
+  assert.deepEqual(app.match(app.draft).map(c => c.id), [1]);
+  app.resetDraft();
+  assert.equal(app.match(app.draft).length, 3);
 });
 
 test("标签、频道、首页查看全部和周期榜切换不会混用旧查询条件", async () => {

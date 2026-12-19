@@ -1917,6 +1917,36 @@ html[data-morph="prev"]::view-transition-new(wx-panel) {
   width: 15px;
   height: 15px;
 }
+/* 电脑端探索把标题放进吸顶工具栏，滚动前后只占一行。 */
+@media (min-width: 821px) {
+  #app .toolbar.wx-explore-toolbar {
+    min-height: 80px;
+  }
+  .wx-explore-heading {
+    display: flex;
+    align-items: baseline;
+    gap: 6px 16px;
+    flex-wrap: wrap;
+    color: var(--dim);
+  }
+  .wx-explore-heading h1 {
+    margin: 0;
+    font-size: clamp(26px, 2.35vw, 34px);
+    line-height: 1.25;
+    letter-spacing: .015em;
+    font-weight: 750;
+    color: var(--fg);
+  }
+  .wx-explore-heading .wx-blocking {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: .93em;
+  }
+  .wx-explore-heading svg { width: 15px; height: 15px; }
+  #app .wx-explore-toolbar ~ .feed-strip { padding: 2px 0 12px; }
+  #app .wx-explore-toolbar ~ .topics:not(.people) { margin-bottom: 16px; }
+}
 /* Until the big title scrolls away, the sticky bar does not repeat it. */
 #app .toolbar .heading {
   transition:
