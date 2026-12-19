@@ -2,20 +2,29 @@
 const SquareAPI = (() => {
   const lab =
     location.hostname === "127.0.0.1" || location.hostname === "localhost";
-  function token() {
+  function stored(key) {
     try {
-      return localStorage.getItem("user_token") || "";
+      return localStorage.getItem(key);
     } catch {
-      return "";
+      return null;
     }
   }
-  // 广场、工作台共用登录状态。换号时整页重建，连同已打开的详情和消息一起换掉。
-  // storage 事件可能比点击更晚到，请求只能使用打开本页时的身份。
-  const pageToken = token();
+  // 页面只在初始化时读取一次登录凭据。之后的请求和回执只检查工作台的变更标记。
+  // 浏览器扩展可能在加载完成后限制存储访问，读取不到不代表用户退出。
+  const changeKey = "plaza-account-change-v1";
+  const pageChange = stored(changeKey);
+  const pageToken = stored("user_token") || "";
+  const token = () => Boolean(pageToken);
   let reloading = false;
-  function ensureAccount() {
+  function ensureAccount(event) {
     if (reloading) return false;
-    if (pageToken === token()) return true;
+    // 旧工作台仍可能只写 user_token。用原生变更通知兼容它，忽略重复通知。
+    const changed = event && (
+      (event.key === "user_token" && "newValue" in event && (event.newValue || "") !== pageToken) ||
+      (event.key === null && pageToken)
+    );
+    const current = stored(changeKey);
+    if (!changed && (!current || current === pageChange)) return true;
     reloading = true;
     location.reload();
     return false;
@@ -474,7 +483,9 @@ const hubMixin = {
       }
     });
     window.addEventListener("storage", (e) => {
-      if (e.key === "user_token" || e.key === null) SquareAPI.ensureAccount();
+      if (e.storageArea && e.storageArea !== window.localStorage) return;
+      if (e.key === "user_token" || e.key === "plaza-account-change-v1" || e.key === null)
+        SquareAPI.ensureAccount(e);
       if (SquareDiscovery.keys.includes(e.key) && blocksChanged())
         location.reload();
     });

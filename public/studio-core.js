@@ -104,6 +104,12 @@ const safeStorage = {
 try { localStorage.removeItem('admin_token'); } catch(e) {}
 try { sessionStorage.removeItem('admin_token'); } catch(e) {}
 const userTokenStorage = safeStorage;
+// 只在登录状态实际变更时通知其他页面。标记不含账号信息，也不用于鉴权。
+function storeLoginChange(value) {
+    if (value) userTokenStorage.setItem('user_token', value);
+    else userTokenStorage.removeItem('user_token');
+    userTokenStorage.setItem('plaza-account-change-v1', Date.now() + '-' + Math.random());
+}
 
 const CardTransferProgress = {
     props: ['label', 'percent'],
@@ -1498,7 +1504,6 @@ const app = createApp({
                     currentUser.value = data.user;
                     // Migrate the previous device-wide flag only when restoring its existing login.
                     if (confirmedViewer.value === 'true') rememberR18Confirmation(data.user.id);
-                    userTokenStorage.setItem('user_token', userToken.value, data.user);
                     if (data.user?.requires_email_binding) {
                         showEmailBindModal.value = true;
                         return;
@@ -1506,7 +1511,7 @@ const app = createApp({
                 } else if ([401, 403, 404].includes(resp.status)) {
                     userToken.value = '';
                     currentUser.value = null;
-                    userTokenStorage.removeItem('user_token');
+                    storeLoginChange('');
                 }
             } catch (e) {
                 console.warn('Restore login failed:', e);
@@ -1718,7 +1723,7 @@ const app = createApp({
                 }
                 userToken.value = data.token;
                 currentUser.value = data.user;
-                userTokenStorage.setItem('user_token', data.token, data.user);
+                storeLoginChange(data.token);
                 showUserAuthModal.value = false;
                 userAuthForm.username = '';
                 userAuthForm.email = '';
@@ -1752,7 +1757,7 @@ const app = createApp({
             }
             userToken.value = '';
             currentUser.value = null;
-            userTokenStorage.removeItem('user_token');
+            storeLoginChange('');
             clearCardListCaches();
             confirmedViewer.value = null;
             safeStorage.removeItem('r18_confirmed');
@@ -1790,7 +1795,7 @@ const app = createApp({
                 if (!resp.ok) throw new Error(data.error || '绑定失败');
                 userToken.value = data.token;
                 currentUser.value = data.user;
-                userTokenStorage.setItem('user_token', data.token, data.user);
+                storeLoginChange(data.token);
                 bindEmailForm.email = '';
                 bindEmailForm.emailCode = '';
                 showToast(emailChangeMode.value ? '邮箱已更换，旧邮箱不能再用于登录' : '邮箱绑定成功', 'success');
@@ -1867,7 +1872,7 @@ const app = createApp({
                     // The login token names the user, so a rename comes with a fresh one.
                     userToken.value = renamed.token;
                     currentUser.value = { ...currentUser.value, ...renamed.user };
-                    userTokenStorage.setItem('user_token', renamed.token, currentUser.value);
+                    storeLoginChange(renamed.token);
                 }
                 if (userSettingsForm.avatarImage || userSettingsForm.removeAvatar) {
                     const avatar = userSettingsForm.avatarImage

@@ -22,7 +22,11 @@ function setup({ token = "first", blocked = [] } = {}) {
   const ctx = vm.createContext({
     URL, URLSearchParams, crypto, setTimeout, clearTimeout, setInterval() {},
     Vue: { reactive: v => v }, parent, location: here,
-    localStorage: { getItem: key => local[key] ?? null },
+    localStorage: {
+      getItem: key => local[key] ?? null,
+      setItem: (key, value) => { local[key] = value; },
+      removeItem: key => { delete local[key]; },
+    },
     document: { addEventListener(name, cb) { events[name] = cb; } },
     addEventListener(name, cb) { events[name] = cb; },
     fetch: async (url, opts) => {
@@ -31,6 +35,9 @@ function setup({ token = "first", blocked = [] } = {}) {
     },
   });
   ctx.window = ctx;
+  const studio = readFileSync(join(__dirname, "../public/studio-core.js"), "utf8");
+  const changeLogin = vm.runInContext("const userTokenStorage = localStorage; (" +
+    studio.match(/function storeLoginChange\(value\) \{[\s\S]*?\n\}/)[0] + ")", ctx);
   for (const name of ["square-discovery", "square-collections", "square-hub", "square-notice", "square-reader"]) {
     vm.runInContext(readFileSync(join(__dirname, "../public", name + ".js"), "utf8"), ctx, { filename: name });
   }
@@ -56,20 +63,56 @@ function setup({ token = "first", blocked = [] } = {}) {
     for (const [name, get] of Object.entries(component.computed)) Object.defineProperty(obj, name, { get });
   }
   hub.mounted.call(app);
-  return { app, api, page, ctx, card, here, events, local, sent, imported, messages, response };
+  return { app, api, page, ctx, card, here, events, local, sent, imported, messages, response, changeLogin };
 }
+
+test("浏览器在初始化后保护登录信息，首页与通知请求不会触发反复刷新", async () => {
+  for (const mode of ["null", "denied"]) {
+    const { app, api, ctx, events, here, response, changeLogin } = setup();
+    const read = ctx.localStorage.getItem;
+    let reads = 0;
+    ctx.localStorage.getItem = key => {
+      if (key !== "user_token") return read(key);
+      reads++;
+      if (mode === "denied") throw Error("浏览器限制读取");
+      return null;
+    };
+    ctx.fetch = async () => ({ ...response([]), headers: { get: () => "0" } });
+    app.loadInbox = app.checkNotice = () => {};
+    app.startNotices();
+    for (let i = 0; i < 6; i++) {
+      await api.api("/api/settings");
+      await api.page("/api/cards?view=list");
+      events.visibilitychange();
+    }
+    assert.equal(reads, 0);
+    assert.equal(here.reloads, 0);
+    changeLogin("");
+    assert.equal(api.ensureAccount(), false);
+    assert.equal(here.reloads, 1);
+  }
+});
+
+test("旧工作台只发账号存储变更时仍能退出，重复事件只刷新一次", () => {
+  const { here, events } = setup();
+  events.storage({ key: "user_token", newValue: "first" });
+  assert.equal(here.reloads, 0);
+  events.storage({ key: "user_token", newValue: null });
+  events.storage({ key: "user_token", newValue: null });
+  assert.equal(here.reloads, 1);
+});
 
 test("工作台换号、退出、登录或从浏览器缓存恢复时，广场按新身份重新加载一次", () => {
   for (const [start, next, event] of [
     ["a", "b", "storage"], ["a", "", "storage"], ["", "b", "storage"],
     ["a", "b", "pageshow"], ["a", "", "visibilitychange"],
   ]) {
-    const { app, here, local, events } = setup({ token: start });
+    const { app, here, changeLogin, events } = setup({ token: start });
     app.checkNotice = app.loadInbox = () => {};
     app.startNotices();
     events.storage({ key: "user_token" });
     assert.equal(here.reloads, 0);
-    local.user_token = next;
+    changeLogin(next);
     events[event]({ key: "user_token", persisted: true });
     events.storage({ key: "user_token" });
     assert.equal(here.reloads, 1);
@@ -77,8 +120,8 @@ test("工作台换号、退出、登录或从浏览器缓存恢复时，广场�
 });
 
 test("换号后即使 storage 事件尚未到达，旧页面也不能继续发评论、收藏或加载用户列表", async () => {
-  const { app, api, local, sent } = setup();
-  local.user_token = "second";
+  const { app, api, changeLogin, sent } = setup();
+  changeLogin("second");
   await app.accountAction("save", "a");
   await assert.rejects(api.api("/api/cards/a/comments", { content: "一段测试评论" }), /登录状态已变更/);
   await assert.rejects(api.page("/api/cards?mine=1"), /登录状态已变更/);
@@ -87,11 +130,11 @@ test("换号后即使 storage 事件尚未到达，旧页面也不能继续发�
 });
 
 test("请求在途时退出，旧回执不再修改页面", async () => {
-  const { app, ctx, response, local, card } = setup();
+  const { app, ctx, response, changeLogin, card } = setup();
   const wait = Promise.withResolvers();
   ctx.fetch = () => wait.promise;
   const saving = app.accountAction("save", card.id);
-  local.user_token = "";
+  changeLogin("");
   wait.resolve(response({ favorite: true, favorite_count: 5 }));
   await saving;
   assert.equal(card.favorite_count, 4);
@@ -121,7 +164,7 @@ test("用掉最后一次额度后读取文件失败，原页立即免扣重试�
 });
 
 test("取卡过程中切换账号时不向宿主发送文件，记账失败时不能显示已获取", async () => {
-  const { api, card, page, local, imported, ctx, response } = setup();
+  const { api, card, page, changeLogin, imported, ctx, response } = setup();
   ctx.fetch = async () => ({ ok: false, json: async () => ({ error: "暂不可用" }) });
   await page.transfer("import");
   await page.transfer("import");
@@ -129,7 +172,7 @@ test("取卡过程中切换账号时不向宿主发送文件，记账失败时�
   ctx.fetch = async url => url.pathname.endsWith("/download")
     ? response({ download_url: "/api/cards/a/download/file" })
     : { ok: true, headers: { get: () => "1" }, async arrayBuffer() {
-        local.user_token = "second";
+        changeLogin("second");
         return new ArrayBuffer(1);
       } };
   await assert.rejects(api.transfer(card, true), /登录状态已变更/);
