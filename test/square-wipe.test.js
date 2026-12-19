@@ -88,6 +88,23 @@ function page({ width = 390, native = false } = {}) {
   return { app, document, calm, history, act };
 }
 
+test("桌面打开时只显示图标，展开后切页不收回，手机独立使用抽屉", async () => {
+  const { app, act } = page({ width: 1364 });
+  assert.equal(app.mini, true);
+  app.collapse();
+  assert.equal(app.mini, false);
+  await act(() => app.go("探索"));
+  assert.equal(app.mini, false);
+  app.collapse();
+  assert.equal(app.mini, true);
+  app.width = 390;
+  assert.equal(app.drawer, false);
+  app.drawer = true;
+  app.collapse();
+  assert.equal(app.drawer, false);
+  assert.equal(app.mini, true);
+});
+
 const wipe = (dir) => [["main", undefined, dir]];
 const sweep = (dir) => [["root", "::view-transition-new(wx-main)", dir]];
 for (const native of [false, true]) {

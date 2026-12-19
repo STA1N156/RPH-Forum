@@ -44,7 +44,7 @@
       <div
         id="app"
         v-cloak
-        :class="{mini,light:p.light,drawer}"
+        :class="{mini:mini && width>820,light:p.light,drawer}"
         :style="{'--count':p.cols,'--phone':p.phone,'--font':p.size+'px'}"
         @pointerdown="!$event.target.closest('.search')&&(suggest=false)"
       >

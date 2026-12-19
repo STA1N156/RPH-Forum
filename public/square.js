@@ -134,7 +134,7 @@ const app = createApp({
     slide: 0,
     touch: null,
     drawer: false,
-    mini: false,
+    mini: true,
     scrolled: false,
     modal: "",
     item: null,
