@@ -51,6 +51,7 @@ if (!isMainThread && workerData?.sqliteReadWorker) {
             this.dbPath = dbPath;
             this.nextId = 1;
             this.tasks = new Map();
+            this.closing = null;
             this.workers = Array.from({ length: this.size }, () => this.createWorker());
             this.fastSize = this.size > 1 ? Math.min(2, this.size - 1) : 1;
             this.fastWorkers = this.workers.slice(0, this.fastSize);
@@ -59,13 +60,19 @@ if (!isMainThread && workerData?.sqliteReadWorker) {
         }
 
         createWorker() {
-            const state = { pending: 0, worker: null };
-            state.worker = new Worker(__filename, {
+            const state = { pending: 0, worker: null, retryAt: 0 };
+            this.startWorker(state);
+            return state;
+        }
+
+        startWorker(state) {
+            const worker = new Worker(__filename, {
                 workerData: { sqliteReadWorker: true, dbPath: this.dbPath }
             });
-            state.worker.on('message', message => {
+            state.worker = worker;
+            worker.on('message', message => {
                 const task = this.tasks.get(message.id);
-                if (!task) return;
+                if (state.worker !== worker || task?.state !== state) return;
                 this.tasks.delete(message.id);
                 task.state.pending -= 1;
                 if (message.error) {
@@ -76,27 +83,42 @@ if (!isMainThread && workerData?.sqliteReadWorker) {
                     task.resolve(message.result);
                 }
             });
-            state.worker.on('error', error => {
+            const retire = error => {
+                // An error is usually followed by exit. A replacement may already own this slot.
+                if (state.worker !== worker) return;
+                state.worker = null;
+                if (!this.closing) console.warn('[SQLite] read worker stopped', { pending: state.pending, code: error.code || 'EXIT' });
                 for (const [id, task] of this.tasks) {
                     if (task.state !== state) continue;
                     this.tasks.delete(id);
                     task.reject(error);
                 }
                 state.pending = 0;
-            });
-            return state;
+            };
+            worker.on('error', retire);
+            worker.once('exit', code => retire(new Error(`SQLite read worker exited (code ${code})`)));
         }
 
         run(method, sql, params = [], fast = false) {
-            const workers = fast ? this.fastWorkers : this.bulkWorkers;
+            if (this.closing) return Promise.reject(new Error('SQLite read pool closed'));
+            const now = Date.now();
+            const workers = (fast ? this.fastWorkers : this.bulkWorkers)
+                .filter(state => state.worker || now >= state.retryAt);
+            if (!workers.length) return Promise.reject(new Error('SQLite read workers unavailable'));
             const state = method === 'recommend'
                 ? workers[(params.seed >>> 0) % workers.length]
                 : workers.reduce((best, item) => item.pending < best.pending ? item : best);
             const id = this.nextId++;
-            state.pending += 1;
             return new Promise((resolve, reject) => {
-                this.tasks.set(id, { resolve, reject, state });
+                if (!state.worker) {
+                    // Only a new read can restart a slot. Bound retries if the database stays unavailable.
+                    state.retryAt = now + 5000;
+                    this.startWorker(state);
+                }
+                // An uncloneable argument can throw synchronously. Only track dispatched reads.
                 state.worker.postMessage({ id, method, sql, params });
+                state.pending += 1;
+                this.tasks.set(id, { resolve, reject, state });
             });
         }
 
@@ -117,7 +139,10 @@ if (!isMainThread && workerData?.sqliteReadWorker) {
         }
 
         close() {
-            return Promise.all(this.workers.map(state => state.worker.terminate()));
+            if (!this.closing) {
+                this.closing = Promise.all(this.workers.map(state => state.worker?.terminate()));
+            }
+            return this.closing;
         }
     }
 

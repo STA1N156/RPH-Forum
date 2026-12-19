@@ -710,3 +710,146 @@ test('plaza review roles, public tag library and reading history use the origina
     db.prepare("DELETE FROM ui_templates WHERE id='ui'").run();
     assert.equal(db.prepare('SELECT COUNT(*) FROM template_comment_heat').pluck().get(), 0);
 });
+
+test('review queues count only eligible works and keep personal and public lists separate', async t => {
+    const { db, base, password } = await startForum(t);
+    const addUser = db.prepare(`INSERT INTO users(username, password_hash, email, email_verified, is_moderator)
+        SELECT ?, password_hash, ?, 1, ? FROM admin_users LIMIT 1`);
+    const authorId = addUser.run('author', '123456703@qq.com', 0).lastInsertRowid;
+    const reviewerId = addUser.run('reviewer', '123456704@qq.com', 1).lastInsertRowid;
+    async function login(username) {
+        const response = await fetch(base + (username ? '/api/user/login' : '/api/auth/login'), {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password })
+        });
+        assert.equal(response.status, 200);
+        if (!username) return { cookie: response.headers.get('set-cookie').split(';')[0] };
+        return { authorization: 'Bearer ' + (await response.json()).token };
+    }
+    const admin = await login();
+    const mod = await login('reviewer');
+    const author = await login('author');
+    const addCard = db.prepare(`INSERT INTO character_cards(id, name, review_status, uploader_user_id, created_at, reviewed_at)
+        VALUES (?, ?, ?, ?, ?, ?)`);
+    const addRevision = db.prepare(`INSERT INTO card_revisions(card_id, revision_version, name, status, submitted_at)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`);
+    addCard.run('fresh', 'Harbor', 'pending', authorId, '2026-10-08', null);
+    addCard.run('rework', 'Station', 'approved', authorId, '2026-10-07', '2026-10-08');
+    addCard.run('both', 'Overlap', 'pending', reviewerId, '2026-10-06', null);
+    addCard.run('live', 'Published', 'approved', reviewerId, '2026-10-05', '2026-10-06');
+    addCard.run('returned', 'Old edition', 'approved', reviewerId, '2026-10-04', '2026-10-05');
+    addCard.run('declined', 'Declined', 'rejected', authorId, '2026-10-03', '2026-10-04');
+    addCard.run('outside', 'Other zone', 'unreviewed', authorId, '2026-10-02', null);
+    addRevision.run('rework', 'v2', 'New station', 'pending');
+    addRevision.run('both', 'v3', 'New overlap', 'pending');
+    addRevision.run('returned', 'v4', 'Returned draft', 'rejected');
+    addRevision.run('outside', 'v5', 'Other zone draft', 'pending');
+    const tag = db.prepare("INSERT INTO character_card_tags(card_id, tag, tag_key) VALUES (?, 'Sea', 'sea')");
+    for (const id of ['fresh', 'both', 'live']) tag.run(id);
+    const addTemplate = db.prepare(`INSERT INTO ui_templates(id, title, review_status, uploader_user_id, created_at, reviewed_at, file_name, content)
+        VALUES (?, ?, ?, ?, ?, ?, 'test.html', '<section>preview</section>')`);
+    addTemplate.run('panel', 'Panel', 'pending', authorId, '2026-10-08', null);
+    addTemplate.run('watch', 'Watch', 'pending', reviewerId, '2026-10-07', null);
+    addTemplate.run('ready', 'Panel public', 'approved', authorId, '2026-10-06', '2026-10-07');
+    addTemplate.run('old', 'Panel returned', 'rejected', authorId, '2026-10-05', '2026-10-06');
+
+    const queue = { sort: 'latest', zone: 'reviewed', view: 'list', mine: 1, limit: 2, offset: 0 };
+    async function request(route, headers, params, status = 200) {
+        const url = base + '/api/' + route + '?' + new URLSearchParams(params);
+        const response = await fetch(url, { headers });
+        assert.equal(response.status, status, url);
+        return response;
+    }
+    async function page(route, headers, params, ids, total = ids.length) {
+        const response = await request(route, headers, params);
+        assert.equal(response.headers.get('X-Total-Count'), String(total));
+        const rows = await response.json();
+        assert.deepEqual(rows.map(row => row.id), ids);
+        return rows;
+    }
+    async function count(route, headers, params, expected) {
+        const response = await request(route, headers, { ...params, count_only: 1 });
+        assert.equal(response.headers.get('X-Total-Count'), String(expected));
+        assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+        assert.deepEqual(await response.json(), []);
+    }
+
+    await t.test('new cards and pending revisions paginate once per card across repeated reads', async () => {
+        for (const role of [mod, admin]) {
+            const [, revised] = await page('cards', role, queue, ['fresh', 'rework'], 3);
+            assert.equal(revised.name, 'New station');
+            assert.equal(revised.pending_revision.status, 'pending');
+            assert.equal(revised.card_version, 'revision:v2');
+            await count('cards', role, queue, 3);
+            await count('cards', role, { mine: 1 }, 3);
+            await page('cards', role, queue, ['fresh', 'rework'], 3);
+            const [both] = await page('cards', role, { ...queue, offset: 2 }, ['both'], 3);
+            assert.equal(both.card_version, 'revision:v3');
+            await count('ui-templates', role, { mine: 1 }, 2);
+            await page('ui-templates', role, { mine: 1, limit: 1, offset: 1 }, ['watch'], 2);
+        }
+    });
+    await t.test('counts respect search and tag filters, not pagination', async () => {
+        const filtered = { ...queue, tag: 'Sea', limit: 1, offset: 1 };
+        await page('cards', mod, filtered, ['both'], 2);
+        await count('cards', mod, filtered, 2);
+        await count('cards', mod, { ...queue, q: 'Harbor', search_scope: 'work' }, 1);
+        await count('cards', mod, { ...queue, q: 'Published' }, 0);
+        await count('ui-templates', admin, { mine: 1, q: 'Panel', offset: 10 }, 1);
+    });
+    await t.test('count-only requests require reviewer scope and never expose personal or public counts', async () => {
+        for (const route of ['cards', 'ui-templates']) {
+            for (const headers of [{}, author]) {
+                await request(route, headers, { mine: 1, count_only: 1 }, 403);
+            }
+            await request(route, mod, { count_only: 1 }, 403);
+            await request(route, admin, { mine: 1, count_only: 1, author: authorId }, 403);
+        }
+        await request('cards', mod, { ...queue, count_only: 1, owned: 1 }, 403);
+        await request('cards', admin, { ...queue, count_only: 1, ids_only: 1 }, 403);
+        await request('cards', mod, { ...queue, count_only: 1, zone: 'unreviewed' }, 403);
+        await page('cards', {}, queue, []);
+        await page('cards', author, { mine: 1 }, ['fresh', 'rework', 'declined']);
+        await page('cards', mod, { mine: 1, owned: 1 }, ['both', 'live', 'returned']);
+        await page('ui-templates', author, { mine: 1 }, ['panel', 'ready', 'old']);
+        const [published] = await page('cards', {}, { author: authorId, view: 'list' }, ['rework']);
+        assert.equal(published.name, 'Station');
+        assert.equal(published.pending_revision, undefined);
+    });
+    await t.test('the single private work summary counts both zones, pending updates and approved templates', async () => {
+        await request('user/work-summary', {}, {}, 401);
+        for (const [headers, expected] of [
+            [author, { id: authorId, card_count: 4, template_count: 1, waiting: 2, returned: 1 }],
+            [mod, { id: reviewerId, card_count: 3, template_count: 0, waiting: 1, returned: 1 }]
+        ]) {
+            const response = await request('user/work-summary', headers, { author: authorId });
+            assert.equal(response.headers.get('cache-control'), 'private, no-store');
+            assert.deepEqual(await response.json(), expected);
+        }
+    });
+    await t.test('home shelves omit counts without changing pagination or exposing pending entries', async () => {
+        for (const sort of ['newest', 'releases', 'daily', 'weekly', 'monthly', 'featured']) {
+            const params = { view: 'list', limit: 42, sort };
+            const plain = await request('cards', {}, params);
+            const rows = await plain.json();
+            assert.equal(plain.headers.get('X-Total-Count'), String(rows.length));
+            for (const headers of [{}, mod]) {
+                const shelf = await request('cards', headers, { ...params, shelf: 1 });
+                assert.equal(shelf.headers.get('X-Total-Count'), null);
+                assert.deepEqual((await shelf.json()).map(c => c.id), rows.map(c => c.id));
+                const list = await request('cards', headers, params);
+                assert.equal(list.headers.get('X-Total-Count'), String((await list.json()).length));
+            }
+        }
+        await page('cards', mod, { ...queue, shelf: 1 }, ['fresh', 'rework'], 3);
+        const blocked = await request('cards', mod, { view: 'list', sort: 'newest', shelf: 1, blocked_authors: JSON.stringify([authorId]) });
+        assert.deepEqual((await blocked.json()).map(c => c.id), ['live','returned']);
+    });
+    await t.test('a reviewed draft and template leave both the list and the count immediately', async () => {
+        db.prepare("UPDATE card_revisions SET status = 'rejected' WHERE card_id = 'rework'").run();
+        db.prepare("UPDATE ui_templates SET review_status = 'rejected' WHERE id = 'watch'").run();
+        await count('cards', mod, queue, 2);
+        await page('cards', mod, queue, ['fresh', 'both']);
+        await count('ui-templates', mod, { mine: 1 }, 1);
+        await page('ui-templates', mod, { mine: 1 }, ['panel']);
+    });
+});

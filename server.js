@@ -2019,7 +2019,7 @@ function setCardListCache(key, cards, totalCount = cards.length) {
 
 function sendCardListCache(req, res, cached) {
     res.set('ETag', cached.etag);
-    res.set('X-Total-Count', String(cached.totalCount));
+    if (cached.totalCount !== null) res.set('X-Total-Count', String(cached.totalCount));
     res.set('Cache-Control', 'private, max-age=0, must-revalidate');
     res.vary('Accept-Encoding');
     res.type('application/json');
@@ -2461,6 +2461,28 @@ app.get('/api/user/me', authenticateUserAllowUnbound, (req, res) => {
     if (!user) return res.status(404).json({ error: '用户不存在' });
     res.json({ user: buildUserResponse(user) });
     markPerf(req, 'user-me-response-json');
+});
+
+// Only the signed-in user's own counts. The plaza needs neither full drafts nor a page of 100 works.
+app.get('/api/user/work-summary', authenticateUserAllowUnbound, async (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+        const id = req.user.id;
+        const counts = await sqliteReadPool.fastGet(`
+            SELECT COUNT(*) AS card_count,
+                   COUNT(CASE WHEN cc.review_status <> 'unreviewed' AND
+                       (cc.review_status = 'pending' OR r.status = 'pending') THEN 1 END) AS waiting,
+                   COUNT(CASE WHEN cc.review_status NOT IN ('unreviewed','pending') AND
+                       (cc.review_status = 'rejected' OR r.status = 'rejected') AND
+                       COALESCE(r.status, '') <> 'pending' THEN 1 END) AS returned,
+                   (SELECT COUNT(*) FROM ui_templates WHERE uploader_user_id = ? AND review_status = 'approved') AS template_count
+            FROM character_card_catalog cc
+            LEFT JOIN card_visibility v ON v.card_id = cc.id
+            LEFT JOIN card_revisions r INDEXED BY idx_card_revisions_summary
+                ON r.card_id = cc.id AND v.moderation_state IS NULL
+            WHERE cc.uploader_user_id = ?`, [id, id]);
+        res.json({ id, ...counts });
+    } catch (err) { next(err); }
 });
 
 const authorQuestions = [
@@ -4070,6 +4092,14 @@ function recommendationHistory(query) {
     };
 }
 
+// Keep review counts subject to the queue's visibility filters without reading any work data.
+function sendReviewCount(res, row) {
+    res.set('Cache-Control', 'private, no-store');
+    res.set('X-Total-Count', String(row.count));
+    res.set('Access-Control-Expose-Headers', 'X-Total-Count');
+    return res.json([]);
+}
+
 app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
     const visibilityAtStart = visibilityRevision;
     try {
@@ -4088,6 +4118,8 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         const mineOnly = req.query.mine === '1';
         // The legacy moderator mine tab is the review queue. Personal cards are a separate request.
         const ownCards = mineOnly && req.query.owned === '1';
+        const reviewQueue = mineOnly && !ownCards && (req.admin || isModeratorUser(req.user));
+        const countOnly = req.query.count_only === '1';
         const drawing = sortMode === 'draw';
         const lookup = sortMode === 'lookup';
         if (lookup) {
@@ -4103,6 +4135,9 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         const catalog = mineOnly ? 'character_card_catalog' : 'visible_card_catalog';
         const audience = parseCardAudience(req.query.audience);
         const authorId = parseAuthorId(req.query.author);
+        if (countOnly && (!reviewQueue || idsOnly || req.query.author !== undefined || zone !== 'reviewed')) {
+            return res.status(403).json({ error: '仅审核队列可查询待审数' });
+        }
         // The audience gate asks for covers without R18 cards: same rule as the page, a #R18 tag in the notes.
         const excludeR18 = isGuestViewer(req) || req.query.exclude_r18 === '1';
         const requestedLimit = parseInt(req.query.limit, 10);
@@ -4115,10 +4150,15 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
             : 0;
         markPerf(req, 'cards-start', { sortMode, zone, idsOnly, limit, offset, hasSearch: Boolean(searchQuery), hasTag: Boolean(tagFilter), mineOnly });
         const filterHash = crypto.createHash('sha1').update(JSON.stringify([searchQuery, workSearch, tagFilter, mineOnly, ownCards, audience, authorId, excludeR18, discovery.cacheSuffix])).digest('hex').slice(0, 12);
-        const pageKey = idsOnly ? 'ids' : `${listView ? 'list' : 'full'}-${limit}-${offset}`;
+        // Homepage rails never paginate on the server. Only this explicit, public first page
+        // skips COUNT. Keep separate cache entries for the paginated explorer and its totals.
+        const homeShelf = req.query.shelf === '1' && listView && !idsOnly && !mineOnly && !authorId
+            && zone === 'reviewed' && !searchQuery && !tagFilter && !offset && limit <= 42
+            && ['newest', 'releases', 'daily', 'weekly', 'monthly', 'featured'].includes(sortMode);
+        const pageKey = idsOnly ? 'ids' : `${homeShelf ? 'shelf' : listView ? 'list' : 'full'}-${limit}-${offset}`;
         const representation = `${pageKey}-${filterHash}${expandedExcerpt ? '-expanded' : ''}`;
         // Follows change without touching the cache revision, so the "following" list is never cached.
-        const cacheKey = lookup || drawing || sortMode === 'following' || sortMode === 'random' ? null : getCardListCacheKey(req, sortMode, zone, representation);
+        const cacheKey = reviewQueue || lookup || drawing || sortMode === 'following' || sortMode === 'random' ? null : getCardListCacheKey(req, sortMode, zone, representation);
         const readRevision = cardListCacheRevision;
         const cached = cacheKey && getFreshCardListCache(cacheKey);
         if (cached) {
@@ -4158,7 +4198,7 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         } else if (lookup) {
             // 恢复足迹只读取公开作品的卡面，不能把待审卡带进广场。
             whereParts.push("cc.review_status IN ('approved', 'unreviewed')");
-        } else if (publicRecommendations) {
+        } else if (publicRecommendations || homeShelf) {
             whereParts.push("cc.review_status = 'approved'");
         } else if (req.admin || isModeratorUser(req.user)) {
             // Admins and front-end moderators can review every status.
@@ -4172,9 +4212,13 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         }
 
         if (mineOnly) {
-            if (!ownCards && (req.admin || isModeratorUser(req.user))) {
-                // 待审的新卡，加上已公开作品的待审新版。
-                whereParts.push("(cc.review_status = 'pending' OR EXISTS (SELECT 1 FROM card_revisions r WHERE r.card_id = cc.id AND r.status = 'pending'))");
+            if (reviewQueue) {
+                // 先用两个索引取待审新卡和待审新版，IN 保证同一张卡只出现一次。
+                whereParts.push(`cc.id IN (
+                    SELECT id FROM character_card_catalog WHERE review_status = 'pending'
+                    UNION ALL
+                    SELECT card_id FROM card_revisions WHERE status = 'pending'
+                )`);
             } else if (req.user) {
                 whereParts.push('cc.uploader_user_id = ?');
                 params.push(req.user.id);
@@ -4263,8 +4307,10 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         }
         const whereClause = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
         markPerf(req, 'cards-query-built', { whereParts: whereParts.length, params: params.length });
-        const useFastLane = !idsOnly && !searchQuery && !tagFilter && !mineOnly && !authorId
-            && (sortMode === 'latest' || sortMode === 'featured');
+        const useFastLane = !idsOnly && !searchQuery && !tagFilter && !authorId
+            && ((!mineOnly && (sortMode === 'latest' || sortMode === 'featured'))
+                || (homeShelf && (sortMode === 'newest' || sortMode === 'releases'))
+                || (reviewQueue && sortMode === 'latest' && zone === 'reviewed' && (countOnly || listView)));
         const readGet = useFastLane ? sqliteReadPool.fastGet.bind(sqliteReadPool) : sqliteReadPool.get.bind(sqliteReadPool);
         const readAll = useFastLane ? sqliteReadPool.fastAll.bind(sqliteReadPool) : sqliteReadPool.all.bind(sqliteReadPool);
         let rankedDeck = null,
@@ -4283,7 +4329,7 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
             if (idsOnly) return res.set('Cache-Control', 'no-store').json(rankedPage.map(row => row.id));
         }
 
-        const totalQuery = rankedDeck ? Promise.resolve({ count: rankedDeck.total }) : idsOnly
+        const totalQuery = rankedDeck ? Promise.resolve({ count: rankedDeck.total }) : idsOnly || homeShelf
             ? Promise.resolve({ count: 0 })
             : readGet(
                 `SELECT COUNT(*) AS count
@@ -4292,6 +4338,11 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
                  ${whereClause}`,
                 [...joinParams, ...params]
             );
+        if (countOnly) {
+            const totalRow = await totalQuery;
+            if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, listCards);
+            return sendReviewCount(res, totalRow);
+        }
         const selectColumns = idsOnly
             ? 'cc.id'
             : `cc.id, cc.name, cc.description, cc.creator_notes, ${catalogGenreSql} AS discovery_genre,
@@ -4321,7 +4372,7 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         );
         const [totalRow, rawCards] = await Promise.all([totalQuery, cardsQuery]);
         if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, listCards);
-        const totalCount = Number(totalRow.count || 0);
+        const totalCount = homeShelf ? null : Number(totalRow.count || 0);
         // A favorite may have changed while the worker was reading the previous ranking.
         const resultCacheKey = readRevision === cardListCacheRevision ? cacheKey : null;
         markPerf(req, 'cards-db-read', { rows: rawCards.length });
@@ -4376,6 +4427,11 @@ app.get('/api/ui-templates', optionalUserAuth, async (req, res) => {
         const searchQuery = String(req.query.q || '').trim().toLowerCase().slice(0, 100);
         const mineOnly = req.query.mine === '1';
         const authorId = parseAuthorId(req.query.author);
+        const reviewQueue = mineOnly && (req.admin || isModeratorUser(req.user));
+        const countOnly = req.query.count_only === '1';
+        if (countOnly && (!reviewQueue || req.query.author !== undefined)) {
+            return res.status(403).json({ error: '仅审核队列可查询待审数' });
+        }
         const requestedLimit = parseInt(req.query.limit, 10);
         const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 100) : 10;
         const requestedOffset = parseInt(req.query.offset, 10);
@@ -4400,7 +4456,7 @@ app.get('/api/ui-templates', optionalUserAuth, async (req, res) => {
         }
 
         if (mineOnly) {
-            if (req.admin || isModeratorUser(req.user)) {
+            if (reviewQueue) {
                 whereParts.push("review_status = 'pending'");
             } else if (req.user) {
                 whereParts.push('uploader_user_id = ?');
@@ -4443,7 +4499,9 @@ app.get('/api/ui-templates', optionalUserAuth, async (req, res) => {
 
         const whereClause = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
         markPerf(req, 'ui-templates-query-built', { whereParts: whereParts.length, params: params.length });
-        const useFastLane = !searchQuery && !mineOnly && !authorId && (sortMode === 'latest' || sortMode === 'featured');
+        const useFastLane = !searchQuery && !authorId
+            && ((!mineOnly && (sortMode === 'latest' || sortMode === 'featured'))
+                || (reviewQueue && sortMode === 'latest'));
         const readGet = useFastLane ? sqliteReadPool.fastGet.bind(sqliteReadPool) : sqliteReadPool.get.bind(sqliteReadPool);
         const readAll = useFastLane ? sqliteReadPool.fastAll.bind(sqliteReadPool) : sqliteReadPool.all.bind(sqliteReadPool);
         const totalQuery = readGet(
@@ -4452,6 +4510,7 @@ app.get('/api/ui-templates', optionalUserAuth, async (req, res) => {
              ${whereClause}`,
             params
         );
+        if (countOnly) return sendReviewCount(res, await totalQuery);
         const templatesQuery = readAll(
             `SELECT id, title, description, file_name, file_ext, mime_type,
                     substr(content, 1, 65536) AS content_preview_source, file_size,
@@ -6395,10 +6454,10 @@ function cardVersion(card, revision) {
 
 function listCardRevisions(cards) {
     if (!cards.length) return new Map();
-    // Do not fetch full PNGs, embedded scripts or previews for a page of summaries.
+    // A primary-key lookup would traverse the multi-MB payload to read the trailing fields.
     return new Map(db.prepare(`SELECT card_id, revision_version, name, description, creator_notes,
         file_changed, status, rejection_reason, submitted_at, reviewed_at
-        FROM card_revisions WHERE card_id IN (SELECT value FROM json_each(?))`)
+        FROM card_revisions INDEXED BY idx_card_revisions_summary WHERE card_id IN (SELECT value FROM json_each(?))`)
         .all(JSON.stringify(cards.map(row => row.id))).map(row => [row.card_id, row]));
 }
 
@@ -7850,7 +7909,7 @@ app.get('/api/admin/cards', authenticateAdmin, (req, res) => {
 
         const from = `FROM character_cards cc
             LEFT JOIN users u ON cc.uploader_user_id = u.id
-            LEFT JOIN card_revisions r ON r.card_id = cc.id AND r.status = 'pending'`;
+            LEFT JOIN card_revisions r INDEXED BY idx_card_revisions_summary ON r.card_id = cc.id AND r.status = 'pending'`;
         let query = `SELECT cc.id, cc.name, cc.description, cc.creator_notes, cc.downloads_count,
                             cc.uploader_user_id, u.username AS uploader_username,
                             cc.review_status, cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,

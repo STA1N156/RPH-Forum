@@ -320,3 +320,66 @@ test("探索和标签返回先恢复列表，慢首页加载完成后不二次�
     assert.equal(app.restored[0].y, 1252);
   }
 });
+
+test("首页第一栏到达即可用，慢周榜不拖住推荐和通知，全部失败可就地重取", async () => {
+  const slow = Promise.withResolvers();
+  let finished = false, notices = 0, rec = 0;
+  const first = page("/?v=5#home", null, undefined, undefined, async onShelf => {
+    await new Promise(setImmediate);
+    onShelf("newest", []);
+    await slow.promise;
+    onShelf("weekly", null);
+    return [];
+  });
+  first.app.mergeCatalog = () => {};
+  first.app.loadRecHome = () => { rec++; };
+  first.app.startNotices = () => { notices++; };
+  first.mounted.then(() => { finished = true; });
+  await new Promise(setImmediate);
+  const live = [first.app.catalogReady, first.app.loadingCatalog, finished, rec, notices];
+  slow.resolve();
+  await first.mounted;
+  await new Promise(setImmediate);
+  assert.deepEqual(live, [true, true, true, 1, 1]);
+  assert.deepEqual(Array.from(first.app.failedShelves), ["weekly"]);
+  assert.deepEqual([first.app.loadingCatalog, rec, notices], [false, 1, 1]);
+
+  let tries = 0;
+  const retry = page("/?v=5#home", null, undefined, undefined, async () => {
+    if (++tries === 1) throw Error("offline");
+    return [];
+  });
+  await retry.mounted;
+  assert.match(retry.app.error, /加载失败/);
+  await Promise.all([retry.app.loadCatalog(), retry.app.loadCatalog()]);
+  assert.equal(tries, 2);
+  assert.equal(retry.app.error, "");
+  assert.equal(retry.app.catalogReady, true);
+  assert.equal(retry.entries.length, 1);
+});
+
+test("不同栏目可以同时重试，同栏只重取一次，最新上架恢复首发时间", async () => {
+  const { app, mounted, api } = page("/?v=5#home");
+  await mounted;
+  const shared = { id: "rain", feedRanks: { daily: 3 } };
+  app.cards = [shared];
+  app.byId.set(shared.id, shared);
+  app.failedShelves = ["newest", "weekly"];
+  const newest = Promise.withResolvers(), weekly = Promise.withResolvers();
+  const keys = [];
+  api.reloadShelf = key => {
+    keys.push(key);
+    return key === "newest" ? newest.promise : weekly.promise;
+  };
+  const reads = [app.retryShelf("newest"), app.retryShelf("weekly"), app.retryShelf("newest")];
+  assert.deepEqual(keys, ["newest", "weekly"]);
+  assert.equal(app.retryingShelves.size, 2);
+  const card = { id: "rain", first_approved_at: "2026-10-12" };
+  weekly.resolve([{ card, rank: 2 }]);
+  newest.resolve([{ card, rank: 1 }]);
+  await Promise.all(reads);
+  assert.deepEqual({ ...shared.feedRanks }, { daily: 3, weekly: 2, newest: 1 });
+  assert.equal(shared.first_approved_at, "2026-10-12");
+  assert.equal(app.retryingShelves.size, 0);
+  assert.equal(app.failedShelves.length, 0);
+});

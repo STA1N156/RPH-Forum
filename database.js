@@ -962,6 +962,12 @@ function initDatabase() {
     }
     db.exec('UPDATE card_revisions SET revision_version = lower(hex(randomblob(16))) WHERE revision_version IS NULL');
 
+    // 旧库必须先补 revision_version。列表只读摘要，避免穿过整份卡片和预览的溢出页。
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_card_revisions_summary ON card_revisions(
+        card_id, status, revision_version, file_changed, submitted_at, reviewed_at,
+        rejection_reason, name, description, creator_notes
+    )`);
+
     db.exec(`
         CREATE TABLE IF NOT EXISTS submission_pauses (
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

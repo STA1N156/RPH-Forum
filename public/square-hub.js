@@ -36,6 +36,39 @@ const SquareAPI = (() => {
     checkAccount();
     return pageToken ? { Authorization: "Bearer " + pageToken } : {};
   }
+  // 列表和账号同步都可能卡在响应头之后。计时覆盖正文，切换筛选时仍听调用方的取消信号。
+  async function requestJson(url, options) {
+    const bounded = (!options.method || options.method === "GET") &&
+      ["/api/cards", "/api/ui-templates", "/api/user/favorites", "/api/user/me", "/api/user/work-summary", "/api/auth/me"].includes(url.pathname);
+    const caller = options.signal;
+    const controller = bounded && typeof AbortController !== "undefined" && typeof setTimeout !== "undefined"
+      ? new AbortController() : null;
+    const cancel = () => controller.abort();
+    let timer, expired = false;
+    if (controller) {
+      if (caller?.aborted) cancel();
+      else caller?.addEventListener("abort", cancel, { once: true });
+      options.signal = controller.signal;
+      timer = setTimeout(() => { expired = true; cancel(); }, 15000);
+    }
+    try {
+      const res = await fetch(url, options);
+      const data = await res.json().catch(error => {
+        if (options.signal?.aborted) throw error;
+        return null;
+      });
+      checkAccount();
+      return { res, data };
+    } catch (error) {
+      if (expired && !caller?.aborted) throw Error("加载超时，请重试");
+      throw error;
+    } finally {
+      if (controller) {
+        clearTimeout(timer);
+        caller?.removeEventListener("abort", cancel);
+      }
+    }
+  }
   async function api(
     path,
     body,
@@ -50,7 +83,7 @@ const SquareAPI = (() => {
       throw Error("无效路径");
     const headers = !asAdmin && url.pathname.startsWith("/api/") ? accountHeaders() : {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const res = await fetch(url, {
+    const { res, data } = await requestJson(url, {
       method,
       priority,
       signal,
@@ -58,8 +91,6 @@ const SquareAPI = (() => {
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    const data = await res.json().catch(() => null);
-    checkAccount();
     if (!res.ok || data === null)
       throw Error(data?.error || "请求未完成，请稍后重试");
     return data;
@@ -73,12 +104,12 @@ const SquareAPI = (() => {
     if (url.origin !== location.origin || !["/api/cards", "/api/ui-templates"].includes(url.pathname))
       throw Error("无效路径");
     const headers = asAdmin ? {} : accountHeaders();
-    const res = await fetch(url, { signal, cache: "no-store", headers });
-    const data = await res.json().catch(() => null);
-    checkAccount();
+    const { res, data } = await requestJson(url, { signal, cache: "no-store", headers });
     if (!res.ok || !Array.isArray(data))
       throw Error(data?.error || "作品加载失败，请稍后重试");
     const total = Number(res.headers.get("X-Total-Count")?.trim() || NaN);
+    if (url.searchParams.get("count_only") === "1" && (!Number.isSafeInteger(total) || total < data.length))
+      throw Error("待审数暂时无法获取");
     return {
       items: data,
       total: Number.isSafeInteger(total) && total >= data.length ? total : data.length,
@@ -152,28 +183,41 @@ const SquareAPI = (() => {
       const keys = Object.keys(sectionNames);
       const newest = firstShelf;
       firstShelf = null;
-      await Promise.all(
-        keys.map(async (key) => {
-          let list;
-          try {
-            list = await (key === "newest" && newest ? newest : shelf(key));
-            if (!Array.isArray(list)) throw Error("作品加载失败");
-          } catch {
-            failed.push(key);
-            onShelf?.(key, null);
-            return;
-          }
-          const rows = onShelf ? new Map() : map;
-          list.filter(c => publicCard(c, signedIn)).forEach((c, i) => {
-            if (!rows.has(c.id)) rows.set(c.id, { ...c, feedRanks: {} });
-            const card = rows.get(c.id);
-            // Only newest supplies the first publication date. It may arrive last.
-            if (key === "newest") card.first_approved_at = c.first_approved_at;
-            card.feedRanks[key] = i + 1;
-          });
-          if (onShelf) onShelf(key, prepareCatalog([...rows.values()]));
-        }),
-      );
+      const load = async (key) => {
+        let list;
+        try {
+          list = await (key === "newest" && newest ? newest : shelf(key));
+          if (!Array.isArray(list)) throw Error("作品加载失败");
+        } catch {
+          failed.push(key);
+          onShelf?.(key, null);
+          return;
+        }
+        const rows = onShelf ? new Map() : map;
+        list.filter(c => publicCard(c, signedIn)).forEach((c, i) => {
+          if (!rows.has(c.id)) rows.set(c.id, { ...c, feedRanks: {} });
+          const card = rows.get(c.id);
+          // Only newest supplies the first publication date. It may arrive last.
+          if (key === "newest") card.first_approved_at = c.first_approved_at;
+          card.feedRanks[key] = i + 1;
+        });
+        if (onShelf) onShelf(key, prepareCatalog([...rows.values()]));
+      };
+      // 先让首屏拿到连接。上一组任一栏完成就继续，慢请求最多挡下一组 250 毫秒。
+      const pending = [];
+      const order = ["newest", "releases", "daily", "featured", "weekly", "monthly"];
+      keys.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+      for (let i = 0; i < keys.length; i += 2) {
+        const group = keys.slice(i, i + 2).map(load);
+        pending.push(...group);
+        if (i + 2 < keys.length && typeof setTimeout !== "undefined") {
+          let timer;
+          const delay = new Promise(resolve => { timer = setTimeout(resolve, 250); });
+          try { await Promise.race([...group, delay]); }
+          finally { clearTimeout(timer); }
+        }
+      }
+      await Promise.all(pending);
       if (failed.length === keys.length) throw Error("作品加载失败");
     }
     const result = prepareCatalog(
@@ -192,8 +236,9 @@ const SquareAPI = (() => {
   function shelf(key) {
     const limits = rules.params.size ? "&" + rules.params : "";
     const r18 = token() ? "" : "&exclude_r18=1";
-    const path = "/api/cards?view=list&limit=42" + r18 + "&sort=" + key + limits;
-    return api(path, undefined, "GET", undefined, false, key === "newest" ? "high" : "auto");
+    const path = "/api/cards?view=list&limit=42&shelf=1" + r18 + "&sort=" + key + limits;
+    const priority = key === "newest" || key === "releases" ? "high" : "low";
+    return api(path, undefined, "GET", undefined, false, priority);
   }
   // 单独重取一栏：按原顺序给出这一栏的作品。
   async function reloadShelf(key) {
@@ -363,6 +408,8 @@ const hubMixin = {
           history.go(-1 - (detail.depth || 0));
           return;
         }
+        if (this.panel?.open) this.panel.close();
+        this.drawer = this.suggest = false;
         this.rememberView();
         history.replaceState(this.pageState(), "");
         return enter();
@@ -386,7 +433,7 @@ const hubMixin = {
       const session = await SquareAPI.adminApi("/api/auth/me").catch(() => null);
       if (this.adminRequest !== request) return;
       this.admin = !!session?.user?.id;
-      if (this.admin && this.ready) this.loadReviewCount();
+      if (this.moderator && this.ready) this.loadReviewCount();
     },
     async syncAccount() {
       if (!SquareAPI.token()) {
@@ -584,16 +631,26 @@ const hubMixin = {
   },
   mounted() {
     this.syncAdmin();
+    // 从工作台恢复时 visibilitychange 和 pageshow 可能连续触发。
+    let refreshing;
+    const refreshAdmin = () => {
+      if (refreshing) return;
+      const request = refreshing = this.syncAdmin();
+      request.finally(() => { if (refreshing === request) refreshing = null; });
+    };
+    window.addEventListener("pagehide", () => { refreshing = null; });
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) this.syncAdmin();
+      if (!document.hidden && SquareAPI.ensureAccount()) refreshAdmin();
     });
     const blocksChanged = () =>
       String(SquareDiscovery.rules().params) !== String(SquareAPI.rules.params);
     window.addEventListener("pageshow", (e) => {
       if (e.persisted && SquareAPI.ensureAccount()) {
-        this.syncAdmin();
         if (blocksChanged()) location.reload();
-        else this.syncAccount();
+        else {
+          refreshAdmin();
+          this.syncAccount();
+        }
       }
     });
     window.addEventListener("storage", (e) => {

@@ -176,6 +176,8 @@ function prepareCatalog(data) {
 // of its own and a comparable world book add a little. The author's other
 // works are left to the author page, so they are not repeated here.
 function similarWorks(card, cards, limit = 6) {
+  // 审核员、作者可在其他列表读到待审和退回作品，公开推荐只用在架作品。
+  cards = cards.filter(c => !c.review_status || c.review_status === "approved");
   const seen = new Map();
   for (const c of cards)
     for (const t of new Set(c.labels || [])) seen.set(t, (seen.get(t) || 0) + 1);

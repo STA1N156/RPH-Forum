@@ -66,7 +66,7 @@ const noticeMixin = (() => {
       },
       reviewTotal() {
         const { cards, templates } = this.review;
-        return cards == null && templates == null ? null : (cards || 0) + (templates || 0);
+        return cards == null || templates == null ? null : cards + templates;
       },
       // 「我的空间」里的入口按身份给：作者有作品管理和收益，玩家没有；访客只留不用登录的。
       hubEntries() {
@@ -226,15 +226,16 @@ const noticeMixin = (() => {
       // 审核员的待审数：和工作台审核队列用同一个接口（审核员带 mine=1 拿到的就是待审）。
       async loadReviewCount() {
         if (!this.moderator) return;
+        const version = this.reviewRequest = (this.reviewRequest || 0) + 1;
         const count = (path) =>
           SquareAPI.page(path, undefined, this.admin)
             .then((r) => r.total)
             .catch(() => null);
         const [cards, templates] = await Promise.all([
-          count("/api/cards?" + new URLSearchParams({ mine: "1", zone: "reviewed", limit: "1" })),
-          count("/api/ui-templates?" + new URLSearchParams({ mine: "1", limit: "1" })),
+          count("/api/cards?mine=1&zone=reviewed&view=list&limit=1&count_only=1"),
+          count("/api/ui-templates?mine=1&limit=1&count_only=1"),
         ]);
-        if (this.moderator) this.review = { cards, templates };
+        if (this.moderator && version === this.reviewRequest) this.review = { cards, templates };
       },
       async loadInbox() {
         this.loadReviewCount();

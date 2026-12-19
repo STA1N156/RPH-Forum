@@ -919,10 +919,30 @@ const app = createApp({
         const showSortDropdown = ref(false);
         const loading = ref(true);
         const reviewListError = ref('');
-        const retryReviewList = () => {
-            if (!isReviewQueue.value || loading.value) return;
+        const reviewListRetried = ref(false);
+        const reviewFailedPage = ref(1);
+        let pausedReviewPage = 0;
+        const loadReviewPage = page => {
             const fetchPage = contentSection.value === 'uitemplates' ? fetchUiTemplates : fetchCards;
-            return fetchPage({ page: 1, force: true });
+            return fetchPage({ page, force: true });
+        };
+        const retryReviewList = () => {
+            if (!isReviewQueue.value || loading.value || !reviewListError.value) return;
+            return loadReviewPage(reviewFailedPage.value);
+        };
+        const setReviewVisibility = (active, visible) => {
+            if (!active) pausedReviewPage = 0;
+            if (active && visible) {
+                if (pausedReviewPage) return loadReviewPage(pausedReviewPage);
+                return;
+            }
+            const request = cardRequestController?.reviewKey ? cardRequestController : uiTemplatesRequestController;
+            if (!request?.reviewKey || request.signal.aborted) return;
+            if (active) pausedReviewPage = pendingCardPage.value || currentPage.value;
+            request.abort();
+            pendingCardPage.value = null;
+            cardPageLoading.value = loading.value = false;
+            reviewListRetried.value = false;
         };
         const currentTab = ref('all');
         const contentSection = ref('all');
@@ -2574,6 +2594,8 @@ const app = createApp({
             ++cardsRequestId;
             ++uiTemplatesRequestId;
             reviewListError.value = '';
+            reviewListRetried.value = false;
+            pausedReviewPage = 0;
             editionRanked.value = [];
             cardCatalogTotal.value = 0;
             uiTemplatesTotal.value = 0;
@@ -2687,9 +2709,62 @@ const app = createApp({
                 cardSectionCounts.uiTemplates = Number(data.ui_templates || 0);
             } catch {}
         };
+        // 只给待审列表 GET 一次重试机会。外层信号控制整次翻页，内层超时只结束这一轮。
+        const readCatalogPage = async (url, options, controller, review) => {
+            const { signal } = controller;
+            const active = () => !signal.aborted && (!review || (isReviewQueue.value && StudioShell.studio.modTab === 'queue'));
+            const deadline = Date.now() + 20000;
+            const timeouts = review ? [12000, 7000] : [15000];
+            const timeoutError = () => Object.assign(new Error('读取列表超时'), { name: 'TimeoutError' });
+            for (const [index, duration] of timeouts.entries()) {
+                if (!active()) return null;
+                const remaining = Math.min(duration, deadline - Date.now());
+                if (remaining <= 0) throw timeoutError();
+                const attempt = new AbortController();
+                const abort = () => attempt.abort();
+                signal.addEventListener('abort', abort, { once: true });
+                const timer = setTimeout(abort, remaining);
+                try {
+                    const response = await fetch(url, {
+                        ...options, ...(review ? { priority: 'high' } : {}), signal: attempt.signal
+                    });
+                    if (!active()) return null;
+                    if (attempt.signal.aborted) throw timeoutError();
+                    if (!response.ok) throw Object.assign(new Error('加载失败'), { status: response.status });
+                    const data = await response.json();
+                    if (!active()) return null;
+                    if (attempt.signal.aborted) throw timeoutError();
+                    return { data, totalHeader: response.headers.get('X-Total-Count') };
+                } catch (error) {
+                    if (!active()) return null;
+                    const expired = attempt.signal.aborted;
+                    if (index + 1 === timeouts.length || (!expired && ![502, 503, 504].includes(error.status)))
+                        throw expired ? timeoutError() : error;
+                } finally {
+                    clearTimeout(timer);
+                    signal.removeEventListener('abort', abort);
+                }
+                if (deadline - Date.now() <= 400) throw timeoutError();
+                reviewListRetried.value = true;
+                await new Promise(resolve => {
+                    const done = () => {
+                        clearTimeout(delay);
+                        signal.removeEventListener('abort', done);
+                        resolve();
+                    };
+                    const delay = setTimeout(done, 400);
+                    signal.addEventListener('abort', done, { once: true });
+                });
+            }
+        };
         const fetchCards = async (options = {}) => {
             if (contentSection.value === 'uitemplates') return;
             const { page = 1 } = options;
+            const review = isReviewQueue.value;
+            if (review && StudioShell.studio.modTab !== 'queue') {
+                pausedReviewPage = page;
+                return;
+            }
             const force = options.force ?? Object.keys(options).length === 0;
             uiTemplatesRequestController?.abort();
             uiTemplatesRequestController = null;
@@ -2704,7 +2779,6 @@ const app = createApp({
             const requestedPage = Math.max(1, Number(page) || 1);
             const requestedMotionKey = motionKeyForPage(requestedPage);
             const requestedScope = getCatalogScope();
-            const review = isReviewQueue.value;
             const pageSize = catalogPageSize.value;
             const params = new URLSearchParams({
                 sort: cardApiSort.value,
@@ -2736,6 +2810,8 @@ const app = createApp({
             const requestId = ++cardsRequestId;
             cardRequestController?.abort();
             reviewListError.value = '';
+            reviewListRetried.value = false;
+            pausedReviewPage = 0;
             if (!review && (requestedPage === 1 || force)) fetchCardSectionCounts();
             if (force) {
                 cardPageCache.clear();
@@ -2757,26 +2833,20 @@ const app = createApp({
             const controller = new AbortController();
             cardRequestController = controller;
             controller.reviewKey = reviewKey;
-            const recordCount = review && StudioShell.beginReviewList('cards',
-                requestedQuery || requestedTag || ['updated', 'featured', 'following'].includes(requestedSort), force);
-            let timedOut = false;
-            const timeout = setTimeout(() => {
-                timedOut = true;
-                controller.abort();
-            }, 15000);
             loading.value = true;
             cardPageLoading.value = true;
             pendingCardPage.value = requestedPage;
             try {
-                const resp = await fetch(API_BASE + '/api/cards?' + params.toString(), {
+                const pending = readCatalogPage(API_BASE + '/api/cards?' + params.toString(), {
                     headers: getCardRequestHeaders(viewingOwnCards.value || requestedSort === 'following'),
-                    ...(review ? { cache: 'no-store' } : {}),
-                    signal: controller.signal
-                });
-                if (!resp.ok) throw new Error('加载失败');
-                const data = await resp.json();
+                    ...(review ? { cache: 'no-store' } : {})
+                }, controller, review);
+                const recordCount = review && StudioShell.beginReviewList('cards',
+                    requestedQuery || requestedTag || ['updated', 'featured', 'following'].includes(requestedSort), force);
+                const result = await pending;
+                if (!result || controller.signal.aborted) return;
+                const { data, totalHeader } = result;
                 const items = Array.isArray(data) ? data : (data.items || []);
-                const totalHeader = resp.headers.get('X-Total-Count');
                 const activeZone = contentSection.value === 'unreviewed' ? 'unreviewed' : 'reviewed';
                 if (requestId !== cardsRequestId || requestedSort !== cardSort.value || requestedZone !== activeZone || requestedSection !== contentSection.value ||
                     review !== isReviewQueue.value || requestedScope !== getCatalogScope()) return;
@@ -2804,14 +2874,15 @@ const app = createApp({
                     }, 0);
                 }
             } catch (err) {
-                if (requestId !== cardsRequestId || (err.name === 'AbortError' && !timedOut)) return;
+                if (requestId !== cardsRequestId || controller.signal.aborted) return;
                 console.error('Fetch error:', err);
                 pendingCardPage.value = null;
+                const timedOut = err.name === 'TimeoutError';
+                if (review) reviewFailedPage.value = requestedPage;
                 if (review) reviewListError.value = timedOut ? '角色卡队列加载超时' : '角色卡队列加载失败';
                 else showToast(timedOut ? '加载超时，请重试' : '这一页加载失败，请重试', 'error');
                 return;
             } finally {
-                clearTimeout(timeout);
                 if (controller === cardRequestController) cardRequestController = null;
                 if (requestId === cardsRequestId) cardPageLoading.value = false;
                 if (requestId === cardsRequestId) loading.value = false;
@@ -2825,6 +2896,10 @@ const app = createApp({
             const { page = 1 } = options;
             const force = options.force ?? Object.keys(options).length === 0;
             const review = isReviewQueue.value;
+            if (review && StudioShell.studio.modTab !== 'queue') {
+                pausedReviewPage = page;
+                return;
+            }
             if (!review && (page === 1 || force)) fetchCardSectionCounts();
             cardRequestController?.abort();
             cardRequestController = null;
@@ -2851,6 +2926,8 @@ const app = createApp({
             const requestId = ++uiTemplatesRequestId;
             uiTemplatesRequestController?.abort();
             reviewListError.value = '';
+            reviewListRetried.value = false;
+            pausedReviewPage = 0;
             const cached = !review && !force ? getFreshCatalogPage(uiTemplatePageCache, queryKey, requestedPage) : null;
             if (cached) {
                 uiTemplates.value = cached.items;
@@ -2865,27 +2942,21 @@ const app = createApp({
             const controller = new AbortController();
             uiTemplatesRequestController = controller;
             controller.reviewKey = reviewKey;
-            const recordCount = review && StudioShell.beginReviewList('templates',
-                requestedQuery || ['updated', 'featured', 'following'].includes(requestedSort), force);
-            let timedOut = false;
-            const timeout = setTimeout(() => {
-                timedOut = true;
-                controller.abort();
-            }, 15000);
             loading.value = true;
             cardPageLoading.value = true;
             pendingCardPage.value = requestedPage;
             try {
-                const resp = await fetch(API_BASE + '/api/ui-templates?' + params.toString(), {
+                const pending = readCatalogPage(API_BASE + '/api/ui-templates?' + params.toString(), {
                     cache: 'no-store',
-                    headers: getCardRequestHeaders(requestedSort === 'following'),
-                    signal: controller.signal
-                });
-                if (!resp.ok) throw new Error('加载失败');
-                const items = await resp.json();
+                    headers: getCardRequestHeaders(requestedSort === 'following')
+                }, controller, review);
+                const recordCount = review && StudioShell.beginReviewList('templates',
+                    requestedQuery || ['updated', 'featured', 'following'].includes(requestedSort), force);
+                const result = await pending;
+                if (!result || controller.signal.aborted) return;
+                const { data: items, totalHeader } = result;
                 if (requestId !== uiTemplatesRequestId || requestedSort !== cardSort.value || contentSection.value !== 'uitemplates' ||
                     review !== isReviewQueue.value || requestedScope !== getCatalogScope()) return;
-                const totalHeader = resp.headers.get('X-Total-Count');
                 if (review && (!Array.isArray(items) || !/^\d+$/.test(totalHeader))) throw new Error('待审数量读取失败');
                 const total = Number(totalHeader ?? items.length);
                 const responseTotal = Number.isFinite(total) ? total : items.length;
@@ -2901,14 +2972,15 @@ const app = createApp({
                 currentPage.value = requestedPage;
                 pendingCardPage.value = null;
             } catch (err) {
-                if (requestId !== uiTemplatesRequestId || (err.name === 'AbortError' && !timedOut)) return;
+                if (requestId !== uiTemplatesRequestId || controller.signal.aborted) return;
                 console.error('Fetch UI templates error:', err);
                 pendingCardPage.value = null;
+                const timedOut = err.name === 'TimeoutError';
+                if (review) reviewFailedPage.value = requestedPage;
                 if (review) reviewListError.value = timedOut ? 'UI 模板队列加载超时' : 'UI 模板队列加载失败';
                 else showToast(timedOut ? '加载超时，请重试' : '这一页模板加载失败，请重试', 'error');
                 return;
             } finally {
-                clearTimeout(timeout);
                 if (controller === uiTemplatesRequestController) uiTemplatesRequestController = null;
                 if (requestId === uiTemplatesRequestId) cardPageLoading.value = false;
                 if (requestId === uiTemplatesRequestId) loading.value = false;
@@ -6202,7 +6274,7 @@ const app = createApp({
 
         return {
             studio: StudioShell.studio, loadCatalog: () => fetchCards({ page: 1 }), scrollToComments, isDark, themeFollowsParent, toggleTheme,
-            reviewListError, retryReviewList,
+            reviewListError, reviewFailedPage, reviewListRetried, retryReviewList, setReviewVisibility,
             isDiscoveryList, discoveryGenres, discoveryGenre, shuffleDiscovery, blockRules, blockedTags, blockedAuthors, blockCount, isBlockedAuthor, toggleAuthorBlock, titleDraft, titleWords, addTitleWord, removeTitleWord,
             authorQuery, blockAuthorResults: blockAuthorLookup.result, resetAuthorResults, searchBlockAuthors, blockDialog, openBlockSettings,
             customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,

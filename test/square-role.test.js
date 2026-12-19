@@ -41,19 +41,19 @@ function setup({ viewer = 1, writer = 1, cards = 0, unreviewed = 0, info = {} } 
     vm.runInContext(read(name), ctx, { filename: name });
   const [hub, remote, notice, api] = vm.runInContext("[hubMixin, remoteMixin, noticeMixin, SquareAPI]", ctx);
   const calls = [];
-  api.page = async (path) => {
-    const q = new URL(path, "https://local.invalid").searchParams;
-    calls.push(Object.fromEntries(q));
-    return { total: q.get("zone") ? unreviewed : cards };
-  };
+  api.page = async path => { calls.push(path); throw Error("不应读取整页作品"); };
   const details = { id: writer, card_count: 0, unreviewed_count: 0, template_count: 0, follower_count: 0, ...info };
-  api.api = async () => ({ ...details });
+  api.api = async path => {
+    if (path !== "/api/user/work-summary") return { ...details };
+    calls.push(path);
+    return { id: viewer, card_count: cards + unreviewed, template_count: details.template_count, waiting: 0, returned: 0 };
+  };
   const app = {
     ...hub.data(), ...remote.data(), ...notice.data(),
     rememberView() {}, pageState() { return { square: true }; },
     user: viewer ? { id: viewer } : null,
     writer: { id: writer, user: "小白" },
-    ready: true, tipsEnabled: true, results: [], p: { follows: [] },
+    ready: true, loadingCatalog: false, tipsEnabled: true, results: [], p: { follows: [] },
     tab: "", scrolled: false, sort: "", error: "",
     chips: [["writer", "小白"]], mine: {}, modes: {}, sorts: [],
     mateSrc: () => "", notify() {},
@@ -85,12 +85,7 @@ test("自己两个分区的卡和已公开模板都算，自己的非公开卡�
   for (const input of [{ cards: 2 }, { unreviewed: 1 }, { info: { template_count: 1 } }]) {
     const { app, calls } = setup(input);
     await Promise.all([app.loadMyWorks(), app.loadWriter()]);
-    assert.deepEqual(calls, [
-      { view: "list", mine: "1", owned: "1", limit: "1" },
-      { view: "list", mine: "1", owned: "1", limit: "1", zone: "unreviewed" },
-      // 认出身份以后再取一次自己的作品，数一数审核中、被退回的。
-      { view: "list", mine: "1", owned: "1", limit: "100" },
-    ]);
+    assert.deepEqual(calls, ["/api/user/work-summary"]);
     assert.equal(app.role, "author");
     assert.equal(app.writerRole, "author");
     assert.deepEqual(Array.from(app.hubEntries.slice(0, 5), ([k]) => k),
@@ -119,32 +114,30 @@ test("玩家自己的主页只保留投稿和编辑，他人主页只说明一�
   }
 });
 
-test("分区请求失败或模板计数缺失时保留未知身份，重试恢复，晚到的旧结果不会覆盖新身份", async () => {
+test("个人统计请求失败或模板计数缺失时保留未知身份，重试恢复，晚到的旧结果不会覆盖新身份", async () => {
   const { app, api, details } = setup();
-  const page = api.page;
+  const summary = api.api;
   await app.loadWriter();
-  api.page = async (path) => {
-    if (path.includes("zone=unreviewed")) throw Error("offline");
-    return { total: 0 };
-  };
+  api.api = async () => { throw Error("offline"); };
   await app.loadMyWorks();
   assert.equal(app.role, "unknown");
   assert.deepEqual(profile(app).buttons, ["重新加载"]);
-  api.page = page;
+  api.api = summary;
   delete details.template_count;
   await app.loadMyWorks();
   assert.equal(app.role, "unknown");
   details.template_count = 0;
   let finish;
   const pending = new Promise((resolve) => { finish = resolve; });
-  api.page = () => pending;
+  api.api = () => pending;
   const stale = app.loadMyWorks();
-  api.page = page;
+  api.api = summary;
   await app.loadMyWorks();
   assert.equal(app.role, "player");
-  finish({ total: 1 });
+  finish({ id: 1, card_count: 1, template_count: 0, waiting: 1, returned: 0 });
   await stale;
   assert.equal(app.role, "player");
+  assert.equal(app.myReview.waiting, 0);
 });
 
 test("他人资料加载失败时不出现作者操作或玩家标签，重试后按公开信息识别", async () => {

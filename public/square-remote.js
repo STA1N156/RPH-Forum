@@ -641,45 +641,21 @@ const remoteMixin = (() => {
         if (this.tab === "探索" && this.sort !== "综合排序" && this.feed) this.feed = "";
         this.reset();
       },
-      // 登录后数一次自己的作品：两个分区的角色卡（含待审、退回）加已公开的 UI 模板。
+      // 只取本人作品统计。两个分区的卡（含待审、退回）加已公开的 UI 模板。
       async loadMyWorks() {
         const request = ++this.myWorksRequest;
         this.myWorks = null;
         this.myWorksError = false;
         if (!this.user) return;
         const id = this.user.id;
-        const count = (zone) =>
-          SquareAPI.page(
-            "/api/cards?" +
-              new URLSearchParams({ view: "list", mine: "1", owned: "1", limit: "1", ...(zone ? { zone } : {}) }),
-          )
-            .then((r) => r.total)
-            .catch(() => null);
-        const [cards, unreviewed, info] = await Promise.all([
-          count(""),
-          count("unreviewed"),
-          SquareAPI.api("/api/authors/" + id).catch(() => null),
-        ]);
+        const info = await SquareAPI.api("/api/user/work-summary").catch(() => null);
         if (request !== this.myWorksRequest || this.user?.id !== id) return;
-        if (info?.id !== id || ![cards, unreviewed, info.template_count].every(validCount)) {
+        if (info?.id !== id || ![info.card_count, info.template_count, info.waiting, info.returned].every(validCount)) {
           this.myWorksError = true;
           return;
         }
-        this.myWorks = cards + unreviewed + info.template_count;
-        this.loadMyReview(id, request);
-      },
-      async loadMyReview(id, request) {
-        const page = await SquareAPI.page(
-          "/api/cards?" + new URLSearchParams({ view: "list", mine: "1", owned: "1", limit: "100" }),
-        ).catch(() => null);
-        if (!Array.isArray(page?.items) || request !== this.myWorksRequest || this.user?.id !== id) return;
-        let waiting = 0;
-        let returned = 0;
-        for (const c of page.items) {
-          if (c.review_status === "pending" || c.pending_revision?.status === "pending") waiting++;
-          else if (c.review_status === "rejected" || c.pending_revision?.status === "rejected") returned++;
-        }
-        this.myReview = { waiting, returned };
+        this.myWorks = info.card_count + info.template_count;
+        this.myReview = { waiting: info.waiting, returned: info.returned };
       },
       async saveBio() {
         if (!this.ownPage || !this.writerInfo || this.bioDraft == null || this.bioSaving) return;

@@ -332,9 +332,11 @@ test("一趟请求按真实分块更新进度，宿主确认前不报完成，�
 
 test("等回执和收卡过程均限制无数据时长，每块重置计时，超时只核对余额不自动重试", async () => {
   const { page, ctx, imported, messages, response } = setup();
+  await new Promise(setImmediate); // 先结束挂载时的管理员检查，再切换到导入专用的计时器。
   const requests = [], timers = new Set();
+  const delays = [];
   ctx.setTimeout = (fn, delay) => {
-    assert.equal(delay, 45000);
+    delays.push(delay);
     timers.add(fn);
     return fn;
   };
@@ -354,6 +356,7 @@ test("等回执和收卡过程均限制无数据时长，每块重置计时，�
   await preparing;
   await new Promise(setImmediate);
   assert.deepEqual(requests, ["/api/cards/a/download", "/api/user/me"]);
+  assert.deepEqual(delays, [45000, 15000]); // 导入超时后只发一次有时限的余额查询。
   assert.equal(page.transferCost(), "paid");
   assert.equal(page.sending, false);
   assert.equal(timers.size, 0);
@@ -373,6 +376,7 @@ test("等回执和收卡过程均限制无数据时长，每块重置计时，�
   stream.enqueue(Uint8Array.of(1, 2));
   await new Promise(setImmediate);
   assert.notEqual(previous, currentTimer());
+  assert.deepEqual(delays.slice(2), [45000, 45000, 45000]);
   currentTimer()();
   await receiving;
   assert.equal(timers.size, 0);
@@ -605,4 +609,117 @@ test("恢复上次阅读、浏览足迹只批量读取列表，不触发审核�
   assert.deepEqual(got, ids);
   const url = new URL(api.href("card", "a", "review"), "https://test.invalid");
   assert.equal(url.searchParams.get("section"), "review");
+});
+
+test("首页先取最新和更新，慢请求不阻塞下一组，首屏不要求分页总数", async () => {
+  const { ctx, api, response } = setup();
+  await new Promise(setImmediate);
+  const timers = new Map(), requests = [], groups = [];
+  const first = Promise.withResolvers(), late = Promise.withResolvers();
+  ctx.sectionNames = { newest: "", releases: "", daily: "", weekly: "", monthly: "", featured: "" };
+  ctx.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn; };
+  ctx.clearTimeout = fn => timers.delete(fn);
+  ctx.fetch = async (url, options) => {
+    const key = url.searchParams.get("sort");
+    requests.push([key, options.priority, url.searchParams.get("shelf")]);
+    if (key === "newest") await first.promise;
+    if (key === "releases") await late.promise;
+    if (key === "weekly") throw Error("offline");
+    return response([]);
+  };
+  const all = api.catalog((key, rows) => groups.push([key, rows !== null]));
+  assert.deepEqual(requests, [["newest","high","1"], ["releases","high","1"]]);
+  [...timers].find(([, ms]) => ms === 250)[0]();
+  await new Promise(setImmediate);
+  assert.deepEqual(requests.slice(2).map(([key]) => key), ["daily","featured","weekly","monthly"]);
+  assert.ok(requests.slice(2).every(([, priority]) => priority === "low"));
+  assert.equal(groups.length, 4);
+  assert.deepEqual(groups.find(([key]) => key === "weekly"), ["weekly", false]);
+  first.resolve(); late.resolve();
+  assert.deepEqual(Array.from((await all).failed), ["weekly"]);
+  assert.equal(timers.size, 0);
+});
+
+test("列表读响应头和正文都有时限，筛选取消与超时分开处理，写操作不重试", async () => {
+  const { ctx, api, response } = setup();
+  await new Promise(setImmediate);
+  const timers = new Map();
+  ctx.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn; };
+  ctx.clearTimeout = fn => timers.delete(fn);
+  for (const phase of ["headers", "body", "cancel"]) {
+    ctx.fetch = async (url, { signal }) => {
+      const hang = () => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+      return phase === "headers" ? hang() : { ok: true, json: hang };
+    };
+    const caller = new AbortController();
+    const request = phase === "headers" ? api.reloadShelf("newest") : api.page("/api/cards?sort=latest", caller.signal);
+    await new Promise(setImmediate);
+    assert.deepEqual([...timers.values()], [15000]);
+    if (phase === "cancel") {
+      caller.abort();
+      await assert.rejects(request, { name: "AbortError" });
+    } else {
+      [...timers.keys()][0]();
+      await assert.rejects(request, /超时/);
+      assert.equal(caller.signal.aborted, false);
+    }
+    assert.equal(timers.size, 0);
+  }
+  let calls = 0;
+  ctx.fetch = async () => { calls++; assert.equal(timers.size, 0); return response({}); };
+  await api.api("/api/cards", {});
+  assert.equal(calls, 1);
+});
+
+test("两类待审只取数量，缺少计数时不把其中一类误当成零，旧回复不能覆盖新的结果", async () => {
+  const { app, ctx, response } = setup();
+  await new Promise(setImmediate);
+  const total = vm.runInContext("noticeMixin.computed.reviewTotal", ctx);
+  app.moderator = true;
+  const previous = Promise.withResolvers();
+  let pass = 0;
+  const paths = [];
+  ctx.fetch = async url => {
+    paths.push(url);
+    const n = pass;
+    if (n === 1) await previous.promise;
+    return { ...response([]), headers: { get: () => url.pathname === "/api/cards" ? "18" : n ? String(n) : null } };
+  };
+  await app.loadReviewCount();
+  assert.equal(total.call(app), null);
+  pass = 1;
+  const old = app.loadReviewCount();
+  pass = 2;
+  await app.loadReviewCount();
+  previous.resolve();
+  await old;
+  assert.equal(total.call(app), 20);
+  assert.equal(paths.length, 6);
+  assert.ok(paths.every(url => url.searchParams.get("mine") === "1" && url.searchParams.get("count_only") === "1"));
+});
+
+test("我的空间进审核关闭弹窗，浏览器恢复时只发一次管理员检查", async () => {
+  const { app, ctx, here, response, events } = setup();
+  await new Promise(setImmediate);
+  app.panel = { open: true, close() { this.open = false; } };
+  app.drawer = app.suggest = true;
+  app.studio("reviews");
+  assert.equal(app.panel.open || app.drawer || app.suggest, false);
+  assert.equal(new URL(here.href, here.origin).searchParams.get("open"), "reviews");
+  let checks = 0, syncs = 0;
+  ctx.fetch = async url => { if (url.pathname === "/api/auth/me") checks++; return response({}); };
+  app.syncAccount = () => { syncs++; };
+  events.visibilitychange();
+  events.pageshow({ persisted: true });
+  await new Promise(setImmediate);
+  assert.deepEqual([checks, syncs], [1, 1]);
+});
+
+test("相关推荐排除审核员和作者在其他列表读到的非公开作品", () => {
+  const { ctx } = setup();
+  const similar = vm.runInContext("similarWorks", ctx);
+  const pool = ["approved", "pending", "rejected", "unreviewed", undefined].map((review_status, id) =>
+    ({ id, review_status, labels: ["日常"], g: "现代" }));
+  const list = similar({ id: 999, labels: ["日常"], g: "现代" }, pool);
+  assert.deepEqual(Array.from(list, row => (row.card || row).id), [0, 4]);
 });

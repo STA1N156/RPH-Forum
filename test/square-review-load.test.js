@@ -21,12 +21,12 @@ function queue(admin = false, Vue = { reactive: x => x }) {
     URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
     Vue, document: { addEventListener() {} },
     location: { origin: "https://test.invalid", search: "?open=reviews" },
-    fetch: (path, options) => new Promise(resolve => {
+    fetch: (path, options) => new Promise((resolve, reject) => {
       const url = new URL(path, "https://test.invalid");
       calls.push({
-        url, options,
-        finish(count, items = [], ok = true) {
-          resolve({ ok, headers: { get: key => key === "X-Total-Count" && count != null ? String(count) : null }, json: async () => items });
+        url, options, reject,
+        finish(count, items = [], ok = true, status = ok ? 200 : 500) {
+          resolve({ ok, status, headers: { get: key => key === "X-Total-Count" && count != null ? String(count) : null }, json: async () => items });
         },
       });
     }),
@@ -50,13 +50,47 @@ function queue(admin = false, Vue = { reactive: x => x }) {
     extract("const loading = ref(true)", "const currentTab = ref("),
     extract("let cardsRequestId =", "const viewportPageSize ="),
     extract("const getCatalogScope =", "const fetchCardDetail ="),
-    extract("const fetchCards =", "const applyTemplateMetrics ="),
+    extract("const readCatalogPage =", "const applyTemplateMetrics ="),
     extract("const deleteTemplate =", "const cardSubmissionRequest ="),
-    "({fetchCards, fetchUiTemplates, deleteTemplate, loading, reviewListError, retryReviewList})",
+    "({fetchCards, fetchUiTemplates, readCatalogPage, deleteTemplate, loading, reviewListError, reviewFailedPage, reviewListRetried, retryReviewList, setReviewVisibility})",
   ].join("\n"), ctx);
+  viewer.setReviewVisibility = api.setReviewVisibility;
   const call = (kind, limit = 12) => calls.findLast(item =>
     item.url.pathname === "/api/" + kind && item.url.searchParams.get("limit") === String(limit));
   return { ...api, browser, viewer, watchers, calls, call, studio: shell.studio };
+}
+
+// 按请求实际注册的定时器推进，覆盖等待响应头和等待正文两种超时。
+function requestClock(q) {
+  let time = 100000, seq = 0;
+  const jobs = new Map();
+  q.browser.Date = class extends Date { static now() { return time; } };
+  q.browser.setTimeout = (fn, ms) => {
+    jobs.set(++seq, { at: time + ms, fn });
+    return seq;
+  };
+  q.browser.clearTimeout = id => jobs.delete(id);
+  return async ms => {
+    const end = time + ms;
+    await tick();
+    while (jobs.size) {
+      const [id, job] = [...jobs].sort((a, b) => a[1].at - b[1].at)[0];
+      if (job.at > end) break;
+      time = job.at;
+      jobs.delete(id);
+      job.fn();
+      await tick();
+    }
+    time = end;
+  };
+}
+
+function hangUntilAbort(call, body = false) {
+  const onAbort = reject => call.options.signal.addEventListener("abort", () => {
+    reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+  }, { once: true });
+  if (body) call.finish(35, new Promise((_, reject) => onAbort(reject)));
+  else onAbort(call.reject);
 }
 
 test("冷启动审核队列只读一页卡面和一条模板计数，未拿齐两个总数前不能报空", async () => {
@@ -64,6 +98,11 @@ test("冷启动审核队列只读一页卡面和一条模板计数，未拿齐�
   const load = q.fetchCards({ page: 1 });
   await q.fetchCards({ page: 1 });
   assert.equal(q.calls.length, 2);
+  assert.equal(q.calls[0], q.call("cards"));
+  assert.equal(q.calls[0].options.priority, "high");
+  assert.equal(q.calls[0].url.searchParams.has("count_only"), false);
+  assert.equal(q.calls[1].options.priority, "low");
+  assert.equal(q.calls[1].url.searchParams.get("count_only"), "1");
   for (const { url, options } of q.calls) {
     assert.equal(url.searchParams.get("mine"), "1");
     assert.equal(url.searchParams.has("owned"), false);
@@ -88,11 +127,184 @@ test("冷启动审核队列只读一页卡面和一条模板计数，未拿齐�
   assert.equal(q.studio.reviewTotal, 0);
 });
 
+test("第 3 页等待响应头和正文各超时一次，总计不超过 20 秒，手动重试仍在第 3 页", async () => {
+  const q = queue();
+  const advance = requestClock(q);
+  const page = q.fetchCards({ page: 3 });
+  const first = q.call("cards");
+  hangUntilAbort(first);
+  q.call("ui-templates", 1).finish(1);
+  await advance(11999);
+  assert.equal(q.reviewListRetried.value, false);
+  await advance(1);
+  assert.ok(first.options.signal.aborted);
+  assert.equal(q.reviewListRetried.value, true);
+  assert.equal(q.loading.value, true);
+  assert.equal(q.reviewListError.value, "");
+  await q.fetchCards({ page: 3 });
+  await advance(400);
+  const second = q.call("cards");
+  assert.notEqual(first, second);
+  assert.equal(first.url.href, second.url.href);
+  assert.equal(second.url.searchParams.get("offset"), "24");
+  hangUntilAbort(second, true);
+  await advance(7000);
+  await page;
+  assert.ok(second.options.signal.aborted);
+  assert.equal(q.reviewListError.value, "角色卡队列加载超时");
+  assert.equal(q.reviewFailedPage.value, 3);
+  assert.equal(q.loading.value, false);
+  await advance(30000);
+  assert.equal(q.calls.length, 3);
+  const reload = q.retryReviewList();
+  await q.retryReviewList();
+  assert.equal(q.reviewListRetried.value, false);
+  assert.equal(q.call("cards").url.href, first.url.href);
+  assert.equal(q.calls.length, 5); // 超过 30 秒，顺带刷新了另一队列的数量。
+  q.call("ui-templates", 1).finish(1);
+  q.call("cards").finish(35, [{ id: "third" }]);
+  await reload;
+  assert.equal(q.browser.currentPage.value, 3);
+  assert.equal(q.reviewListError.value, "");
+  assert.equal(q.studio.reviewTotal, 36);
+  const html = read("studio.html");
+  assert.match(html, /loading && reviewListRetried[^<]*正在自动重试/);
+  assert.match(html, /重新加载第 {{ reviewFailedPage }} 页/);
+});
+
+test("角色卡和模板只在临时网关错误重试一次，成功后使用原筛选，其他错误和删除请求绝不重发", async () => {
+  for (const status of [502, 503, 504]) {
+    const q = queue();
+    const advance = requestClock(q);
+    const template = status === 503;
+    if (template) q.browser.contentSection.value = "uitemplates";
+    q.browser.searchQuery.value = "远山";
+    const kind = template ? "ui-templates" : "cards";
+    const load = (template ? q.fetchUiTemplates : q.fetchCards)({ page: 2 });
+    q.call("cards", 1).finish(21);
+    q.call("ui-templates", 1).finish(15);
+    const first = q.call(kind);
+    first.finish(null, [], false, status);
+    await advance(400);
+    const retry = q.call(kind);
+    assert.notEqual(first, retry);
+    assert.equal(first.url.href, retry.url.href);
+    assert.equal(retry.url.searchParams.get("q"), "远山");
+    assert.equal(retry.url.searchParams.get("offset"), "12");
+    if (status === 504) retry.finish(null, [], false, 503);
+    else retry.finish(14, [{ id: "next" }]);
+    await load;
+    await advance(20000);
+    assert.equal(q.calls.length, 4);
+    if (status === 504) assert.equal(q.reviewListError.value, "角色卡队列加载失败");
+    else {
+      assert.equal(q.reviewListError.value, "");
+      assert.equal(q.browser.currentPage.value, 2);
+      assert.equal(q.studio.reviewTotal, 36);
+    }
+  }
+  for (const status of [401, 403, 404, 429, 500, 200]) {
+    const q = queue(), advance = requestClock(q);
+    const load = q.fetchCards({ page: 1 });
+    q.call("ui-templates", 1).finish(0);
+    q.call("cards").finish(null, [], status === 200, status);
+    await advance(20000);
+    await load;
+    assert.equal(q.reviewListRetried.value, false);
+    assert.equal(q.calls.length, 2);
+    assert.equal(q.reviewListError.value, "角色卡队列加载失败");
+  }
+  const q = queue(), advance = requestClock(q);
+  const deletion = q.deleteTemplate({ id: "stay" });
+  q.calls[0].finish(null, {}, false, 503);
+  await advance(20000);
+  await deletion;
+  assert.equal(q.calls.length, 1);
+  assert.equal(q.calls[0].options.method, "DELETE");
+});
+
+test("退避时切换作品类型、切走审核栏目或退出身份，旧列表不再重试", async () => {
+  for (const mode of ["template", "archives", "logout"]) {
+    const q = queue(), advance = requestClock(q);
+    const load = q.fetchCards({ page: 2 });
+    q.call("cards").finish(null, [], false, 503);
+    await advance(100);
+    assert.ok(q.reviewListRetried.value);
+    const visibility = q.watchers.find(w => String(w.source).includes("[vm.isReviewQueue, studio.modTab]"));
+    if (mode === "template") {
+      q.browser.contentSection.value = "uitemplates";
+      const templates = q.fetchUiTemplates({ page: 1 });
+      q.call("cards", 1).finish(15);
+      q.call("ui-templates").finish(1, [{ id: "shown" }]);
+      await templates;
+    } else if (mode === "archives") {
+      q.studio.modTab = "archives";
+      visibility.handler([true, "archives"], [true, "queue"]);
+    } else {
+      q.viewer.canModerate = q.viewer.isReviewQueue = q.browser.isReviewQueue.value = false;
+      const auth = q.watchers.find(w => String(w.source).includes("[vm.canModerate, vm.isAdmin, vm.currentUser?.id]"));
+      auth.handler();
+    }
+    await advance(21000);
+    await load;
+    assert.equal(q.calls.filter(c => c.url.pathname === "/api/cards" && c.url.searchParams.get("limit") === "12").length, 1);
+    assert.equal(q.reviewListError.value, "");
+    assert.equal(q.loading.value, false);
+    assert.equal(q.call("ui-templates", 1).options.signal.aborted, true);
+    if (mode === "archives") {
+      q.studio.modTab = "queue";
+      visibility.handler([true, "queue"], [true, "archives"]);
+      assert.equal(q.call("cards").url.searchParams.get("offset"), "12");
+      q.call("cards").finish(15, [{ id: "returned" }]);
+      q.call("ui-templates", 1).finish(0);
+      await tick();
+      assert.equal(q.browser.currentPage.value, 2);
+      assert.equal(q.studio.reviewTotal, 15);
+    }
+  }
+});
+
+test("第二次请求已发出时改筛选，旧响应不覆盖新队列，普通列表仍按原有时限只读一次", async () => {
+  const q = queue(), advance = requestClock(q);
+  const old = q.fetchCards({ page: 3 });
+  q.call("ui-templates", 1).finish(0);
+  q.call("cards").finish(null, [], false, 502);
+  await advance(400);
+  const retry = q.call("cards");
+  assert.equal(q.calls.length, 3);
+  q.browser.searchQuery.value = "新筛选";
+  const filtered = q.fetchCards({ page: 1 });
+  assert.equal(retry.options.signal.aborted, true);
+  q.call("cards", 1).finish(30);
+  q.call("cards").finish(1, [{ id: "current" }]);
+  await filtered;
+  retry.finish(30, [{ id: "stale" }]);
+  await old;
+  assert.equal(q.browser.cards.value[0].id, "current");
+  assert.equal(q.browser.currentPage.value, 1);
+  assert.equal(q.reviewListRetried.value, false);
+  assert.equal(q.reviewListError.value, "");
+  const calls = q.calls.length;
+  q.browser.isReviewQueue.value = false;
+  const ordinary = q.readCatalogPage("/api/cards", {}, new AbortController(), false);
+  const publicCall = q.calls.at(-1);
+  hangUntilAbort(publicCall);
+  const expired = assert.rejects(ordinary, { name: "TimeoutError" });
+  await advance(14999);
+  assert.equal(publicCall.options.signal.aborted, false);
+  await advance(1);
+  await expired;
+  assert.equal(q.calls.length, calls + 1);
+  assert.equal(publicCall.options.priority, undefined);
+});
+
 test("管理员切到模板队列，迟到的旧卡片和模板计数不能覆盖当前页", async () => {
   const q = queue(true);
   const first = q.fetchCards({ page: 1 });
   q.browser.contentSection.value = "uitemplates";
   const second = q.fetchUiTemplates({ page: 1 });
+  assert.equal(q.calls[2], q.call("ui-templates"));
+  assert.equal(q.call("cards", 1).url.searchParams.get("count_only"), "1");
   assert.ok(q.call("cards").options.signal.aborted);
   assert.ok(q.call("ui-templates", 1).options.signal.aborted);
   for (const call of q.calls) assert.equal(Object.keys(call.options.headers).length, 0);

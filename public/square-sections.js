@@ -43,7 +43,7 @@ const sectionsMixin = {
     // 首页哪几栏没取到（接口出错），这些栏显示重试，不影响别的栏。
     failedShelves: [],
     pendingShelves: Object.keys(sectionNames),
-    retryingShelf: "",
+    retryingShelves: new Set(),
     mobileChart: "daily",
     // The window each chart counts, shown under its name on the home page.
     chartWindows: { daily: "近 24 小时", weekly: "近 7 天", monthly: "近 30 天" },
@@ -144,8 +144,8 @@ const sectionsMixin = {
       this.read(c);
     },
     async retryShelf(k) {
-      if (this.retryingShelf) return;
-      this.retryingShelf = k;
+      if (this.retryingShelves.has(k)) return;
+      this.retryingShelves.add(k);
       try {
         const rows = await SquareAPI.reloadShelf(k);
         for (const card of this.cards) {
@@ -153,14 +153,17 @@ const sectionsMixin = {
         }
         for (const { card, rank } of rows) {
           const old = this.byId.get(card.id);
-          if (old) old.feedRanks = { ...(old.feedRanks || {}), [k]: rank };
+          if (old) {
+            old.feedRanks = { ...(old.feedRanks || {}), [k]: rank };
+            if (k === "newest") old.first_approved_at = card.first_approved_at;
+          }
           else this.mergeCatalog([{ ...card, feedRanks: { [k]: rank } }]);
         }
         this.failedShelves = this.failedShelves.filter((x) => x !== k);
       } catch {
         this.notify?.("这一栏还是没取到，稍后再试");
       } finally {
-        this.retryingShelf = "";
+        this.retryingShelves.delete(k);
       }
     },
     rankLabel(k) {

@@ -137,6 +137,7 @@ const app = createApp({
     cards: [],
     ready: false,
     catalogReady: false,
+    loadingCatalog: false,
     error: "",
     externalCard: "",
     // 面板里一层层点进去的来处，用来返回上一级。
@@ -584,6 +585,43 @@ const app = createApp({
     },
   },
   methods: {
+    async loadCatalog(onFirstShelf) {
+      if (this.loadingCatalog) return false;
+      this.loadingCatalog = true;
+      this.error = "";
+      this.failedShelves = [];
+      this.pendingShelves = Object.keys(this.sectionNames || {});
+      const show = () => {
+        if (this.catalogReady) return;
+        this.catalogReady = true;
+        this.lab = SquareAPI.isolated();
+        onFirstShelf?.(true);
+        this.loadSiteFacts();
+        this.loadRecHome();
+      };
+      try {
+        const list = await SquareAPI.catalog((key, rows) => {
+          this.pendingShelves = this.pendingShelves.filter(k => k !== key);
+          if (!rows) {
+            this.failedShelves.push(key);
+            return;
+          }
+          this.mergeCatalog(rows);
+          show();
+        });
+        if (list.length) this.mergeCatalog(list);
+        show();
+      } catch {
+        this.catalogReady = false;
+        this.error = "作品暂时加载失败";
+        return false;
+      } finally {
+        this.lab = SquareAPI.isolated();
+        this.pendingShelves = [];
+        this.loadingCatalog = false;
+      }
+      return true;
+    },
     fmt(n) {
       return n >= 10000 ? (n / 10000).toFixed(1) + "万" : n || 0;
     },
@@ -1212,30 +1250,13 @@ const app = createApp({
     try {
       // 作品目录和账号分开：目录取不到时照样登录、显示消息和次数。
       // 读取账号与榜单并行，封面不必等到收藏、关注全部翻页完毕才开始加载。
+      // 首页首栏一到就能启用消息和导览。恢复旧列表的定位仍等完整布局。
+      let visible;
+      const firstShelf = new Promise(resolve => { visible = resolve; });
+      const catalog = this.loadCatalog(visible);
       const account = this.syncAccount().catch(() => {});
-      let catalogOk = true;
-      try {
-        const list = await SquareAPI.catalog((key, rows) => {
-          this.pendingShelves = this.pendingShelves.filter(k => k !== key);
-          if (!rows) {
-            this.failedShelves.push(key);
-            return;
-          }
-          this.mergeCatalog(rows);
-          this.catalogReady = true;
-        });
-        if (list.length) this.mergeCatalog(list);
-      } catch {
-        catalogOk = false;
-        this.error = "作品加载失败，请刷新页面重试。";
-      }
-      this.lab = SquareAPI.isolated();
-      this.pendingShelves = [];
-      this.catalogReady = catalogOk;
-      if (catalogOk) {
-        this.loadSiteFacts();
-        this.loadRecHome();
-      }
+      const waitForLayout = restoring && (prior.detail || prior.anchor?.y || prior.anchor?.id);
+      const catalogOk = waitForLayout ? await catalog : await Promise.race([firstShelf, catalog]);
       await account;
       if (catalogOk && this.home && this.resumeId) await this.ensureCards([this.resumeId]).catch(() => {});
     } finally {

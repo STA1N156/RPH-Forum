@@ -27,7 +27,7 @@
     <script src="/theme.js?v=20261011-dark"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Load the large controller in parallel while keeping execution after the templates. -->
-    <link rel="preload" as="script" href="/studio-core.js?v=20261219.9" fetchpriority="high">
+    <link rel="preload" as="script" href="/studio-core.js?v=20261219.10" fetchpriority="high">
     <title>创作中心 · 万相广场</title>
     <link rel="icon" href="/wanxiang.svg?v=3">
     <meta name="description" content="发现、分享与收藏角色卡和 UI 模板。">
@@ -261,7 +261,7 @@
     <link rel="stylesheet" href="/plaza-discovery.css?v=20261219-plain">
     <script src="/lucide-plaza.js"></script>
     <script src="/forum-links.js"></script>
-    <script src="/studio-shell.js?v=20261219.8"></script>
+    <script src="/studio-shell.js?v=20261219.9"></script>
     <link rel="stylesheet" href="/studio.css?v=20261219.8">
     <link rel="stylesheet" href="/square-onboard.css?v=15">
     <script defer src="/square-mate.js?v=6"></script>
@@ -487,9 +487,10 @@
               <div>
                 <h1>{{isReviewQueue?'审核队列':viewingOwnCards?(contentSection==='uitemplates'?'我的 UI 模板':contentSection==='unreviewed'?'无收益区':'我的角色卡'):'UI 模板'}}</h1>
                 <p v-if="isReviewQueue">点卡面看详情，在卡面或详情里都能直接通过、留言通过或退回。补档、下架复核和超时记录在下方分页查看。</p>
-                <p v-if="isReviewQueue" class="mod-today" role="status">
+                <p v-if="isReviewQueue" v-show="studio.modTab === 'queue'" class="mod-today" role="status">
                   <st-icon name="ListChecks"></st-icon>
-                  <span v-if="loading">正在加载待审作品…</span>
+                  <span v-if="loading && reviewListRetried">队列暂时没加载出来，正在自动重试…</span>
+                  <span v-else-if="loading">正在加载待审作品…</span>
                   <span v-else-if="reviewListError">暂时无法读取待审作品。</span>
                   <span v-else-if="studio.reviewCountFailed.cards || studio.reviewCountFailed.templates">部分待审数量未能获取。<button type="button" class="mod-ghost" @click="studio.retryReviewCounts()">重试</button></span>
                   <span v-else-if="studio.reviewTotal === null">正在统计待审数量…</span>
@@ -766,7 +767,8 @@
             <section v-else-if="isReviewQueue && reviewListError" v-show="studio.modTab === 'queue'" role="alert" class="st-empty">
               <st-icon name="RefreshCw"></st-icon>
               <h3>{{ reviewListError }}</h3>
-              <button type="button" class="st-sign" @click="retryReviewList">重新加载</button>
+              <p v-if="reviewListRetried">已自动重试一次，可以稍后再试。</p>
+              <button type="button" class="st-sign" @click="retryReviewList">重新加载第 {{ reviewFailedPage }} 页</button>
             </section>
             <section v-else-if="isReviewQueue && currentListLength === 0" v-show="studio.modTab === 'queue'" class="st-empty">
               <template v-if="searchQuery || selectedTag || ['featured', 'updated', 'following'].includes(cardSort)">
@@ -2159,6 +2161,6 @@
         </div>
     </template>
     <script src="/card-import.js?v=1"></script>
-    <script src="/studio-core.js?v=20261219.9"></script>
+    <script src="/studio-core.js?v=20261219.10"></script>
 </body>
 </html>

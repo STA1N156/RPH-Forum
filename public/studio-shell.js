@@ -498,14 +498,14 @@ const StudioShell = (() => {
     studio.reviewCounts[kind] = null;
     studio.reviewCountFailed[kind] = false;
     const path = kind === "cards"
-      ? "/api/cards?mine=1&zone=reviewed&view=list&limit=1"
-      : "/api/ui-templates?mine=1&limit=1";
+      ? "/api/cards?mine=1&zone=reviewed&view=list&limit=1&count_only=1"
+      : "/api/ui-templates?mine=1&limit=1&count_only=1";
     const timeout = setTimeout(() => controller.abort(), 15000);
     let total = null;
     try {
       const response = await fetch(path, {
         headers: vm.isAdmin ? {} : vm.userAuthHeaders(), cache: "no-store",
-        credentials: "same-origin", signal: controller.signal,
+        credentials: "same-origin", priority: "low", signal: controller.signal,
       });
       if (response.ok) total = response.headers.get("X-Total-Count");
     } catch {
@@ -565,9 +565,23 @@ const StudioShell = (() => {
     vm.$watch(
       () => [vm.canModerate, vm.isAdmin, vm.currentUser?.id],
       () => {
+        vm.setReviewVisibility?.(false, false);
         for (const kind of ["cards", "templates"]) cancelReviewCount(kind);
         studio.reviewCounts = { cards: null, templates: null };
         studio.reviewCountFailed = { cards: false, templates: false };
+      },
+      { flush: "sync" },
+    );
+    vm.$watch(
+      () => [vm.isReviewQueue, studio.modTab],
+      ([active, tab], [wasActive, previous]) => {
+        const resumed = vm.setReviewVisibility?.(active, tab === "queue");
+        if (!active || tab !== "queue") {
+          for (const kind of ["cards", "templates"]) cancelReviewCount(kind);
+        } else if (wasActive && previous !== "queue" && !resumed && !vm.loading) {
+          for (const kind of ["cards", "templates"])
+            if (needsCount(kind)) requestReviewCount(kind);
+        }
       },
       { flush: "sync" },
     );

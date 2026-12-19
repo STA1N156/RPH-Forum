@@ -276,8 +276,8 @@
                   {{k==='events'?'赛事':shortcutNames[k]}}
                 </button>
               </nav>
-              <p v-if="error">{{error}}</p>
-              <p v-else-if="!catalogReady&&!ready">正在加载作品…</p>
+              <p v-if="error" role="alert" class="wx-rec-note wx-shelf-fail">{{error}}<button @click="loadCatalog()">重新加载</button></p>
+              <p v-else-if="!catalogReady&&(!ready||loadingCatalog)" role="status">正在加载作品…</p>
               <template v-else>
                 <section v-for="k in ['newest','releases']" :key="k" class="rail" :id="k" :aria-label="sectionNames[k]">
                   <div class="rail-title">
@@ -296,7 +296,7 @@
                     </button>
                   </div>
                   <p v-if="pendingShelves.includes(k)" class="wx-rec-note" role="status">正在加载…</p>
-                  <p v-else-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelf===k">{{retryingShelf===k?'正在重试…':'重试'}}</button></p>
+                  <p v-else-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelves.has(k)">{{retryingShelves.has(k)?'正在重试…':'重试'}}</button></p>
                   <div v-if="k==='newest'" class="arrival-grid" :style="{'--slots':newCount}">
                     <div v-for="c in highlights[k]" :key="c.id" class="arrival" :data-id="c.id">
                       <button class="front-link" @click="readGroup(c,highlights[k],k)" :title="c.name">
@@ -365,7 +365,7 @@
                       </div>
                       <div class="rank-body wx-rank-even" :class="{bare:!p.images}">
                         <p v-if="pendingShelves.includes(k)" class="wx-rec-note" role="status">正在加载…</p>
-                        <p v-else-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelf===k">{{retryingShelf===k?'正在重试…':'重试'}}</button></p>
+                        <p v-else-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelves.has(k)">{{retryingShelves.has(k)?'正在重试…':'重试'}}</button></p>
                         <div class="rank-list">
                           <button
                             class="board-entry"
@@ -434,7 +434,7 @@
                     </button>
                   </div>
                   <p v-if="pendingShelves.includes('featured')" class="wx-rec-note" role="status">正在加载…</p>
-                  <p v-else-if="failedShelves.includes('featured')&&!ordered['featured'].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf('featured')" :disabled="retryingShelf==='featured'">{{retryingShelf==='featured'?'正在重试…':'重试'}}</button></p>
+                  <p v-else-if="failedShelves.includes('featured')&&!ordered['featured'].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf('featured')" :disabled="retryingShelves.has('featured')">{{retryingShelves.has('featured')?'正在重试…':'重试'}}</button></p>
                   <div class="picks">
                     <button
                       v-for="c in highlights.featured"
@@ -533,7 +533,7 @@
                 {{({daily:'近 24 小时',weekly:'近 7 天',monthly:'近 30 天'})[ranking]}}的读者互动：浏览 1 分、评论 2 分、下载 2.5 分，新收藏每人 6 分 · 前 {{boardRows.length}} 名
               </p>
               <p v-if="pendingShelves.includes(ranking)" class="wx-rec-note" role="status">正在加载…</p>
-              <p v-else-if="failedShelves.includes(ranking)&&!boardRows.length" class="wx-rec-note wx-shelf-fail">这份榜单暂时没取到<button @click="retryShelf(ranking)" :disabled="retryingShelf===ranking">{{retryingShelf===ranking?'正在重试…':'重试'}}</button></p>
+              <p v-else-if="failedShelves.includes(ranking)&&!boardRows.length" class="wx-rec-note wx-shelf-fail">这份榜单暂时没取到<button @click="retryShelf(ranking)" :disabled="retryingShelves.has(ranking)">{{retryingShelves.has(ranking)?'正在重试…':'重试'}}</button></p>
               <button class="board-entry" v-for="(c,i) in boardRows" @click="readGroup(c,boardRows,ranking)" :data-id="c.id" :class="{podium:i<3}">
                 <em>{{i+1}}</em>
                 <img v-if="p.images" decoding="async" :src="coverAt(c.cover,240)" loading="lazy" alt="" />
@@ -697,8 +697,8 @@
                   {{a.user}}
                 </button>
               </div>
-              <p v-if="error&&!remoteSpec">{{error}}</p>
-              <p v-else-if="!ready&&!remoteSpec">正在加载作品…</p>
+              <p v-if="error&&!remoteSpec&&!results.length" role="alert" class="wx-rec-note wx-shelf-fail">{{error}}<button @click="loadCatalog()">重新加载</button></p>
+              <p v-else-if="(!ready||(loadingCatalog&&!catalogReady))&&!remoteSpec&&!results.length">正在加载作品…</p>
               <p v-else-if="remoteSpec&&remote.error&&!results.length" class="wx-remote-note">{{remote.error}}<button @click="remoteRetry">重试</button></p>
               <p v-else-if="remoteSpec&&!results.length&&!remote.done&&!remote.paused" class="wx-remote-note">正在加载作品…</p>
               <div class="empty" v-else-if="!results.length">
