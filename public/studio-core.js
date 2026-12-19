@@ -1588,10 +1588,61 @@ const app = createApp({
             showToast('已退出管理员模式', 'info');
         };
 
+        const tagLibraryPane = ref(null);
+        let pendingTagRestore = null;
         const handleLogoClick = () => {
+            pendingTagRestore = null;
             tagLibraryVisibleCount.value = TAG_LIBRARY_PAGE_SIZE;
             showTagLibrary.value = true;
+            if (tagLibraryPane.value) tagLibraryPane.value.scrollTop = 0;
             if (databaseTags.value.length === 0 && !tagLibraryLoading.value) fetchCardTags({ reset: true });
+        };
+        const tagButton = (pane, tag) => Array.from(pane.querySelectorAll('[data-studio-tag]'))
+            .find(button => button.dataset.studioTag === tag);
+        // 入场动画会缩放整个弹层。offsetTop 使用布局值，不跟随动画改变。
+        const layoutTop = element => {
+            let top = 0;
+            for (; element; element = element.offsetParent) top += element.offsetTop;
+            return top;
+        };
+        const tagPosition = tag => {
+            const pane = tagLibraryPane.value;
+            if (!pane) return;
+            const button = tagButton(pane, tag);
+            return {
+                tag, top: pane.scrollTop,
+                count: tagLibraryVisibleCount.value,
+                loaded: databaseTags.value.length,
+                offset: button ? layoutTop(button) - layoutTop(pane) : null
+            };
+        };
+        const restoreTagLibrary = async position => {
+            const token = pendingTagRestore = {};
+            const current = () => pendingTagRestore === token && showTagLibrary.value;
+            showTagLibrary.value = true;
+            try {
+                // 恢复之前展开的分页。命中浏览器页面缓存时已有的数据可直接复用。
+                if (!databaseTags.value.length || tagLibraryLoading.value) await fetchCardTags({ reset: true });
+                while (current() && databaseTags.value.length < Math.min(position.loaded, tagLibraryTotal.value)) {
+                    const before = databaseTags.value.length;
+                    await fetchCardTags();
+                    if (databaseTags.value.length <= before) break;
+                }
+                if (!current()) return;
+                tagLibraryVisibleCount.value = Math.max(TAG_LIBRARY_PAGE_SIZE, position.count);
+                await nextTick();
+                const pane = tagLibraryPane.value;
+                if (!current() || !pane) return;
+                pane.scrollTop = position.top;
+                const button = tagButton(pane, position.tag);
+                if (!button) return;
+                // 标签计数和排序可能已更新，尽量让原标签仍出现在原来的视口位置。
+                if (Number.isFinite(position.offset))
+                    pane.scrollTop += layoutTop(button) - layoutTop(pane) - position.offset;
+                button.focus({ preventScroll: true });
+            } finally {
+                if (pendingTagRestore === token) pendingTagRestore = null;
+            }
         };
 
         // User Auth Functions
@@ -2327,8 +2378,9 @@ const app = createApp({
         const tagLibraryDisplayTotal = computed(() => Math.max(allTags.value.length, tagLibraryTotal.value));
         const visibleTagLibrary = computed(() => allTags.value.slice(0, tagLibraryVisibleCount.value));
         const loadMoreTags = async () => {
-            if (tagLibraryLoading.value) return;
+            if (tagLibraryLoading.value || pendingTagRestore || !showTagLibrary.value) return;
             if (databaseTags.value.length < tagLibraryTotal.value) await fetchCardTags();
+            if (!showTagLibrary.value || pendingTagRestore) return;
             tagLibraryVisibleCount.value = Math.min(
                 tagLibraryVisibleCount.value + TAG_LIBRARY_PAGE_SIZE,
                 tagLibraryDisplayTotal.value
@@ -3162,12 +3214,17 @@ const app = createApp({
         // The plaza as it was when the first author page opened, so leaving puts it back.
         let plazaReturn = null;
         let pendingAuthorReturn = null;
+        const catalogPosition = () => ({
+            tab: currentTab.value, section: contentSection.value, query: searchQuery.value,
+            tag: selectedTag.value, sort: cardSort.value, page: currentPage.value,
+            scrollY: window.scrollY, path: routePath.value
+        });
         const openAuthor = async (userId, link) => {
             const authorId = Number(userId);
             if (!authorId) return;
+            pendingAuthorReturn = null;
             if (currentTab.value !== 'author') {
                 const shelf = link?.closest('[data-byline-shelf]');
-                pendingAuthorReturn = null;
                 plazaReturn = {
                     byline: shelf ? {
                         shelf: shelf.dataset.bylineShelf,
@@ -3176,9 +3233,18 @@ const app = createApp({
                             ? shelf.start - 1 + Array.from(shelf.children).indexOf(link.closest('li'))
                             : null
                     } : null,
-                    tab: currentTab.value, section: contentSection.value, query: searchQuery.value, tag: selectedTag.value, sort: cardSort.value, page: currentPage.value, scrollY: window.scrollY,
-                    path: routePath.value
+                    ...catalogPosition()
                 };
+            } else if (routePath.value === StudioShell.path()) {
+                // 作品或评论再进入另一位作者时，保留上一层作者的分页与筛选。
+                // popstate 已切换地址，此时不能用旧页面覆盖新历史条目。
+                if (viewingAuthor.value?.id === authorId) {
+                    closeSelectedCard();
+                    closeTemplateDetail();
+                    return;
+                }
+                const studioAuthor = { ...catalogPosition(), authorId: viewingAuthor.value?.id };
+                history.replaceState({ ...history.state, studioAuthor }, '');
             }
             closeSelectedCard();
             closeTemplateDetail();
@@ -3196,16 +3262,18 @@ const app = createApp({
             window.scrollTo(0, 0);
         };
         const leaveAuthor = () => {
+            if (history.state?.rphFrom) return history.back();
+            if (StudioShell.studio.intent === 'author' && new URLSearchParams(location.search).has('back'))
+                return StudioShell.studio.leave();
             const path = plazaReturn?.path || '/';
-            if (history.state?.rphFrom === path) return history.back();
             history.replaceState(null, '', StudioShell.url(path));
             applyLocationRoute();
         };
         let restoringAuthorTab = false;
-        const restoreAuthorCatalog = async () => {
-            const back = plazaReturn;
+        const restoreAuthorCatalog = async (back = plazaReturn) => {
             restoringAuthorTab = true;
-            plazaReturn = null;
+            if (back?.authorId) viewingAuthor.value = { id: back.authorId };
+            else plazaReturn = null;
             if (!back) {
                 currentTab.value = 'all';
                 await nextTick();
@@ -3221,11 +3289,12 @@ const app = createApp({
             // Tab watchers load page one. After they settle, restore the saved page underneath the detail.
             await nextTick();
             restoringAuthorTab = false;
-            if (currentTab.value !== back.tab) return;
+            const current = () => currentTab.value === back.tab && (!back.authorId || viewingAuthor.value?.id === back.authorId);
+            if (!current()) return;
 
             await (back.section === 'uitemplates' ? fetchUiTemplates({ page: back.page }) : fetchCards({ page: back.page }));
             await nextTick();
-            if (currentTab.value === back.tab) {
+            if (current()) {
                 pendingAuthorReturn = back;
                 restoreAuthorPosition();
             }
@@ -3303,7 +3372,7 @@ const app = createApp({
                 if (isR18Card(card) && !r18Confirmed.value) {
                     if (isLoggedIn.value) pendingR18Card = card;
                     showR18Disclaimer();
-                    history.replaceState(null, '', StudioShell.url(routePath.value));
+                    if (fromAddress) history.replaceState(null, '', StudioShell.url(routePath.value));
                     return;
                 }
                 previewCard(card, null, true);
@@ -3312,7 +3381,7 @@ const app = createApp({
                     if (selectedCard.value?.id === id) closeSelectedCard();
                     if ([401, 403, 404].includes(error.status)) refreshVisibilityLists();
                     showToast(error.status === 404 || error.status === 403 ? '卡片不存在或无权查看' : '读取作品失败，请重试。', 'error');
-                    history.replaceState(null, '', StudioShell.url(routePath.value));
+                    if (fromAddress) history.replaceState(null, '', StudioShell.url(routePath.value));
                 }
             } finally {
                 clearTimeout(indicator);
@@ -3323,15 +3392,24 @@ const app = createApp({
         watch(showR18Modal, (open) => {
             if (open) return;
             if (pendingR18Card && r18Confirmed.value) previewCard(pendingR18Card);
+            else if (pendingR18Card) restoreFavorites();
             pendingR18Card = null;
         });
         const applyLocationRoute = async () => {
             if (!selectedCard.value && detailRequest) stopPreviewOpening();
             const path = StudioShell.path();
             const route = parseRoute(path);
+            if (route.type === 'card' && favoritesDialog.value?.open) holdFavorites(route.id);
             if (route.type !== 'card' && selectedCard.value) closeSelectedCard();
             if (route.type !== 'template' && selectedTemplate.value) closeTemplateDetail();
-            if (route.type === 'author') {
+            const previous = history.state?.studioAuthor;
+            if (previous?.authorId && previous.path === path &&
+                (previous.section !== 'unreviewed' || isSelf(previous.authorId)) &&
+                (currentTab.value !== 'author' || previous.authorId !== viewingAuthor.value?.id)) {
+                restoreAuthorCatalog(previous);
+                await nextTick();
+                if (StudioShell.path() !== path) return;
+            } else if (route.type === 'author') {
                 if (currentTab.value !== 'author' || String(viewingAuthor.value?.id) !== route.id) openAuthor(route.id);
             } else if (currentTab.value === 'author' && (route.type === 'home' || history.state?.rphFrom !== '/author/' + viewingAuthor.value?.id)) {
                 restoreAuthorCatalog();
@@ -3344,6 +3422,7 @@ const app = createApp({
                 if (!selectedTemplate.value && parseRoute(StudioShell.path()).id === route.id) history.replaceState(null, '', StudioShell.url(routePath.value));
             }
             restoreAuthorPosition();
+            await restoreFavorites();
         };
         // Whatever shows an author (card, template, author page) holds the follow state; a toggle updates them all.
         const favoritesDialog = ref(null);
@@ -3391,10 +3470,44 @@ const app = createApp({
                 if (token === userToken.value) showToast(err.message, 'error');
             }
         };
+        let favoriteOrigin = '';
+        let favoriteReturn = null;
         const openFavorites = () => {
+            favoriteReturn = null;
+            favoriteOrigin = location.href;
             showUserMenu.value = false;
             favoritesDialog.value.showModal();
             loadFavorites();
+        };
+        // 只有从同一页的收藏打开详情才恢复对话框。手动重开收藏仍从第一页开始。
+        const holdFavorites = id => {
+            const dialog = favoritesDialog.value;
+            if (!dialog?.open) return;
+            const top = dialog.querySelector('.favorite-list')?.scrollTop ?? 0;
+            favoriteReturn = { id, page: favoriteShelf.page, top, href: favoriteOrigin };
+            dialog.close();
+        };
+        const restoreFavorites = async () => {
+            const saved = favoriteReturn;
+            if (!saved || saved.href !== location.href || !isLoggedIn.value ||
+                selectedCard.value || selectedTemplate.value || showR18Modal.value) return;
+            favoriteReturn = null;
+            const dialog = favoritesDialog.value;
+            dialog.showModal();
+            await loadFavorites(saved.page);
+            await nextTick();
+            if (!dialog.open || saved.href !== location.href || favoriteShelf.page !== saved.page) return;
+            const list = dialog.querySelector('.favorite-list');
+            if (!list) return;
+            list.scrollTop = saved.top;
+            const link = Array.from(list.querySelectorAll('[data-favorite-id]'))
+                .find(item => item.dataset.favoriteId === String(saved.id));
+            link?.focus({ preventScroll: true });
+        };
+        const openFavoriteCard = async id => {
+            holdFavorites(id);
+            await openCardFromLink(id);
+            await restoreFavorites();
         };
         const refreshFavorite = async () => {
             const request = ++favoriteRequest;
@@ -3416,6 +3529,7 @@ const app = createApp({
             () => selectedCard.value?.review_status, () => isPrivateCard(selectedCard.value), userToken], refreshFavorite);
         watch(userToken, () => {
             ++shelfRequest;
+            favoriteReturn = null;
             favoritesDialog.value?.close();
             favoriteShelf.items = [];
         });
@@ -5625,6 +5739,12 @@ const app = createApp({
             }, 5200);
         });
         const showTagLibrary = ref(false);
+        watch(showTagLibrary, open => {
+            if (!open) {
+                pendingTagRestore = null;
+                StudioShell.clearTagPosition();
+            }
+        }, { flush: 'sync' });
 
         // ============== Pagination ==============
         const pendingCardPage = ref(null);
@@ -6087,7 +6207,7 @@ const app = createApp({
             authorQuery, blockAuthorResults: blockAuthorLookup.result, resetAuthorResults, searchBlockAuthors, blockDialog, openBlockSettings,
             customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
             cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, toggleSortMenu, closeSortMenu, selectDiscoveryGenre, onSortMenuKey, homeSorts, selectHomeSort, popularSorts, isPopularSort, isRankedList, lastPopularSort, openCatalogSort, showPicksLayout, feedToolbar, editionRanked, front, randomTitle, randomFooter, randomBatchDisabled, randomBatchLabel, changeRandomBatch, arrivalRail, arrivalNav, arrivalImage, frontCover, isFrontLocked, openFrontCard, firstPublishedAt: DiscoveryFront.firstPublishedAt, arrivalDate, updateTime, shelfDateTime, releaseDates,
-            openFavorites, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
+            openFavorites, openFavoriteCard, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
             plazaActivity, openCardFromLink, latestLabel, submissionQuota, quotaFull, cardPauseNotice, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, openReviewInbox, archiveInbox, rejectionHistory, previewTimeouts, cardHolds, moderationAuthHeaders,
             requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
             viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl, buildCardAssetUrl,
@@ -6133,6 +6253,7 @@ const app = createApp({
             // Visit Tracking
             totalVisits,
             tagsExpanded, showTagLibrary, allTags, visibleTagLibrary, tagLibraryLoadSentinel, tagLibraryDisplayTotal, tagLibraryLoading,
+            tagLibraryPane, tagPosition, restoreTagLibrary,
             catalogPageSize, currentPage, totalPages, pageNumbers, turningCatalogPage, currentListLength, goToPage, jumpPageInput, jumpToPage
         };
     }

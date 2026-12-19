@@ -12,15 +12,16 @@ const readingMixin = (() => {
     return null;
   }
 
-  function bookmark(vm, anchor) {
-    if (vm.tab !== "探索" || !anchor.id || anchor.id === vm.reading.lastId)
+  function bookmark(vm, anchor, leaving = false) {
+    if (vm.tab !== "探索" || !anchor.id || (!leaving && anchor.id === vm.reading.lastId))
       return;
     vm.reading.lastId = anchor.id;
+    const { id, page, end, y, offset } = anchor;
+    const entry = { id, page, end, y, offset, sort: vm.sort, view: vm.view() };
+    vm.reading.home = entry;
+    vm.resumeId = id;
     try {
-      sessionStorage.setItem(
-        homeKey,
-        JSON.stringify({ id: anchor.id, sort: vm.sort, view: vm.view() }),
-      );
+      sessionStorage.setItem(homeKey, JSON.stringify(entry));
     } catch {
       /* Position tracking still works in memory. */
     }
@@ -95,17 +96,22 @@ const readingMixin = (() => {
     return ++r.version;
   }
 
-  async function place(vm, mark) {
+  async function place(vm, mark, jump = false) {
     const version = cancel(vm);
     const r = vm.reading;
     r.pending = mark;
-    // 探索页由服务端分页：先把要回到的那一页之前的作品取够，再找书签那张卡。
+    // 先让路由触发作者资料、访客收藏等请求。有了作品，页面也可能还没显示列表。
+    await vm.$nextTick();
+    if (r.version !== version) return;
     if (vm.remoteSpec) {
-      await vm.remoteEnsure(
-        Math.max(mark.end || 1, mark.page || 1) * vm.batch,
-      );
-      if (r.version !== version) return;
-    }
+      await Promise.all([
+        vm.remoteEnsure(Math.max(mark.end || 1, mark.page || 1) * vm.batch),
+        vm.writerBusy,
+      ]);
+    } else if (vm.collectionBusy) await vm.collectionBusy;
+    if (r.version !== version) return;
+    // 目标页可能一开始还没有下载。现在才有它的首张卡。
+    if (jump) mark.id = vm.results[(Math.min(mark.page, vm.pages) - 1) * vm.batch]?.id;
     const index = mark.id ? vm.readingIndices.get(mark.id) : undefined;
     vm.page =
       index === undefined
@@ -141,6 +147,7 @@ const readingMixin = (() => {
       const home = readHome();
       return {
         resumeId: home?.id || "",
+        localOrder: null,
         reading: Vue.markRaw({
           home,
           views: new Map(),
@@ -197,6 +204,9 @@ const readingMixin = (() => {
     methods: {
       reset() {
         cancel(this);
+        this.localOrder = null;
+        this.reading.views.delete(this.tab);
+        this.reading.lastId = "";
         this.page = this.end = 1;
         this.scrolled = false;
         if (this.main) this.main.scrollTop = 0;
@@ -209,14 +219,21 @@ const readingMixin = (() => {
       },
       rememberView() {
         const mark = this.reading.pending || capture(this);
+        // 详情会更新评论、收藏等实时数字。本机排序的列表只记已显示的顺序，
+        // 返回时不把刚读过的作品移去别页。重新排序或筛选后按最新数字排列。
+        if (this.mine?.[this.tab] && this.keys[this.sort]) {
+          const count = Math.max(this.page, this.end) * this.batch;
+          mark.order = this.results.slice(0, count).map(c => c.id);
+          this.localOrder = mark.order;
+        }
         this.reading.views.set(this.tab, mark);
-        bookmark(this, mark);
+        bookmark(this, mark, true);
         cancel(this);
       },
       restoreView() {
         const mark = this.reading.views.get(this.tab);
         if (!mark) return this.reset();
-        if (this.sorts.includes(mark.sort)) this.sort = mark.sort;
+        this.localOrder = mark.order || null;
         return place(this, mark);
       },
       resumeHome() {
@@ -231,8 +248,7 @@ const readingMixin = (() => {
           1,
           Math.min(this.pages, Math.trunc(Number(to)) || 1),
         );
-        const id = this.results[(page - 1) * this.batch]?.id;
-        return place(this, { id, page, end: this.end });
+        return place(this, { page, end: this.end }, true);
       },
       scroll() {
         const r = this.reading;

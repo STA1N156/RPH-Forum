@@ -174,42 +174,84 @@ test("studio upload and review are separate opt-in guides, outside the plaza tou
   }
 });
 
-test("a first visit gets the welcome once, and it is remembered as it appears", () => {
+test("首次访问只显示首页内的邀请，跳过和刷新都不会自动打开小R", () => {
   const first = load();
-  first.guide.maybeStart({});
-  first.guide.maybeStart({});
-  assert.ok(JSON.parse(first.store.get(KEY)).done, "recorded before anything is drawn");
-  assert.equal(first.queued.length, 1, "the welcome is scheduled once");
+  const app = { home: true, guideInvite: false };
+  first.guide.maybeStart(app);
+  assert.equal(app.guideInvite, true);
+  assert.ok(JSON.parse(first.store.get(KEY)).done);
+  assert.equal(first.queued.length, 0);
+  assert.equal(first.tour.steps.length, 0);
+  const html = readFileSync(join(__dirname, "../public/index.html"), "utf8");
+  const invitation = html.slice(html.indexOf('v-if="home&&guideInvite"'), html.indexOf('v-if="home&&activity"'));
+  assert.match(invitation, /想看新手导览吗？/);
+  assert.match(invitation, /@click="guideInvite=false">自己逛逛/);
+  assert.match(invitation, /@click="startGuide\('welcome'\)">开始导览/);
+  assert.doesNotMatch(invitation, /<img|<dialog|小R|mascot/);
+  assert.doesNotMatch(source, /welcome-fg|ob-welcome|ob-stage/);
+
+  app.guideInvite = false;
+  first.guide.maybeStart(app);
+  assert.equal(app.guideInvite, false);
 
   const again = load({ stored: Object.fromEntries(first.store) });
-  again.guide.maybeStart({});
-  assert.equal(again.queued.length, 0, "a reload or a new version of the site does not bring it back");
+  again.guide.maybeStart(app);
+  assert.equal(app.guideInvite, false);
+  assert.equal(again.queued.length, 0);
+  again.tour.skipDrawing();
+  again.guide.start(app, { force: true });
+  assert.equal(again.tour.steps.length, 12, "跳过后仍可从横幅或我的空间开始");
+  assert.equal(again.tour.index, 0);
 });
 
-test("visitors who already used the plaza, shared links and blocked storage get no welcome", () => {
-  const returning = load({ stored: { [PLAZA]: JSON.stringify({ history: ["a"] }) } });
-  returning.guide.maybeStart({});
-  assert.equal(returning.queued.length, 0);
-
-  const link = load({ hash: "#card/abc" });
-  link.guide.maybeStart({});
-  assert.equal(link.queued.length, 0);
-
-  const blocked = load({ blocked: true });
-  blocked.guide.maybeStart({});
-  assert.equal(blocked.queued.length, 0, "without storage it could not be remembered, so it stays away");
-  assert.equal(blocked.guide.seen(), true);
+test("首页邀请不挡新公告，关闭公告后点一次直接进入第 1/12 步", async () => {
+  const { guide, tour } = load();
+  const notice = readFileSync(join(__dirname, "../public/square-notice.js"), "utf8");
+  const mixin = vm.runInNewContext(notice + "\n;noticeMixin", {
+    SquareAPI: { api: async () => ({ release_notice: { content: "公告", version: "v1" } }) },
+    document: { querySelector: () => null },
+    localStorage: { getItem: () => null, setItem() {} },
+    setInterval() {}, clearInterval() {},
+  });
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+  const app = { ...mixin.data(), ...mixin.methods, home: true, $refs: { notice: dialog } };
+  guide.maybeStart(app);
+  await app.checkNotice();
+  assert.equal(dialog.open, true);
+  assert.equal(app.guideInvite, true);
+  tour.skipDrawing();
+  guide.start(app, { force: true });
+  assert.equal(tour.steps.length, 0);
+  app.notice.countdown = 0;
+  app.closeNotice();
+  assert.equal(dialog.open, false);
+  guide.start(app, { force: true });
+  assert.equal(app.guideInvite, false);
+  assert.equal(tour.steps.length, 12);
+  assert.equal(tour.index, 0);
 });
 
-test("the welcome stays off direct links even after the author route rewrites the URL", () => {
-  for (const pathname of ["/author/123", "/card/abc", "/template/xyz"]) {
-    const { guide, queued } = load({ pathname });
-    guide.maybeStart({});
+test("老用户、分享链接、非首页和拒绝存储的浏览器不显示邀请", () => {
+  for (const options of [
+    { stored: { [PLAZA]: JSON.stringify({ history: ["a"] }) } },
+    { stored: { [KEY]: JSON.stringify({ done: true }) } },
+    { blocked: true },
+    { hash: "#card/abc" },
+    ...["/author/123", "/card/abc", "/template/xyz"].map(pathname => ({ pathname })),
+  ]) {
+    const { guide, queued } = load(options);
+    const app = { home: true, guideInvite: false };
+    guide.maybeStart(app);
+    assert.equal(app.guideInvite, false);
     assert.equal(queued.length, 0);
+    if (options.blocked) assert.equal(guide.seen(), true);
   }
-  for (const state of [{ writer: { id: 123 } }, { detailOpen: true }, { externalCard: "abc" }]) {
-    const { guide, queued } = load();
-    guide.maybeStart(state);
+  for (const state of [{ home: false }, { panel: { open: true } }, { writer: { id: 123 } }, { detailOpen: true }, { externalCard: "abc" }]) {
+    const { guide, queued, store } = load();
+    const app = { home: true, guideInvite: false, ...state };
+    guide.maybeStart(app);
+    assert.equal(app.guideInvite, false);
+    assert.equal(store.has(KEY), false);
     assert.equal(queued.length, 0);
   }
 });

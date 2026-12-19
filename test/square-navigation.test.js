@@ -7,12 +7,12 @@ const { join } = require("node:path");
 // 运行实际入口和路由，模拟浏览器历史及工作台往返，不需要线上账号。
 const source = ["square-sections", "square-remote", "square-hub", "square"]
   .map(name => readFileSync(join(__dirname, "../public", name + ".js"), "utf8")).join("\n;");
-function page(path, previous = null, request = async () => ({})) {
+function page(path, previous = null, request = async () => ({}), storage = new Map()) {
   const location = new URL(path, "https://example.invalid");
   const events = {}, entries = [{ href: location.href, state: previous }];
   let index = 0, root;
   const history = {
-    get state() { return entries[index].state; },
+    get state() { return entries[index].state; }, length: 2,
     replaceState(state, _, address) {
       if (address) location.href = new URL(address, location.origin + "/?v=5").href;
       entries[index] = { href: location.href, state: structuredClone(state) };
@@ -28,6 +28,9 @@ function page(path, previous = null, request = async () => ({})) {
   location.assign = address => history.pushState(null, "", address);
   const ctx = vm.createContext({
     URL, URLSearchParams, history, location, innerWidth: 390, setInterval() {}, setTimeout() {},
+    sessionStorage: {
+      getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k),
+    },
     addEventListener(name, cb, options) {
       const previous = events[name];
       if (!options?.once) { events[name] = cb; return; }
@@ -246,4 +249,58 @@ test("单卡和相关推荐进入工作台审核，系统后退只回原筛选�
     assert.equal(app.detailOpen, false);
     assert.equal(history.state.detail, undefined);
   }
+});
+
+test("标签结果的返回只认同一标签页刚打开的同源工作台，刷新保留，分享不带来源", async () => {
+  const target = "/?v=5&tag=A%2BB#explore", key = "plaza-tag-entry";
+  const entry = { target, from: "/studio.html?open=tags", at: Date.now() };
+  const visit = async (over, enabled) => {
+    const storage = new Map([[key, JSON.stringify({ ...entry, ...over })]]);
+    const p = page(target, null, undefined, storage);
+    await p.mounted;
+    assert.equal(p.app.canBack, enabled);
+    assert.equal(storage.has(key), false);
+    return p;
+  };
+  const p = await visit({}, true);
+  const refresh = page(target, p.history.state);
+  await refresh.mounted;
+  assert.equal(refresh.app.canBack, true);
+  for (const over of [{ target: "/?v=5#home" }, { at: 1 }, { from: "https://external.invalid/studio.html" }])
+    await visit(over, false);
+  const direct = page(target);
+  await direct.mounted;
+  assert.equal(direct.app.canBack, false);
+});
+
+test("收藏进入工作台前记录位置与临时条件，公开地址只带返回路径", async () => {
+  const storage = new Map();
+  const { app, mounted, entries, location } = page("/?v=5#saved", null, undefined, storage);
+  await mounted;
+  app.filters.min = 6;
+  app.sort = "评论最多";
+  app.rememberView = () => app.reading.views.set("收藏", { id: "rain", y: 2728, page: 4 });
+  app.studio("tags");
+  assert.equal(entries[0].state.anchor.y, 2728);
+  assert.equal(entries[0].state.view.filters.min, 6);
+  assert.equal(entries[0].state.view.sort, "评论最多");
+  assert.equal(location.searchParams.get("back"), "/?v=5#saved");
+  const entry = JSON.parse(storage.get("plaza-studio-entry"));
+  assert.equal(entry.target, location.pathname + location.search);
+  assert.equal(entry.from, "/?v=5#saved");
+});
+
+test("重载深页详情后，列表晚到的下一张仍能翻到", async () => {
+  const { app, mounted, history } = page("/?v=5#explore");
+  await mounted;
+  const card = {id: "c97"}, next = {id: "c98"};
+  app.byId.set(card.id, card);
+  app.readGroup(card, [card, next]);
+  const detail = history.state.detail;
+  await app.restoreDetail(detail);
+  assert.deepEqual([...app.sequence], [card.id, next.id]);
+  app.byId.set(next.id, next);
+  app.index = 0;
+  app.step(1);
+  assert.equal(app.item.id, next.id);
 });

@@ -272,3 +272,22 @@ test("从作者页再点探索，清除作者筛选也同步改地址，后退�
   await act(() => history.back());
   assert.equal(app.writer.id, 27);
 });
+
+test("探索深页进作者页，后退再前进不继承探索的页码和排序", async () => {
+  const { app, history, act } = page();
+  app.sorts = ["综合排序", "最近更新"];
+  app.pages = 8;
+  await act(() => app.route("探索", { sort: "最近更新" }));
+  app.page = app.end = 7;
+  app.main.scrollTop = 5210;
+  await act(() => app.author({ uploader_user_id: 8, user: "山茶" }));
+  await act(() => history.back());
+  assert.equal(app.page, 7);
+  assert.equal(app.sort, "最近更新");
+  assert.equal(app.main.scrollTop, 5210);
+  await act(() => history.go(1));
+  assert.equal(app.writer.id, 8);
+  assert.equal(app.sort, "综合排序");
+  assert.equal(app.page, 1);
+  assert.equal(app.main.scrollTop, 0);
+});

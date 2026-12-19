@@ -368,7 +368,18 @@ const hubMixin = {
         return enter();
       }
       if (this.detailOpen) this.rememberDetail();
-      location.href = target;
+      else {
+        // 普通工作台入口也会离开广场。保留当前列表的私有筛选和滚动位置，
+        // 浏览器从缓存恢复时不再把「我的空间」盖回列表上。
+        if (this.panel?.open) this.panel.close();
+        this.rememberView();
+        history.replaceState(this.pageState(), "");
+      }
+      try {
+        const from = location.pathname + location.search + location.hash;
+        sessionStorage.setItem("plaza-studio-entry", JSON.stringify({ target, from, at: Date.now() }));
+      } catch {}
+      location.assign(target);
     },
     async syncAdmin() {
       const request = this.adminRequest = (this.adminRequest || 0) + 1;

@@ -9,7 +9,7 @@ function setup({ token = "first", blocked = [], firstShelf } = {}) {
   const events = {}, sent = [], imported = [], messages = [];
   const response = (data) => ({ ok: true, json: async () => data });
   const here = { origin: "https://test.invalid", pathname: "/", hash: "", reloads: 0,
-    reload() { this.reloads++; } };
+    assign(url) { this.href = url; }, reload() { this.reloads++; } };
   const parent = {
     postMessage(msg, origin) {
       if (msg.type !== "RPH_FORUM_IMPORT_CARD") return;
@@ -22,6 +22,7 @@ function setup({ token = "first", blocked = [], firstShelf } = {}) {
   const ctx = vm.createContext({
     URL, URLSearchParams, crypto, AbortController, setTimeout, clearTimeout, setInterval() {},
     Vue: { reactive: v => v }, parent, location: here,
+    history: { replaceState(state) { this.state = state; } },
     localStorage: {
       getItem: key => local[key] ?? null,
       setItem: (key, value) => { local[key] = value; },
@@ -48,6 +49,7 @@ function setup({ token = "first", blocked = [], firstShelf } = {}) {
   const card = { id: "a", favorite_count: 4, reviewed_at: "v1" };
   const app = {
     ...hub.data(), ...notice.data(), ...hub.methods, ...notice.methods,
+    rememberView() {}, pageState() { return { square: true }; },
     user: token ? { id: 1, download_credits: 1 } : null,
     cards: [card], byId: new Map([[card.id, card]]), p: { saved: [] },
     notify: msg => messages.push(msg),

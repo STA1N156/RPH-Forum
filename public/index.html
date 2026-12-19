@@ -245,6 +245,13 @@
                 <button aria-label="下一张" @click="turnHero(1)"><ico n="ChevronRight"></ico></button>
               </div>
             </section>
+            <div v-if="home&&guideInvite" class="wx-guide-invite" role="group" aria-labelledby="guide-question">
+              <span id="guide-question"><ico n="Compass"></ico>想看新手导览吗？</span>
+              <div>
+                <button type="button" @click="guideInvite=false">自己逛逛</button>
+                <button type="button" class="primary" @click="startGuide('welcome')">开始导览</button>
+              </div>
+            </div>
             <a v-if="home&&activity" class="wx-activity" :href="activity.url" :target="activity.external?'_blank':null" :rel="activity.external?'noopener noreferrer':null">
               <ico n="Trophy"></ico><span>{{activity.title}}</span>
               <small v-if="activity.ends_at">至 {{activity.ends_at}}</small><ico n="ArrowRight"></ico>

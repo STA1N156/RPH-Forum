@@ -73,6 +73,23 @@ const plainState = (value) => JSON.parse(JSON.stringify(value));
 // 公开链接只带浏览条件。个人屏蔽、未读筛选、滚动位置等仅保存在当前历史条目。
 const feeds = ["newest", "releases", "featured"];
 const tabAt = (hash) => Object.keys(paths).find((k) => paths[k] === hash);
+// 只认当前标签页从工作台发起的这一次导航。分享或直接打开同一个筛选地址仍然回广场。
+function fromStudioTags() {
+  try {
+    const key = "plaza-tag-entry";
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return false;
+    sessionStorage.removeItem(key);
+    const { target, from, at } = JSON.parse(raw);
+    const source = new URL(from, location.origin);
+    const age = Date.now() - at;
+    return history.length > 1 && age >= 0 && age < 60000 &&
+      source.origin === location.origin && source.pathname === "/studio.html" &&
+      location.hash === "#explore" && target === location.pathname + location.search + location.hash;
+  } catch {
+    return false;
+  }
+}
 function linkedView(hash = location.hash.slice(1)) {
   const p = new URLSearchParams(location.search);
   const from = hash.startsWith("card/") ? p.get("from") : "";
@@ -196,6 +213,7 @@ const app = createApp({
     findAuthor: "",
     findHideTag: "",
     resumeOffer: false,
+    guideInvite: false,
     guideList: [],
     heroHold: false,
     // 赛事区: real facts from the event pages only.
@@ -361,7 +379,7 @@ const app = createApp({
           : this.query.trim()
             ? "相关度"
             : this.filters.tags.length || this.writer || this.zone
-              ? "最新上架"
+              ? "默认 · 最新上架"
               : "推荐顺序";
       return (
         { 收藏: "最近收藏", 足迹: "最近浏览", 关注: "最近动态" }[this.tab] ||
@@ -472,8 +490,12 @@ const app = createApp({
       // 探索页的作品由服务端分页给出，顺序就是服务端的顺序。
       if (this.remoteSpec) return this.remote.items;
       const rows = this.match(this.filters);
-      if (keys[this.sort])
-        rows.sort((a, b) => b[keys[this.sort]] - a[keys[this.sort]]);
+      if (keys[this.sort]) {
+        const order = new Map(this.localOrder?.map((id, i) => [id, i]));
+        rows.sort((a, b) =>
+          (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size) ||
+          b[keys[this.sort]] - a[keys[this.sort]]);
+      }
       else if (this.sort === "最新上架" || this.sort === "最近更新") {
         const k =
           this.sort === "最新上架" ? "first_approved_at" : "latest_rank_at";
@@ -612,8 +634,7 @@ const app = createApp({
             f.tags[f.any ? "some" : "every"]((t) => c.labels.includes(t))),
       );
     },
-    // 小R's tour, replayed from 我的空间 or the banner: the welcome scene first, or
-    // straight into one chapter. The tour changes pages by itself.
+    // 首页和「我的空间」可主动开始导览，也可直接选章节。
     startGuide(ch = "welcome") {
       if (this.panel?.open) this.panel.close();
       const guide = window.SquareOnboard;
@@ -797,7 +818,8 @@ const app = createApp({
         this.notify("这部作品暂不可用");
         return;
       }
-      this.sequence = detail.sequence.filter((id) => this.byId.has(id));
+      // 深页刷新时列表仍在加载，暂未到达的相邻卡不能从翻页序列中永久移除。
+      this.sequence = detail.sequence;
       this.origin = detail.origin;
       this.depth = detail.depth || 0;
       this.readerMark = detail.mark || null;
@@ -883,7 +905,10 @@ const app = createApp({
       else this.panel.close();
     },
     step(dir) {
-      this.read(this.byId.get(this.sequence[this.index + dir]));
+      for (let i = this.index + dir; i >= 0 && i < this.sequence.length; i += dir) {
+        const card = this.byId.get(this.sequence[i]);
+        if (card) return this.read(card);
+      }
     },
     clear() {
       const sort = this.sort;
@@ -963,6 +988,7 @@ const app = createApp({
           canBack: true,
           navIndex: this.navIndex + 1,
           view: this.view(),
+          anchor: changes ? anchor : this.reading.views.get(name),
         });
         history.pushState(state, "", viewAddress(state.view));
         this.navIndex = state.navIndex;
@@ -1111,12 +1137,16 @@ const app = createApp({
     );
     Object.assign(this, link);
     this.term = this.query;
+    const viaTags = fromStudioTags();
     if (restoring) {
       Object.assign(this, prior.view);
       if (!this.sorts.includes(this.sort)) this.sort = "综合排序";
       this.term = this.query;
       this.canBack = prior.canBack;
       if (Number.isSafeInteger(prior.navIndex)) this.navIndex = prior.navIndex;
+    } else if (viaTags) {
+      this.canBack = true;
+      history.replaceState(this.pageState(), "");
     }
     window.addEventListener("popstate", (e) => {
       const version = ++this.navigationVersion;
@@ -1130,7 +1160,8 @@ const app = createApp({
           tab,
           {
             ...view,
-            anchor: state?.anchor || this.reading.views.get(tab),
+            // 标签、作者、搜索都属于探索。无书签的新页面不能复用上一条探索记录。
+            anchor: state?.anchor,
           },
           true,
         );
@@ -1210,7 +1241,7 @@ const app = createApp({
         }
         if (prior.detail) this.restoreDetail(prior.detail);
       } else if (untouched) await this.routeFromLink();
-      // First visit: 小R's welcome. Returning visitors: an offer to pick up where they left off.
+      // 首次来广场只在首页问一次是否导览，老用户可以接着上次的进度浏览。
       window.SquareOnboard?.maybeStart(this);
       // 新公告和消息：导览开着时公告先不弹，等下一轮检查。
       this.startNotices();

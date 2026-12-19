@@ -31,7 +31,8 @@ function profile(app) {
 
 function setup({ viewer = 1, writer = 1, cards = 0, unreviewed = 0, info = {} } = {}) {
   const ctx = vm.createContext({
-    Vue, URLSearchParams, location: { pathname: "/", hash: "" },
+    Vue, URLSearchParams, location: { pathname: "/", hash: "", assign(url) { this.href = url; } },
+    history: { replaceState(state) { this.state = state; } },
     SquareDiscovery: { rules: () => ({ params: new URLSearchParams() }) },
     addEventListener() {},
   });
@@ -49,6 +50,7 @@ function setup({ viewer = 1, writer = 1, cards = 0, unreviewed = 0, info = {} } 
   api.api = async () => ({ ...details });
   const app = {
     ...hub.data(), ...remote.data(), ...notice.data(),
+    rememberView() {}, pageState() { return { square: true }; },
     user: viewer ? { id: viewer } : null,
     writer: { id: writer, user: "小白" },
     ready: true, tipsEnabled: true, results: [], p: { follows: [] },

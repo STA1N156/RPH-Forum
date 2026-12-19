@@ -1,12 +1,12 @@
 // Account and publishing workspace. All mutations use the forum's original handlers.
 const StudioShell = (() => {
   // 完整目录并进了广场的探索页：作品搜索和标签都在那里看，访客看不到 R18。
-  const toExplore = (query = "", tags = [], legacy = false) => {
+  const toExplore = (query = "", tags = [], legacy = false, fromLibrary = false) => {
     const p = new URLSearchParams({ v: "5" });
     const q = (query || "").trim().slice(0, 100);
     if (q) p.set("q", q);
     for (const raw of tags) {
-      const tag = (raw || "").trim().slice(0, 40);
+      const tag = (raw || "").trim().slice(0, 100);
       if (tag && !p.getAll("tag").includes(tag)) p.append("tag", tag);
     }
     if (legacy) {
@@ -16,7 +16,15 @@ const StudioShell = (() => {
       }
       // 旧目录只负责转跳，后退不应再次命中转跳页。
       location.replace("/?" + p + "#explore");
-    } else location.assign("/?" + p + "#explore");
+    } else {
+      const target = "/?" + p + "#explore";
+      if (fromLibrary) {
+        try {
+          sessionStorage.setItem("plaza-tag-entry", JSON.stringify({ target, from: here(), at: Date.now() }));
+        } catch { /* 禁用存储时仍能通过浏览器后退回到工作台。 */ }
+      }
+      location.assign(target);
+    }
   };
   // A first visit to the square defaults to dark. Both pages share ForumTheme
   // thereafter. An RP-Hub host always has the final say.
@@ -81,6 +89,67 @@ const StudioShell = (() => {
       return fallback;
     }
   })();
+  const here = () => location.pathname + location.search + (location.hash || "");
+  // back 只是回退地址。只有本标签页刚写入的跳转记录或确实匹配的来源
+  // 才能说明上一页就是广场。把证据留在这条历史记录上，不能传给详情子页。
+  function matchesSquare(source) {
+    if (typeof source !== "string" || !source) return false;
+    try {
+      const from = new URL(source, location.origin);
+      const back = new URL(localBack, location.origin);
+      if (from.origin !== location.origin || !["/", "/index.html"].includes(from.pathname)) return false;
+      if (!params.has("back")) return true;
+      const raw = params.get("back");
+      if (!/^\/(?!\/)/.test(raw)) return false;
+      const original = new URL(raw, location.origin);
+      if (original.origin !== location.origin || !["/", "/index.html"].includes(original.pathname)) return false;
+      const browse = url => {
+        const p = new URLSearchParams();
+        for (const [key, value] of url.searchParams)
+          if (["q", "tag", "any", "genre", "feed", "sort", "ranking", "from"].includes(key))
+            p.append(key, value);
+        p.sort();
+        return p.toString();
+      };
+      return from.hash === back.hash && browse(from) === browse(back);
+    } catch { return false; }
+  }
+  function rememberSquareEntry() {
+    let entry;
+    try {
+      const raw = sessionStorage.getItem("plaza-studio-entry");
+      if (raw) {
+        sessionStorage.removeItem("plaza-studio-entry");
+        entry = JSON.parse(raw);
+      }
+    } catch {}
+    if (typeof history === "undefined" || history.state?.rphFrom || history.length < 2) return;
+    const age = Date.now() - entry?.at;
+    if ((entry?.target === here() && age >= 0 && age < 60000 &&
+        /^\/(?!\/)/.test(entry.from) && matchesSquare(entry.from)) ||
+        (typeof document !== "undefined" && matchesSquare(document.referrer))) {
+      history.replaceState({ ...history.state, studioSource: localBack }, "");
+    }
+  }
+  rememberSquareEntry();
+  function replacePage(target) {
+    const source = history.state?.studioSource;
+    const state = source && !history.state?.rphFrom ? { studioSource: source } : {};
+    const position = savedTagPosition();
+    if (position) state.studioTags = { from: target, position };
+    history.replaceState(Object.keys(state).length ? state : null, "", target);
+  }
+  // 前进后仍能再次退回同一次浏览。只有手动关掉标签库才清除这一条记录。
+  function savedTagPosition() {
+    if (typeof history === "undefined" || !history.state?.studioTags) return null;
+    const { studioTags } = history.state;
+    return studioTags.from === here() ? studioTags.position : null;
+  }
+  function clearTagPosition() {
+    if (!history.state?.studioTags) return;
+    const { studioTags, ...rest } = history.state;
+    history.replaceState(rest, "");
+  }
   // Keep the native forum navigation between author, card and template while
   // ensuring a reload always opens the same workspace, even from inside RP-Hub.
   function path() {
@@ -234,15 +303,20 @@ const StudioShell = (() => {
         new URLSearchParams(location.search).get("section") === "templates";
     },
     openTag(tag) {
-      vm.showTagLibrary = false;
       // 标签库来自全站，不能把它套在模板、待审或个人作品列表上。
       // 无收益区的标签来自单独的分区，只在本人的列表内筛选。
       if (vm.contentSection === "unreviewed") {
+        vm.showTagLibrary = false;
         vm.searchQuery = "";
         vm.selectedTag = tag;
         return;
       }
-      toExplore("", [tag]);
+      const position = vm.tagPosition?.(tag);
+      vm.showTagLibrary = false;
+      if (position) {
+        history.replaceState({ ...history.state, studioTags: { from: here(), position } }, "");
+      }
+      toExplore("", [tag], false, true);
     },
     showCards() {
       if (vm.currentTab === "all" && vm.contentSection === "uitemplates")
@@ -264,22 +338,10 @@ const StudioShell = (() => {
         history.back();
         return;
       }
-      const ref = document.referrer;
-      try {
-        const from = new URL(ref);
-        if (
-          history.length > 1 &&
-          from.origin === location.origin &&
-          ["/", "/index.html"].includes(from.pathname) &&
-          !history.state?.rphFrom &&
-          (!params.has("back") || studio.fromAuthorTemplates())
-        ) {
-          history.back();
-          return;
-        }
-      } catch {}
+      if (history.length > 1 && !history.state?.rphFrom && history.state?.studioSource === localBack)
+        return history.back();
       // A dedicated return action must not send Back straight to a dismissed dialog.
-      if (studio.fromAuthorTemplates() && /^\d+$/.test(id))
+      if (studio.fromAuthorTemplates() && !params.has("back") && /^\d+$/.test(id))
         return location.replace("/author/" + id);
       if (params.has("back")) location.replace(localBack);
       else location.assign(localBack);
@@ -352,7 +414,7 @@ const StudioShell = (() => {
         // The desk and catalog use the same underlying tab, so switching
         // between the two does not trigger the native tab watcher.
         if (fromDesk && name === "catalog") vm.loadCatalog();
-        if (path() === "/") history.replaceState(null, "", address(name));
+        if (path() === "/") replacePage(address(name));
         window.scrollTo({ top: 0, behavior: "instant" });
         return;
       }
@@ -473,6 +535,11 @@ const StudioShell = (() => {
   }
   function bind(instance) {
     vm = instance;
+    globalThis.addEventListener?.("pageshow", (event) => {
+      if (!event.persisted) return;
+      const saved = savedTagPosition();
+      if (saved && !vm.showTagLibrary) vm.restoreTagLibrary(saved);
+    });
     // 详情里的作品从待审变成通过或退回，记下来，底部换成下一步的按钮。
     // 新卡看审核状态，已公开作品的新版看新版的状态（通过后新版没了，退回后变成 rejected）。
     const reviewState = (card) =>
@@ -546,7 +613,7 @@ const StudioShell = (() => {
           studio.page = section === "uitemplates" ? "mytemplates" : "mine";
         else return;
         if (path() === "/" && !vm.showUploadModal)
-          history.replaceState(null, "", address(studio.page));
+          replacePage(address(studio.page));
       },
     );
     vm.$watch(
@@ -710,6 +777,15 @@ const StudioShell = (() => {
       );
       return;
     }
+    const savedTags = savedTagPosition();
+    if (savedTags) {
+      // 从工作台的其他页面打开标签库时，先还原底层页面，别重新弹出原入口的表单。
+      if (["mine", "mytemplates", "templates", "reviews"].includes(intent)) studio.go(intent);
+      else if (studio.fromAuthorTemplates() || intent === "template") vm.contentSection = "uitemplates";
+      await Vue.nextTick();
+      if (!vm.showUserAuthModal && !vm.showAdminLogin) await vm.restoreTagLibrary(savedTags);
+      return;
+    }
     if (authEntry) {
       enteredForAuth = !vm.isLoggedIn;
       studio.go(enteredForAuth ? intent : "overview");
@@ -763,5 +839,5 @@ const StudioShell = (() => {
       button?.focus({ preventScroll: true });
     }
   }
-  return { studio, icon, bind, start, path, url, beginReviewList, requestReviewCount };
+  return { studio, icon, bind, start, path, url, beginReviewList, requestReviewCount, clearTagPosition };
 })();

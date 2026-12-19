@@ -40,6 +40,13 @@ const remoteMixin = (() => {
     paused: false,
   });
   const newSeed = () => 1 + Math.floor(Math.random() * 2147483646);
+  // 详情更新了足迹。沿用原分页游标，只从已取到的结果中去掉这次看过的作品。
+  function refreshUnseen(feed, spec) {
+    const kept = feed.items.filter(spec.keep);
+    if (kept.length === feed.items.length) return;
+    feed.dropped += feed.items.length - kept.length;
+    feed.items = kept;
+  }
   const history = () =>
     typeof discoveryHistory === "undefined" ? null : discoveryHistory;
   // 同一个标签页里种子和浏览记录快照不变，刷新或从工作台回来还是同一份推荐，能接着读。
@@ -366,7 +373,7 @@ const remoteMixin = (() => {
       writerKey: {
         immediate: true,
         handler() {
-          this.loadWriter();
+          this.writerBusy = this.loadWriter();
         },
       },
       // 账号同步会整批替换关注列表，只有模板的作者不在关注卡片列表里。
@@ -400,9 +407,10 @@ const remoteMixin = (() => {
           }, 220);
       },
       tab(t) {
-        if (t === "足迹") this.ensureCards(this.p.history);
-        else if (t === "收藏" && !this.user) this.ensureCards(this.p.saved);
-        else if (t === "关注" && !this.user) this.ensureFollowing();
+        this.collectionBusy = null;
+        if (t === "足迹") this.collectionBusy = this.ensureCards(this.p.history);
+        else if (t === "收藏" && !this.user) this.collectionBusy = this.ensureCards(this.p.saved);
+        else if (t === "关注" && !this.user) this.collectionBusy = this.ensureFollowing();
       },
     },
     methods: {
@@ -509,7 +517,10 @@ const remoteMixin = (() => {
       remoteReset(force = false) {
         const spec = this.remoteSpec;
         const r = this.remote;
-        if (!force && spec && r.key === spec.key) return;
+        if (!force && spec && r.key === spec.key) {
+          if (this.filters.unseen) refreshUnseen(r, spec);
+          return;
+        }
         this.remoteCtl?.abort();
         this.remoteCache ||= new Map();
         if (r.key && r.items.length && !force)
@@ -522,6 +533,7 @@ const remoteMixin = (() => {
         if (saved) {
           this.remoteCache.delete(spec.key);
           Object.assign(r, saved);
+          if (this.filters.unseen) refreshUnseen(r, spec);
         } else Object.assign(r, blankFeed(), { key: spec.key, exact: spec.exact });
         while (this.remoteCache.size > 8)
           this.remoteCache.delete(this.remoteCache.keys().next().value);
@@ -557,12 +569,12 @@ const remoteMixin = (() => {
               p.set("limit", String(STEP));
               p.set("offset", String(r.offset));
               const page = await SquareAPI.page("/api/cards?" + p, ctl.signal);
-              if (this.remote.key !== key) return;
+              if (ctl.signal.aborted || this.remoteSpec?.key !== key) return;
               r.total = page.total;
               r.offset += page.items.length;
               const seen = new Set(r.items.map((c) => c.id));
               const adopted = this.adopt(page.items);
-              const kept = adopted.filter((c) => spec.keep(c) && !seen.has(c.id));
+              const kept = adopted.filter((c) => this.remoteSpec.keep(c) && !seen.has(c.id));
               r.dropped += adopted.length - kept.length;
               if (kept.length) r.items.push(...kept);
               if (page.items.length < STEP || r.offset >= page.total) r.done = true;
@@ -571,7 +583,7 @@ const remoteMixin = (() => {
             if (e.name !== "AbortError" && this.remote.key === key)
               r.error = e.message || "作品加载失败";
           } finally {
-            if (this.remote.key === key) r.busy = false;
+            if (!ctl.signal.aborted && this.remote.key === key) r.busy = false;
           }
         })();
         return this.remoteBusy;

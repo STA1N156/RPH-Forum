@@ -27,7 +27,7 @@
     <script src="/theme.js?v=20261011-dark"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Load the large controller in parallel while keeping execution after the templates. -->
-    <link rel="preload" as="script" href="/studio-core.js?v=20261219.7" fetchpriority="high">
+    <link rel="preload" as="script" href="/studio-core.js?v=20261219.9" fetchpriority="high">
     <title>创作中心 · 万相广场</title>
     <link rel="icon" href="/wanxiang.svg?v=3">
     <meta name="description" content="发现、分享与收藏角色卡和 UI 模板。">
@@ -261,7 +261,7 @@
     <link rel="stylesheet" href="/plaza-discovery.css?v=20261219-plain">
     <script src="/lucide-plaza.js"></script>
     <script src="/forum-links.js"></script>
-    <script src="/studio-shell.js?v=20261219.6"></script>
+    <script src="/studio-shell.js?v=20261219.8"></script>
     <link rel="stylesheet" href="/studio.css?v=20261219.8">
     <link rel="stylesheet" href="/square-onboard.css?v=15">
     <script defer src="/square-mate.js?v=6"></script>
@@ -419,7 +419,7 @@
                 </div>
                 <ul v-else class="favorite-list" data-byline-shelf="favorites">
                     <li v-for="item in favoriteShelf.items" :key="item.id">
-                        <a v-if="item.name" class="favorite-entry" :href="'/card/' + encodeURIComponent(item.id)" @click.exact.prevent="$refs.favoritesDialog.close(); openCardFromLink(item.id)">
+                        <a v-if="item.name" class="favorite-entry" :data-favorite-id="item.id" :href="'/card/' + encodeURIComponent(item.id)" @click.exact.prevent="openFavoriteCard(item.id)">
                             <span class="favorite-cover">
                                 <span v-if="isFrontLocked(item)">R18</span>
                                 <template v-else>
@@ -1264,12 +1264,12 @@
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
                 </div>
-                <div class="p-5 overflow-y-auto">
+                <div class="p-5 overflow-y-auto" ref="tagLibraryPane">
                     <div v-if="tagLibraryLoading && visibleTagLibrary.length === 0" class="min-h-24 flex items-center justify-center gap-2 text-xs font-bold text-gray-400">
                         <span class="w-4 h-4 rounded-full border-2 border-primary-500 border-t-transparent animate-spin"></span>正在加载标签
                     </div>
                     <div class="flex flex-wrap gap-2">
-                        <button v-for="item in visibleTagLibrary" :key="item.tag"
+                        <button v-for="item in visibleTagLibrary" :key="item.tag" :data-studio-tag="item.tag"
                                 @click="studio.openTag(item.tag)"
                                 class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border active:scale-95"
                                 :class="selectedTag === item.tag
@@ -2159,6 +2159,6 @@
         </div>
     </template>
     <script src="/card-import.js?v=1"></script>
-    <script src="/studio-core.js?v=20261219.7"></script>
+    <script src="/studio-core.js?v=20261219.9"></script>
 </body>
 </html>

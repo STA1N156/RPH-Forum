@@ -1,18 +1,13 @@
 // 小R 的 12 步导览。进度点和上方章节共用同一条路线。
-// 只自动出现一次：本机没有任何广场记录时出现，出现的那一刻就记下；之后代码怎么
-// 更新都不会再自己弹出（记录的名字从不改）。想再看，从「我的空间」开始。
+// 仅在初次访问首页时显示一行邀请。沿用旧记录，只有主动选择导览才会加载小R。
 // 工作台的投稿窗口和审核台各有一段讲解，只在点“小R 讲解”时出现。
 // 系统要求减少动态效果时，只保留淡入淡出。
 (function () {
   const KEY = "wanxiang-onboard-v1";
   const PLAZA = "wanxiang-preview-1";
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
-  // Where 小R stands in the welcome picture, measured when the art was cut.
-  const SCENE = { left: 40.214, top: 12.5, width: 19.161, ratio: 1216 / 832 };
   const ART = "/mascot/r3/";
   const V = "?v=1";
-  const LINE =
-    "嗨，我是小R！一起挑张卡，试试开场？";
 
   // Decided once, before the plaza saves anything on this visit: a first visit has
   // neither the guide's record nor the plaza's own settings. Without working storage
@@ -32,7 +27,6 @@
   let index = 0;
   let steps = [];
   let solo = "";
-  let parallax = 0;
   let previousFocus = null;
   let busy = false;
   let followTimer = 0;
@@ -156,7 +150,6 @@
 
   function close() {
     if (!root) return;
-    cancelAnimationFrame(parallax);
     clearTimeout(followTimer);
     watchSize(null);
     removeEventListener("keydown", onKey, true);
@@ -211,56 +204,16 @@
     followTimer = setTimeout(check, 450);
   }
 
-  // Background and character drift in opposite directions, eased towards the pointer.
-  function followPointer() {
-    if (calm.matches) return;
-    let tx = 0, ty = 0, x = 0, y = 0;
-    root.addEventListener("pointermove", (e) => {
-      tx = (e.clientX / innerWidth) * 2 - 1;
-      ty = (e.clientY / innerHeight) * 2 - 1;
-    });
-    const frame = () => {
-      if (!root) return;
-      x += (tx - x) * 0.06;
-      y += (ty - y) * 0.06;
-      root.style.setProperty("--px", x.toFixed(4));
-      root.style.setProperty("--py", y.toFixed(4));
-      parallax = requestAnimationFrame(frame);
-    };
-    parallax = requestAnimationFrame(frame);
-  }
-
-  function mount(withWelcome) {
+  function mount() {
     previousFocus = document.activeElement;
     root = document.createElement("div");
     root.className = "ob";
     document.documentElement.classList.add("xr-guiding");
-    root.dataset.stage = withWelcome ? "welcome" : "tour";
+    root.dataset.stage = "tour";
     root.setAttribute("role", "dialog");
     root.setAttribute("aria-modal", "true");
-    root.setAttribute("aria-labelledby", withWelcome ? "ob-title" : "ob-step-title");
-    root.innerHTML =
-      (withWelcome
-        ? `
-      <div class="ob-stage" aria-hidden="true">
-        <div class="ob-scene" style="--ratio:${SCENE.ratio}">
-          <img class="ob-bg" src="${ART}welcome-bg.webp${V}" alt="">
-          <img class="ob-fg" src="${ART}welcome-fg.webp${V}" alt="" style="--fg-left:${SCENE.left}%;top:${SCENE.top}%;width:${SCENE.width}%">
-        </div>
-        <div class="ob-shade"></div>
-      </div>
-      <section class="ob-welcome">
-        <p class="ob-kicker"><img src="/wanxiang.svg?v=3" alt="" width="22" height="22">万相广场</p>
-        <h1 id="ob-title"><span>欢迎来到</span><span>万相广场</span></h1>
-        <p class="ob-line" aria-live="polite"></p>
-        <div class="ob-actions">
-          <button type="button" class="ob-go">跟小R逛一圈</button>
-          <button type="button" class="ob-skip">我自己逛逛</button>
-        </div>
-        <p class="ob-note">共 12 步，随时可以跳过。</p>
-      </section>`
-        : "") +
-      `
+    root.setAttribute("aria-labelledby", "ob-step-title");
+    root.innerHTML = `
       <div class="ob-hole" aria-hidden="true"></div>
       <section class="ob-panel" aria-live="polite">
         <img class="ob-sprite" alt="小R" src="${sprite("hi")}">
@@ -277,8 +230,6 @@
         </div>
       </section>`;
     dock();
-    root.querySelector(".ob-go")?.addEventListener("click", () => begin(0));
-    root.querySelector(".ob-skip")?.addEventListener("click", () => close());
     root.querySelector(".ob-end").addEventListener("click", () => close());
     root.querySelector(".ob-prev").addEventListener("click", () => go(-1));
     root.querySelector(".ob-next").addEventListener("click", () => go(1));
@@ -289,13 +240,7 @@
     addEventListener("keydown", onKey, true);
     addEventListener("resize", layout);
     addEventListener("scroll", onScroll, true);
-    if (withWelcome) {
-      followPointer();
-      root.querySelector(".ob-line").textContent = LINE;
-      setTimeout(() => root?.querySelector(".ob-go")?.focus({ preventScroll: true }), 600);
-    }
     window.dispatchEvent(new CustomEvent("square-guide", { detail: { open: true } }));
-    requestAnimationFrame(() => root?.classList.add("ob-in"));
   }
 
   // Go to the place a step happens: close what is in the way, change page, open a work
@@ -342,11 +287,8 @@
 
   async function begin(at = 0, list) {
     if (!root) return;
-    cancelAnimationFrame(parallax);
     solo = list ? solo : "";
     steps = list || tourSteps();
-    root.dataset.stage = "tour";
-    root.setAttribute("aria-labelledby", "ob-step-title");
     root.classList.toggle("ob-solo", !!list);
     index = Math.max(0, Math.min(at, steps.length - 1));
     await show(1);
@@ -514,32 +456,28 @@
     panel.style.cssText = `left:${Math.round(left)}px;top:${Math.round(top)}px;width:${pw}px`;
   }
 
-  // The welcome scene, which leads into the tour. `force` replays it.
+  // 保留横幅、「我的空间」和关于页的入口。点一次直接进入第一步。
   function start(app, { force = false } = {}) {
-    vm = app || vm;
     if (root || (!force && seen())) return;
-    mark();
-    mount(true);
+    tour(app);
   }
 
-  // Shown by itself once only: on a first visit, and not when someone arrives through a
-  // shared work link. The record is written as it appears, so a reload or a new version
-  // of the site never brings it back.
   function maybeStart(app) {
-    vm = app;
-    if (!firstVisit || seen()) return;
+    if (!firstVisit || seen() || !app?.home || app.panel?.open) return;
     if (location.hash.startsWith("#card/") || /^\/(card|author|template)\//.test(location.pathname) ||
-        app?.detailOpen || app?.writer || app?.externalCard) return;
+        app.detailOpen || app.writer || app.externalCard) return;
+    // 邀请放在页面里，不占用公告的弹窗。出现时就记住，忽略或跳过后都不会再问。
     mark();
-    setTimeout(() => start(app, { force: true }), 0);
+    app.guideInvite = true;
   }
 
-  // The tour from a chapter, without the welcome (from 我的空间).
   function tour(app, ch = "home") {
     vm = app || vm;
+    if (vm?.noticeShown) return;
     if (root) close();
+    if (vm) vm.guideInvite = false;
     mark();
-    mount(false);
+    mount();
     const at = Math.max(0, tourSteps().findIndex((s) => s.ch === ch));
     begin(at);
   }
@@ -548,7 +486,7 @@
   function run(id) {
     if (!SOLO[id] || root) return false;
     solo = id;
-    mount(false);
+    mount();
     begin(0, SOLO[id]());
     return true;
   }

@@ -20,7 +20,7 @@ function setup({ token = "", blocks = {} } = {}) {
   load("square-remote.js", ctx);
   load("square-notice.js", ctx);
   const mixin = vm.runInContext("remoteMixin", vm.createContext(ctx));
-  return { build: mixin.buildSpec, sortFromLink: mixin.sortFromLink, hasTag: mixin.hasTag, R18: vm.runInContext("SquareR18", ctx) };
+  return { methods: mixin.methods, build: mixin.buildSpec, sortFromLink: mixin.sortFromLink, hasTag: mixin.hasTag, R18: vm.runInContext("SquareR18", ctx) };
 }
 const view = (over = {}) => ({
   feed: "",
@@ -44,6 +44,19 @@ test("the default explore list follows the recommendation rules with the session
   assert.equal(p.get("rv"), "v1");
   assert.equal(p.get("exclude_r18"), "1", "guests never see R18");
   assert.equal(spec.exact, true);
+});
+
+test("不看已浏览的探索返回后排除新足迹，保留原分页游标，普通列表不受影响", () => {
+  const { build, methods } = setup();
+  for (const unseen of [true, false]) {
+    const filters = { ...view().filters, unseen };
+    const remoteSpec = build(view({filters}), { ...env, history: ["a"] });
+    const remote = { key: remoteSpec.key, items: [card({id:"a"}), card({id:"b"})], offset: 48, dropped: 0 };
+    methods.remoteReset.call({ filters, remoteSpec, remote });
+    assert.deepEqual(remote.items.map(c => c.id), unseen ? ["b"] : ["a", "b"]);
+    assert.equal(remote.offset, 48);
+    assert.equal(remote.dropped, unseen ? 1 : 0);
+  }
 });
 
 test("legacy sorting links keep their server order in the new catalog", () => {
