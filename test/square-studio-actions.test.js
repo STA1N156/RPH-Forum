@@ -371,3 +371,48 @@ test("广场内标签库只通知当前标签与位置，浏览历史由外层�
   assert.equal(w.history.state, null);
   assert.deepEqual(w.visits, []);
 });
+
+test("审核员编辑本人的卡按作者身份读退稿和保存，管理员编辑其他卡仍用管理身份", async () => {
+  const { ref, computed, watch } = Vue;
+  const calls = [];
+  const env = {
+    ref, computed, watch, isAdmin: ref(true), isLoggedIn: ref(true),
+    currentUser: ref({ id: 7, is_moderator: 1 }), userToken: ref("local-user"),
+    viewerScope: ref("both"), location: { href: "local" }, showEditModal: ref(false),
+    showUploadModal: ref(false), isEditUploading: ref(false), cardPauseNotice: ref(""),
+    selectedCard: ref(null), refreshVisibilityLists() {}, API_BASE: "",
+    userAuthHeaders: () => ({ scope: "author" }), adminAuthHeaders: () => ({ scope: "admin" }),
+    fetchCardDetail: async (id, signal, asAuthor) => {
+      calls.push(["read", asAuthor]);
+      return { id, uploader_user_id: 7, name: "退回稿", card_version: "revision:2", creator_notes: "更新" };
+    },
+    cardSubmissionRequest: (card, headers) => ({ headers, body: card.card_version }),
+    fetch: async (url, { headers, body }) => {
+      calls.push(["save", headers.scope, body]);
+      return { ok: true, json: async () => [] };
+    },
+    showToast(message, kind) { assert.notEqual(kind, "error", message); },
+  };
+  const api = vm.runInNewContext([
+    part("isSelf", "ownerReviewCard"), part("canEditCard", "quotaFull"),
+    part("editFileReading", "tagsExpanded"),
+    "({ startEditCard, confirmEditCard, editingCard, editingAsAuthor, quotaToken, canEditCard })",
+  ].join("\n"), env);
+  const own = { id: "coast", uploader_user_id: 7, name: "公开版", card_version: "1", creator_notes: "" };
+  const other = { ...own, id: "bay", uploader_user_id: 8 };
+  await api.startEditCard(own);
+  assert.equal(api.editingCard.value.name, "退回稿");
+  assert.equal(api.quotaToken.value, "local-user");
+  await api.confirmEditCard();
+  await api.startEditCard(other);
+  assert.equal(api.quotaToken.value, "");
+  await api.confirmEditCard();
+  env.isAdmin.value = false;
+  assert.equal(api.canEditCard(other), false);
+  assert.equal(api.canEditCard(own), true);
+  await api.startEditCard(other);
+  assert.equal(env.showEditModal.value, false);
+  await api.startEditCard(own);
+  await api.confirmEditCard();
+  assert.deepEqual(calls, [["read", true], ["save", "author", "revision:2"], ["save", "admin", "1"], ["save", "author", "1"]]);
+});

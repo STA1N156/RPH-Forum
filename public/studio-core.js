@@ -463,8 +463,7 @@ const CardDetailBody = {
                         <span>下架于 {{ formatDate(selectedCard.moderated_at) }}</span>
                         <span v-if="selectedCard.revised_at">修改于 {{ formatDate(selectedCard.revised_at) }}</span>
                     </div>
-                    <p v-if="ownerReviewCard && currentUser.is_moderator">审核员账号无法编辑，请联系管理员协助修改。</p>
-                    <p v-else-if="ownerReviewCard">{{ selectedCard.moderation_state === 'revised' ? '作品正在等待复核，暂未公开。' : '请根据下架原因修改作品。保存修改后，审核员会复核新版本。' }}</p>
+                    <p v-if="ownerReviewCard">{{ selectedCard.moderation_state === 'revised' ? '作品正在等待复核，暂未公开。' : '请根据下架原因修改作品。保存修改后，审核员会复核新版本。' }}</p>
                 </template>
                 <p v-if="selectedCard.author_hidden">{{ ownerReviewCard ? '你已隐藏这张卡。' : '作者已隐藏这张卡。' }}{{ selectedCard.moderation_state ? '解除下架后也不会自动公开。' : '其他玩家看不到这张卡。' }}</p>
                 <button v-if="mobile && canModerate && !ownerReviewCard && selectedCard.moderation_state && !detailCover.failed"
@@ -475,7 +474,7 @@ const CardDetailBody = {
                 </button>
                 <div class="visibility-actions">
                     <template v-if="ownerReviewCard">
-                        <button v-if="(mobile || selectedCard.moderation_state) && !currentUser.is_moderator" type="button" @click="startEditCard(selectedCard)">修改作品</button>
+                        <button v-if="mobile || selectedCard.moderation_state" type="button" @click="startEditCard(selectedCard)">修改作品</button>
                         <button type="button" @click="openVisibility(selectedCard, selectedCard.author_hidden ? 'show' : 'hide')">{{ selectedCard.author_hidden ? '取消隐藏' : '隐藏作品' }}</button>
                     </template>
                     <template v-else-if="canModerate">
@@ -2624,9 +2623,9 @@ const app = createApp({
             return headers;
         };
 
-        const fetchCardDetail = async (id, signal) => {
+        const fetchCardDetail = async (id, signal, asAuthor = false) => {
             const resp = await fetch(API_BASE + '/api/cards/' + encodeURIComponent(id), {
-                headers: getCardRequestHeaders(), signal, cache: 'no-store'
+                headers: getCardRequestHeaders(asAuthor), signal, cache: 'no-store'
             });
             if (!resp.ok) throw Object.assign(new Error('完整内容请求失败'), { status: resp.status });
             return resp.json();
@@ -3056,12 +3055,13 @@ const app = createApp({
             const base = width ? sizedThumbnailUrl(thumbnail, width) : thumbnail;
             // 待审新版的封面：审核员和作者看新版。
             const url = newVersion ? base + '&revision=1' : base;
-            const scope = isAdmin.value ? 'admin' : currentUser.value.id;
+            const asAuthor = isSelf(card.uploader_user_id);
+            const scope = isAdmin.value && !asAuthor ? 'admin' : currentUser.value.id;
             return {
                 url, scope,
                 async read(signal) {
                     const response = await fetch(url, {
-                        headers: getCardRequestHeaders(), signal, mode: 'same-origin', redirect: 'error', cache: 'no-store'
+                        headers: getCardRequestHeaders(asAuthor), signal, mode: 'same-origin', redirect: 'error', cache: 'no-store'
                     });
                     if (!response.ok) throw new Error('读取封面失败');
                     const blob = await response.blob();
@@ -3843,9 +3843,12 @@ const app = createApp({
         const quotaError = ref(false);
         const pauseDate = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'medium' });
         const formatPauseEnd = ms => pauseDate.format(ms) + '（北京时间）';
+        // 兼任审核员或同时登录管理端时，本人的作品仍按作者身份读稿、计额、送审。
+        const canEditCard = card => !!card && (isSelf(card.uploader_user_id) || isAdmin.value);
+        const editingCard = ref(null);
+        const editingAsAuthor = computed(() => isSelf(editingCard.value?.uploader_user_id));
         const quotaToken = computed(() => {
-            // The upload form submits as the signed-in author, while an admin edits with the admin session.
-            const authorFormOpen = showEditModal.value ? !isAdmin.value : showUploadModal.value && uploadSection.value !== 'uitemplates';
+            const authorFormOpen = showEditModal.value ? editingAsAuthor.value : showUploadModal.value && uploadSection.value !== 'uitemplates';
             return authorFormOpen && isLoggedIn.value ? userToken.value : '';
         });
         const quotaFull = computed(() => !!quotaToken.value && submissionQuota.value && submissionQuota.value.used >= submissionQuota.value.limit);
@@ -4682,7 +4685,7 @@ const app = createApp({
                 const controller = new AbortController();
                 detailRequest = controller;
                 try {
-                    const fullCard = await fetchCardDetail(card.id, controller.signal);
+                    const fullCard = await fetchCardDetail(card.id, controller.signal, isSelf(card.uploader_user_id));
                     if (requestId !== previewOpenRequestId) return;
                     if (selectedCard.value?.id !== card.id) return;
                     if (!canBrowseR18.value && isR18Card(fullCard)) {
@@ -5453,9 +5456,12 @@ const app = createApp({
         };
 
         // ============== Edit Card ==============
-        const editingCard = ref(null);
         const isEditUploading = ref(false);
         watch([userToken, isAdmin], () => {
+            if (showEditModal.value) {
+                showEditModal.value = false;
+                editingCard.value = null;
+            }
             if (showUploadModal.value) closeUpload();
         }, { flush: 'sync' });
         watch(() => currentUser.value?.id, (id, previous) => {
@@ -5472,15 +5478,16 @@ const app = createApp({
         const editFileReading = ref(null);
         let editOpenRequestId = 0;
         const startEditCard = async (card) => {
-            if (!isAdmin.value && (currentUser.value?.is_moderator || !isCardOwnedByCurrentUser(card))) return;
+            if (!canEditCard(card)) return;
+            const asAuthor = isSelf(card.uploader_user_id);
             const requestId = ++editOpenRequestId;
-            if (!('creator_notes' in card) || !card.card_version) {
+            if ((asAuthor && isAdmin.value) || !('creator_notes' in card) || !card.card_version) {
                 const scope = viewerScope.value;
                 const url = location.href;
                 const stillEditing = () => requestId === editOpenRequestId && scope === viewerScope.value && url === location.href;
                 try {
-                    const fullCard = await fetchCardDetail(card.id);
-                    if (!stillEditing()) return;
+                    const fullCard = await fetchCardDetail(card.id, undefined, asAuthor);
+                    if (!stillEditing() || !canEditCard(fullCard) || asAuthor !== isSelf(fullCard.uploader_user_id)) return;
                     card = { ...card, pending_revision: null, ...fullCard };
                 } catch {
                     if (stillEditing()) showToast('读取作品原文失败，请重试', 'error');
@@ -5490,6 +5497,7 @@ const app = createApp({
             editFileReading.value = null;
             editingCard.value = {
                 id: card.id,
+                uploader_user_id: card.uploader_user_id,
                 card_version: card.card_version,
                 pending_revision: card.pending_revision,
                 name: card.name,
@@ -5553,11 +5561,11 @@ const app = createApp({
         };
 
         const confirmEditCard = async () => {
-            if (!editingCard.value || editFileReading.value || isEditUploading.value || cardPauseNotice.value) return;
+            if (!canEditCard(editingCard.value) || editFileReading.value || isEditUploading.value || cardPauseNotice.value) return;
             const token = quotaToken.value;
             isEditUploading.value = true;
             try {
-                const headers = isAdmin.value ? adminAuthHeaders() : userAuthHeaders();
+                const headers = editingAsAuthor.value ? userAuthHeaders() : adminAuthHeaders();
                 const resp = await fetch(API_BASE + '/api/cards/' + editingCard.value.id, {
                     method: 'PUT',
                     ...cardSubmissionRequest(editingCard.value, headers)
@@ -6348,7 +6356,7 @@ const app = createApp({
             // R18
             r18Confirmed, showR18Modal, isR18Card, showR18Disclaimer, confirmR18,
             // Edit Card
-            editingCard, showEditModal, isEditUploading, editFileReading, startEditCard, handleEditFileSelect, confirmEditCard,
+            editingCard, canEditCard, editingAsAuthor, showEditModal, isEditUploading, editFileReading, startEditCard, handleEditFileSelect, confirmEditCard,
             // Visit Tracking
             totalVisits,
             tagsExpanded, showTagLibrary, allTags, visibleTagLibrary, tagLibraryLoadSentinel, tagLibraryDisplayTotal, tagLibraryLoading,

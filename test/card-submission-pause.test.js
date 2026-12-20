@@ -290,7 +290,11 @@ test('visibility survives restart and a moderator can find but not review their 
     assert.equal(own.id, card.id);
     assert.equal(own.moderation_state, 'needs_changes');
     assert.equal(own.author_hidden, 1);
-    await request('PUT', hold, login.token, { action: 'restore', visibility_version: own.visibility_version }, 403);
+    const [changed] = await request('PUT', '/api/cards/' + card.id, login.token,
+        { description: '按下架原因补充说明', card_version: own.card_version });
+    assert.equal(changed.moderation_state, 'revised');
+    assert.equal(changed.author_hidden, 1);
+    await request('PUT', hold, login.token, { action: 'restore', visibility_version: changed.visibility_version }, 403);
     await request('GET', '/api/cards/' + card.id, null, undefined, 404);
 });
 

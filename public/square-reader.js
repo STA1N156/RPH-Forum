@@ -79,8 +79,8 @@ const readerByline = `<button class="rd-author" :disabled="!card.uploader_user_i
       <button v-if="(card.uploader_user_id||data?.uploader_user_id)&&!(user&&user.id===(card.uploader_user_id||data?.uploader_user_id))" class="rd-follow" :title="user?'关注作者':'本机关注'" :class="{chosen:following}" @click="$emit('follow',card.uploader_user_id||data?.uploader_user_id)">
         <ico :n="following?'Check':'Plus'"/>{{following?'已关注':'关注'}}
       </button>
-      <button v-if="(admin||(mine&&!user?.is_moderator))&&!card.sample" class="rd-edit" title="编辑作品或更新文件" aria-label="编辑作品" @click="$emit('studio','card',card.id,'edit')"><ico n="PenLine"/><span>编辑作品</span></button>
-      <button v-else-if="user?.is_moderator&&!card.sample" class="rd-edit" :title="mine?'管理自己的作品':'在工作台审核作品'" :aria-label="mine?'管理自己的作品':'在工作台审核作品'" @click="$emit('studio','card',card.id,'review')"><ico n="ShieldCheck"/><span>{{mine?'管理作品':'审核作品'}}</span></button>`;
+      <button v-if="(admin||mine)&&!card.sample" class="rd-edit" title="编辑作品或更新文件" aria-label="编辑作品" @click="$emit('studio','card',card.id,'edit')"><ico n="PenLine"/><span>编辑作品</span></button>
+      <button v-else-if="user?.is_moderator&&!card.sample" class="rd-edit" title="在工作台审核作品" aria-label="在工作台审核作品" @click="$emit('studio','card',card.id,'review')"><ico n="ShieldCheck"/><span>审核作品</span></button>`;
 const SquareReader = {
   components: { CardTransferProgress: globalThis.CardImport?.meter },
   props: [

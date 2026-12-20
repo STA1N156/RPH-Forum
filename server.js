@@ -5074,7 +5074,9 @@ app.get('/api/ui-templates/:id/download/file', optionalUserAuth, (req, res) => {
 });
 
 function buildPlaceholderSvg(name, seed, width, height, fontSize) {
-    const firstChar = Array.from(((name || '?').trim() || '?'))[0] || '?';
+    const initial = Array.from(String(name || '?').trim())[0] || '?';
+    const firstChar = initial.replace(/[\u0000-\u001f\ud800-\udfff\ufffe\uffff]/u, '?')
+        .replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;');
     const colors = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f97316', '#14b8a6', '#3b82f6', '#10b981'];
     const key = String(seed || name || '?');
     const colorIndex = Array.from(key).reduce((sum, char) => sum + char.charCodeAt(0), 0) % colors.length;
@@ -5224,29 +5226,36 @@ function createAttachmentDisposition(filename) {
     return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
-async function buildCardDownloadFile(card) {
-    const safeAvatarUrl = sanitizeAvatarUrl(card.avatar_url, card.id);
-    let pngBuffer = null;
-
-    if (!safeAvatarUrl) {
-        if (!sharp) {
-            throw new Error('sharp 不可用，无法生成下载卡图片');
-        }
-        const placeholder = buildPlaceholderSvg(card.name, card.id, 800, 1067, 320);
-        pngBuffer = await sharp(Buffer.from(placeholder)).png().toBuffer();
-    } else {
-        const asset = await resolveAvatarAsset(safeAvatarUrl);
-        const contentType = String(asset.contentType || '').toLowerCase();
-        if (contentType.includes('png') && asset.buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-            pngBuffer = asset.buffer;
-        } else if (sharp) {
-            pngBuffer = await sharp(asset.buffer).png().toBuffer();
-        } else {
-            throw new Error('sharp 不可用，无法转换下载卡图片');
-        }
+async function cardCoverPng(source, validatePng = false) {
+    const asset = await resolveAvatarAsset(source);
+    const isPng = String(asset.contentType || '').toLowerCase().includes('png')
+        && asset.buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
+    if (isPng) {
+        // 验证新版图片能解码，仍沿用原始 PNG 字节及水印。
+        if (validatePng && sharp) await sharp(asset.buffer).resize(1, 1).raw().toBuffer();
+        return asset.buffer;
     }
+    if (!sharp) throw new Error('sharp 不可用，无法转换下载卡图片');
+    return sharp(asset.buffer).png().toBuffer();
+}
 
-    return buildCardPng(pngBuffer, sanitizeCardDataForStorage(card.data).value);
+async function buildCardDownloadFile(card, revisionRequest = null) {
+    const source = sanitizeAvatarUrl(card.avatar_url, card.id);
+    const payload = sanitizeCardDataForStorage(card.data).value;
+    // 待审稿与队列缩略图保持一致。只尝试随卡图片，失败时仍导出本次送审的内容。
+    if (source && !revisionRequest) return buildCardPng(await cardCoverPng(source), payload);
+    if (source && source.startsWith('data:')) {
+        try {
+            return buildCardPng(await cardCoverPng(source, true), payload);
+        } catch (error) {
+            reportRequestFailure(revisionRequest, 'revision-download-invalid', error);
+        }
+    } else if (source) {
+        reportRequestFailure(revisionRequest, 'revision-download-external');
+    }
+    if (!sharp) throw new Error('sharp 不可用，无法生成下载卡图片');
+    const placeholder = buildPlaceholderSvg(card.name, card.id, 800, 1067, 320);
+    return buildCardPng(await sharp(Buffer.from(placeholder)).png().toBuffer(), payload);
 }
 
 const CARD_DOWNLOAD_CACHE_VERSION = 'card-download-v3';
@@ -6653,7 +6662,6 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(asy
         const username = actor.username;
         const userType = req.admin ? 'admin' : 'user';
         if (!req.admin && published.uploader_user_id !== userId) return res.status(403).json({ error: '无权编辑此卡片' });
-        if (!req.admin && isModeratorUser(actor)) return res.status(403).json({ error: '审核员不能编辑角色卡' });
         const authorId = req.user?.id ?? null;
         const pause = cardSubmissionPause(authorId);
         if (pause) return res.status(429).json(pause);
@@ -7194,7 +7202,8 @@ async function sendCardDownloadFile(req, res) {
         }
         // 审核员下载到的是待审新版，审核台脚本分析的就是新版；作者下载自己的作品也拿到最新那份。
         const revision = visibleRevision(req, card);
-        if (revision?.data) {
+        if (revision) {
+            res.set('Cache-Control', 'private, no-store');
             card.name = revision.name || card.name;
             card.avatar_url = revision.avatar_url;
             card.data = revision.data;
@@ -7205,13 +7214,18 @@ async function sendCardDownloadFile(req, res) {
             card.data = null;
         }
 
+        if (revision && (!card.data || typeof card.data !== 'object' || Array.isArray(card.data))) {
+            reportRequestFailure(req, 'revision-data-invalid');
+            return res.status(422).json({ error: '新版角色卡数据不完整，请重新上传文件' });
+        }
         if (reviewData) {
             res.set('Cache-Control', 'private, no-store');
             const payload = sanitizeCardDataForStorage(card.data).value;
             if (!payload) return res.status(422).json({ error: '缺少角色卡数据' });
             return res.json(payload);
         }
-        const fileBuffer = await getCardDownloadFile(card);
+        // 送审稿不写入公开版的文件、内存和并发请求缓存。
+        const fileBuffer = revision ? await buildCardDownloadFile(card, req) : await getCardDownloadFile(card);
         const fileName = sanitizeDownloadFilename(card.name);
         res.set('Content-Type', 'image/png');
         res.set('Cache-Control', 'private, no-store');
@@ -8162,6 +8176,9 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
              WHERE cc.id = ?`
         ).get(id);
         if (!card) return res.status(404).json({ error: '卡片不存在' });
+        if (req.user && card.uploader_user_id === req.user.id) {
+            return res.status(403).json({ error: '自己的卡片请交给其他审核员处理' });
+        }
         const visibility = cardVisibility(id);
         if (visibility.moderation_state) {
             return res.status(409).json({ error: '此卡已暂时下架，请在下架列表中复核' });

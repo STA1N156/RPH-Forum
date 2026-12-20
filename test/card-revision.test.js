@@ -15,7 +15,7 @@ const { readCardPng } = require('../public/card-file');
 
 const cover = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==';
 
-async function startForum(t) {
+async function startForum(t, { authorModerator = false } = {}) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'forum-revision-'));
     const host = '127.0.0.1';
     const probe = net.createServer().listen(0, host);
@@ -62,7 +62,7 @@ async function startForum(t) {
         const { token } = await request('POST', '/api/user/login', null, { username, password });
         return { id, headers: { Authorization: 'Bearer ' + token } };
     }
-    const author = await account('writer', '100000011@qq.com');
+    const author = await account('writer', '100000011@qq.com', authorModerator);
     const player = await account('reader', '100000012@qq.com');
     const reviewer = await account('reviewer', '100000013@qq.com', true);
     const data = { name: '远岸', description: '海边的灯塔', first_mes: '第一版开场', extensions: { rp_hub_watermark: 'rp-hub' } };
@@ -281,4 +281,71 @@ test('待审封面仅处理内嵌图片，坏图与外链回退不影响进程�
     assert.ok(failures.some(line => line.includes('cardId=coast reason=revision-image-invalid')));
     assert.ok(failures.some(line => line.includes('cardId=coast reason=revision-image-external')));
     assert.doesNotMatch(failures.join('\n'), /example\.invalid|base64|新版本|新版远岸|\?revision|\?w=/);
+});
+
+test('作者同时是审核员且管理端已登录，能改自己的卡，不能自审或改他人的卡', async t => {
+    const { request, author, player, reviewer, card, adminLogin, stored, revisionRow } =
+        await startForum(t, { authorModerator: true });
+    const admin = await adminLogin();
+    const both = { headers: { ...admin.headers, ...author.headers } };
+    const review = '/api/admin/cards/coast/review';
+    const [own] = await request('GET', '/api/cards?mine=1&owned=1', both);
+    assert.equal(own.id, 'coast');
+    await request('PUT', card, reviewer, { name: '其他审核员的改动' }, 403);
+    const [first] = await request('PUT', card, both, { name: '远岸新版', card_version: own.card_version });
+    assert.equal(first.pending_revision.status, 'pending');
+    assert.equal(stored().name, '远岸');
+    await request('PUT', review, both, { status: 'approved', card_version: first.card_version }, 403);
+    await request('PUT', card, admin, { name: '管理端不能覆盖送审稿', card_version: first.card_version }, 409);
+    await request('PUT', review, reviewer, { status: 'rejected', reason: '请把开场改得更清楚一些。', card_version: first.card_version });
+    const returned = await request('GET', card, both);
+    assert.equal(returned.name, '远岸新版');
+    assert.equal(returned.pending_revision.status, 'rejected');
+    const [next] = await request('PUT', card, author, {
+        card_version: returned.card_version, reupload_replace: true,
+        data: { name: '远岸新版', first_mes: '从灯塔出发', extensions: { rp_hub_watermark: 'rp-hub' } }
+    });
+    assert.equal(next.pending_revision.file_changed, true);
+    const [final] = await request('PUT', card, both, { creator_notes: '新版说明', card_version: next.card_version });
+    await request('PUT', card, both, { name: '过期修改', card_version: next.card_version }, 409);
+    assert.equal((await request('GET', card, player)).name, '远岸');
+    assert.equal(revisionRow().author_id, author.id);
+    assert.equal(revisionRow().creator_notes, '新版说明');
+    await request('PUT', review, reviewer, { status: 'approved', card_version: final.card_version });
+    assert.equal(stored().name, '远岸新版');
+    assert.equal(revisionRow(), undefined);
+});
+
+test('新版封面异常时仍可下载和导入同一份送审稿，公开版不受影响', async t => {
+    const { request, author, player, reviewer, card, credits, stored, logs } = await startForum(t);
+    const endpoint = card + '/download/file';
+    const original = await request('GET', endpoint, player);
+    const quota = credits(reviewer);
+    const downloads = stored().downloads_count;
+    let card_version;
+    for (const avatar_url of ['data:image/png;base64,AAAA', 'data:image/png;base64,iVBORw0KGgo=',
+        'https://example.invalid/cover.png', cover]) {
+        const [draft] = await request('PUT', card, author, { name: '&远岸', avatar_url, card_version });
+        card_version = draft.card_version;
+        const expected = await request('GET', endpoint + '?format=review-json', reviewer);
+        assert.equal(expected.name, '&远岸');
+        const receipt = await request('POST', card + '/download', reviewer, { delivery: 'browser' });
+        assert.equal(receipt.download_counted, false);
+        const file = await request('GET', receipt.download_url, null, undefined, 200, true);
+        assert.equal(file.headers.get('cache-control'), 'private, no-store');
+        assert.match(file.headers.get('content-type'), /^image\/png/);
+        const png = Buffer.from(await file.arrayBuffer());
+        assert.deepEqual(readCardPng(png), expected);
+        assert.equal(png.readUInt32BE(16), avatar_url === cover ? 1 : 800);
+        const imported = await request('POST', card + '/download', reviewer, { delivery: 'import', inline: true });
+        assert.deepEqual(readCardPng(imported), expected);
+        assert.deepEqual(readCardPng(await request('GET', endpoint, author)), expected);
+        assert.deepEqual(await request('GET', endpoint, player), original);
+    }
+    assert.equal(credits(reviewer), quota);
+    assert.equal(stored().downloads_count, downloads);
+    assert.equal(stored().avatar_url, cover);
+    assert.match(logs(), /cardId=coast reason=revision-download-external/);
+    assert.match(logs(), /cardId=coast reason=revision-download-invalid/);
+    assert.doesNotMatch(logs(), /example\.invalid|base64|ticket=/);
 });
