@@ -17,7 +17,8 @@ try {
 } catch (err) {
     console.warn('[Server] sharp unavailable, image compression disabled:', err.message);
 }
-const diagnostics = require('./forum-diagnostics').startDiagnostics();
+const { startDiagnostics, guardAsync, reportRequestFailure } = require('./forum-diagnostics');
+const diagnostics = startDiagnostics();
 diagnostics.phase('open-database');
 const { db, DB_PATH, initDatabase, cleanupLoginAttempts, cleanupOldLogs } = require('./database');
 const { PNG_SIGNATURE, buildCardPng } = require('./card-png');
@@ -348,7 +349,7 @@ app.use((req, res, next) => {
 // Authorize new submissions before accepting either a JSON card or a PNG form.
 const readJsonBody = express.json({ limit: '50mb' });
 const readFormBody = express.urlencoded({ extended: true, limit: '50mb' });
-app.post('/api/cards', requireUserOrAdmin, requireCardSubmissionAccess, readJsonBody, readFormBody, readCardSubmission, createCharacterCard);
+app.post('/api/cards', requireUserOrAdmin, requireCardSubmissionAccess, readJsonBody, readFormBody, readCardSubmission, guardAsync(createCharacterCard));
 app.use(readJsonBody, readFormBody);
 
 const htmlAssetCache = new Map();
@@ -539,7 +540,14 @@ app.use((req, res, next) => {
     return publicStaticMiddleware(req, res, next);
 });
 
+// 在实际入口核对运行中的服务端版本，不依赖托管平台的部署状态。
+const serverBuild = crypto.createHash('sha256')
+    .update(fs.readFileSync(__filename))
+    .update(fs.readFileSync(require.resolve('./forum-diagnostics')))
+    .digest('hex').slice(0, 16);
 app.get('/health', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('X-RPH-Build', serverBuild);
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
@@ -2319,7 +2327,7 @@ app.post('/api/auth/logout', (req, res) => {
 });
 
 // ============== User Registration & Login ==============
-app.post('/api/email/send-code', async (req, res) => {
+app.post('/api/email/send-code', guardAsync(async (req, res) => {
     try {
         cleanupEmailCodes();
         const purpose = String(req.body.purpose || '').trim();
@@ -2388,9 +2396,9 @@ app.post('/api/email/send-code', async (req, res) => {
         console.error('Send email code error:', err);
         res.status(err.statusCode || 500).json({ error: err.message || '发送验证码失败' });
     }
-});
+}));
 
-app.post('/api/user/register', async (req, res) => {
+app.post('/api/user/register', guardAsync(async (req, res) => {
     try {
         const { username, password, emailCode } = req.body;
         const emailCheck = validateQqEmail(req.body.email);
@@ -2434,9 +2442,9 @@ app.post('/api/user/register', async (req, res) => {
         console.error('Register error:', err);
         res.status(500).json({ error: '注册失败' });
     }
-});
+}));
 
-app.post('/api/user/login', async (req, res) => {
+app.post('/api/user/login', guardAsync(async (req, res) => {
     const { username, password } = req.body;
     if (!username || !password) {
         return res.status(400).json({ error: '请输入用户名或邮箱和密码' });
@@ -2474,7 +2482,7 @@ app.post('/api/user/login', async (req, res) => {
         token, 
         user: buildUserResponse(user)
     });
-});
+}));
 
 app.get('/api/user/me', authenticateUserAllowUnbound, (req, res) => {
     setCardAssetCookie(res, getBearerToken(req));
@@ -2488,7 +2496,7 @@ app.get('/api/user/me', authenticateUserAllowUnbound, (req, res) => {
 });
 
 // Only the signed-in user's own counts. The plaza needs neither full drafts nor a page of 100 works.
-app.get('/api/user/work-summary', authenticateUserAllowUnbound, async (req, res, next) => {
+app.get('/api/user/work-summary', authenticateUserAllowUnbound, guardAsync(async (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     try {
         const id = req.user.id;
@@ -2507,7 +2515,7 @@ app.get('/api/user/work-summary', authenticateUserAllowUnbound, async (req, res,
             WHERE cc.uploader_user_id = ?`, [id, id]);
         res.json({ id, ...counts });
     } catch (err) { next(err); }
-});
+}));
 
 const authorQuestions = [
     {
@@ -2760,7 +2768,7 @@ app.post('/api/user/forgot-password/verify', (req, res) => {
     }
 });
 
-app.post('/api/user/forgot-password/reset', async (req, res) => {
+app.post('/api/user/forgot-password/reset', guardAsync(async (req, res) => {
     try {
         const emailCheck = validateQqEmail(req.body.email);
         const email = emailCheck.email;
@@ -2787,7 +2795,7 @@ app.post('/api/user/forgot-password/reset', async (req, res) => {
         console.error('Forgot password reset error:', err);
         res.status(500).json({ error: '重置密码失败' });
     }
-});
+}));
 
 app.get('/api/user/newapi/reward', authenticateUser, (req, res) => {
     try {
@@ -2798,7 +2806,7 @@ app.get('/api/user/newapi/reward', authenticateUser, (req, res) => {
     }
 });
 
-app.put('/api/user/newapi/bind', authenticateUser, async (req, res) => {
+app.put('/api/user/newapi/bind', authenticateUser, guardAsync(async (req, res) => {
     try {
         const rawId = String(req.body.newapi_user_id || '').trim();
         if (!/^\d{1,18}$/.test(rawId)) {
@@ -2837,7 +2845,7 @@ app.put('/api/user/newapi/bind', authenticateUser, async (req, res) => {
         console.error('Bind New API user error:', err);
         res.status(500).json({ error: '绑定 STA1N API 用户 ID 失败' });
     }
-});
+}));
 
 app.delete('/api/user/newapi/bind', authenticateUser, (req, res) => {
     try {
@@ -2870,7 +2878,7 @@ const TIP_MIN_COOKIES = 10;
 const TIP_MAX_COOKIES = 10000;
 const TIPS_PER_10_MINUTES = 20;
 const TIP_MESSAGE_MAX_CHARS = 10;
-app.post('/api/authors/:id/tip', authenticateUser, async (req, res) => {
+app.post('/api/authors/:id/tip', authenticateUser, guardAsync(async (req, res) => {
     let tipId = null;
     try {
         const authorId = parseAuthorId(req.params.id);
@@ -2926,7 +2934,7 @@ app.post('/api/authors/:id/tip', authenticateUser, async (req, res) => {
         if (!err.statusCode) console.error('Tip author error:', err);
         res.status(err.statusCode || 502).json({ error: err.message || '打赏失败' });
     }
-});
+}));
 
 app.get('/api/user/tips', authenticateUser, (req, res) => {
     try {
@@ -2944,7 +2952,7 @@ app.get('/api/user/tips', authenticateUser, (req, res) => {
     }
 });
 
-app.post('/api/user/newapi/redeem', authenticateUser, async (req, res) => {
+app.post('/api/user/newapi/redeem', authenticateUser, guardAsync(async (req, res) => {
     let reservation = null;
     try {
         const requestedCookies = parseCookieAmount(req.body.cookies);
@@ -3041,7 +3049,7 @@ app.post('/api/user/newapi/redeem', authenticateUser, async (req, res) => {
         console.error('New API redeem error:', err);
         res.status(reservation ? 502 : 400).json({ error: err.message || '提现失败' });
     }
-});
+}));
 
 // ============== Card Routes (Public) ==============
 function generateId() {
@@ -3785,7 +3793,7 @@ app.post('/api/user/favorites/:id/seen', authenticateUser, (req, res) => {
     res.set('Cache-Control', 'private, no-store').json({ favorite });
 });
 
-app.get('/api/authors/search', optionalUserAuth, async (req, res, next) => {
+app.get('/api/authors/search', optionalUserAuth, guardAsync(async (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     const term = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     if (!term || term.length > 80) return res.json([]);
@@ -3803,7 +3811,7 @@ app.get('/api/authors/search', optionalUserAuth, async (req, res, next) => {
                 length(u.username), u.id LIMIT 12`, [term, term, term]);
         res.json(authors);
     } catch (err) { next(err); }
-});
+}));
 
 app.get('/api/authors/:id', optionalUserAuth, (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -3962,7 +3970,7 @@ function publicCardRanking(query) {
         && query.zone !== 'unreviewed' && ['hot', 'favorites', 'daily', 'weekly', 'monthly'].includes(query.sort);
 }
 
-app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
+app.get('/api/cards/counts', optionalUserAuth, guardAsync(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {
         let reviewedWhere = "review_status = 'approved'";
@@ -4016,9 +4024,9 @@ app.get('/api/cards/counts', optionalUserAuth, async (req, res) => {
         console.error('Fetch card counts error:', err);
         res.status(500).json({ error: '获取卡片数量失败' });
     }
-});
+}));
 
-app.get('/api/cards/tags', optionalUserAuth, async function listCardTags(req, res) {
+app.get('/api/cards/tags', optionalUserAuth, guardAsync(async function listCardTags(req, res) {
     const visibilityAtStart = visibilityRevision;
     try {
         const zone = req.query.zone === 'unreviewed' ? 'unreviewed' : 'reviewed';
@@ -4075,7 +4083,7 @@ app.get('/api/cards/tags', optionalUserAuth, async function listCardTags(req, re
         console.error('Fetch card tags error:', err);
         res.status(500).json({ error: '获取标签失败' });
     }
-});
+}));
 
 // Each receipt accepts impressions only for cards issued on that page.
 const recommendationReceipts = new Map();
@@ -4142,7 +4150,7 @@ function sendReviewCount(res, row) {
     return res.json([]);
 }
 
-app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
+app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req, res) {
     const visibilityAtStart = visibilityRevision;
     try {
         const sortMode = req.query.sort || 'latest';
@@ -4451,10 +4459,10 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
         console.error('Fetch cards error:', err);
         res.status(500).json({ error: '获取卡片失败' });
     }
-});
+}));
 
 // ============== UI Template Routes ==============
-app.get('/api/ui-templates', optionalUserAuth, async (req, res) => {
+app.get('/api/ui-templates', optionalUserAuth, guardAsync(async (req, res) => {
     try {
         const sortMode = req.query.sort || 'latest';
         const searchQuery = String(req.query.q || '').trim().toLowerCase().slice(0, 100);
@@ -4571,7 +4579,7 @@ app.get('/api/ui-templates', optionalUserAuth, async (req, res) => {
         console.error('Fetch UI templates error:', err);
         res.status(500).json({ error: '获取 UI 模板失败' });
     }
-});
+}));
 
 app.post('/api/ui-templates', requireUserOrAdmin, (req, res) => {
     try {
@@ -5342,13 +5350,13 @@ function clearCardImageCaches(cardId) {
     clearCardCacheFiles(PREVIEW_IMAGE_CACHE_DIR, cardId, 'preview-image');
 }
 
-app.get('/api/cards/:id/avatar', optionalUserAuth, requireVisibleCardAsset, async (req, res) => {
+app.get('/api/cards/:id/avatar', optionalUserAuth, requireVisibleCardAsset, guardAsync(async (req, res) => {
     markPerf(req, 'avatar-redirect-start', { cardId: req.params.id });
     const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
     const target = `/api/cards/${encodeURIComponent(req.params.id)}/thumbnail${query}`;
     markPerf(req, 'avatar-redirect', { target });
     res.redirect(302, target);
-});
+}));
 
 // Thumbnail endpoint - compressed preview for card listing and detail cover.
 const thumbnailCache = new Map();
@@ -5576,10 +5584,11 @@ async function sendRevisionThumbnail(req, res, cardId, revision, width) {
         try {
             const asset = parseDataUrlAsset(source);
             thumbnail = await sharp(asset.buffer).resize(width, null).webp({ quality: 80 }).toBuffer();
-        } catch {
-            // 损坏的图片只影响这一张封面，不能落入公开版的缓存和回退流程。
-            markPerf(req, 'revision-thumbnail-invalid');
+        } catch (error) {
+            reportRequestFailure(req, 'revision-image-invalid', error);
         }
+    } else if (source && !source.startsWith('data:')) {
+        reportRequestFailure(req, 'revision-image-external');
     }
     if (thumbnail) {
         res.set('Content-Type', 'image/webp');
@@ -5590,7 +5599,7 @@ async function sendRevisionThumbnail(req, res, cardId, revision, width) {
     return sendCardMedia(req, res, Buffer.from(svg));
 }
 
-app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, async (req, res) => {
+app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, guardAsync(async (req, res) => {
     try {
         const cardId = req.params.id;
         const requestedWidth = Number(req.query.w);
@@ -5715,7 +5724,7 @@ app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, a
                 if (key.startsWith(cacheKeyPrefix)) thumbnailBuildPromises.delete(key);
             }
         }
-        console.error('Thumbnail generation error:', err);
+        reportRequestFailure(req, 'thumbnail', err);
         try {
             const row = db.prepare('SELECT avatar_url, name FROM character_cards WHERE id = ?').get(req.params.id);
             if (row) {
@@ -5731,9 +5740,9 @@ app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, a
         } catch {}
         res.status(500).end();
     }
-});
+}));
 
-app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsset, async (req, res) => {
+app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsset, guardAsync(async (req, res) => {
     try {
         const cardId = req.params.id;
         markPerf(req, 'preview-image-start', { cardId });
@@ -5833,7 +5842,7 @@ app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsse
                 if (key.startsWith(cacheKeyPrefix)) previewImageBuildPromises.delete(key);
             }
         }
-        console.error('Preview image generation error:', err);
+        reportRequestFailure(req, 'preview-image', err);
         try {
             const row = db.prepare('SELECT name FROM character_cards WHERE id = ?').get(req.params.id);
             if (!row) return res.status(404).end();
@@ -5846,11 +5855,11 @@ app.get('/api/cards/:id/preview-image', optionalUserAuth, requireVisibleCardAsse
             res.set('Content-Type', 'image/webp');
             return sendCardMedia(req, res, placeholder);
         } catch (fallbackError) {
-            console.error('Preview image placeholder fallback error:', fallbackError);
+            reportRequestFailure(req, 'preview-placeholder', fallbackError);
             res.status(500).end();
         }
     }
-});
+}));
 
 app.get('/api/cards/:id/approval-notes', authenticateUser, (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -5870,7 +5879,7 @@ app.get('/api/cards/:id/approval-notes', authenticateUser, (req, res) => {
     }
 });
 
-app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, async (req, res) => {
+app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, guardAsync(async (req, res) => {
     try {
         markPerf(req, 'card-detail-start', { id: req.params.id });
         const readCard = () => db.prepare(
@@ -5935,7 +5944,7 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, async (req, res)
         console.error('Fetch card detail error:', err);
         res.status(500).json({ error: '获取卡片详情失败' });
     }
-});
+}));
 
 const WEEKLY_CARD_LIMIT = 3;
 function submissionWeekStart(now) {
@@ -6038,7 +6047,7 @@ function reviewDayStart(now) {
 
 // Reviewers only need the affected card and the stage of the timeout.
 // Never return the underlying operation log, account, IP or card payload.
-app.get('/api/moderation/preview-timeouts', requireModeration, async (req, res, next) => {
+app.get('/api/moderation/preview-timeouts', requireModeration, guardAsync(async (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     const offset = req.query.offset ?? '0';
     if (typeof offset !== 'string' || !/^\d{1,9}$/.test(offset)) {
@@ -6060,9 +6069,9 @@ app.get('/api/moderation/preview-timeouts', requireModeration, async (req, res, 
         const { total } = await sqliteReadPool.get(`SELECT COUNT(*) AS total FROM operation_logs l WHERE ${where}`, [since]);
         res.json({ total, rows });
     } catch (err) { next(err); }
-});
+}));
 
-app.get('/api/moderation/card-rejections', requireModeration, async (req, res, next) => {
+app.get('/api/moderation/card-rejections', requireModeration, guardAsync(async (req, res, next) => {
     const day = req.query.day ?? 'today';
     if (!['summary', 'today', 'previous'].includes(day)) return res.status(400).json({ error: '审核日期无效' });
     res.set('Cache-Control', 'private, no-store');
@@ -6085,7 +6094,7 @@ app.get('/api/moderation/card-rejections', requireModeration, async (req, res, n
             `SELECT COUNT(*) AS n FROM operation_logs l WHERE ${where}`, bounds(todayStart))).n;
         res.json({ rows, todayCount, todayStart, start, resetInMs: Math.max(0, todayStart + dayMs - Date.now()) });
     } catch (err) { next(err); }
-});
+}));
 
 // These two restrictions can coexist. Only deleting the last one makes the card
 // eligible for public queries again. Neither action is a new publication.
@@ -6237,43 +6246,47 @@ app.put('/api/moderation/submission-requests/:id', requireModeration, (req, res)
 const readPngFormBody = express.raw({ type: 'multipart/form-data', limit: '50mb' });
 function readCardSubmission(req, res, next) {
     if (!req.is('multipart/form-data')) return next();
-    readPngFormBody(req, res, async err => {
+    readPngFormBody(req, res, err => {
         if (err) {
             if (err.type === 'entity.too.large') return res.status(413).json({ error: '提交内容超过 50 MiB 限制' });
             return next(err);
         }
-        let form;
-        try {
-            form = await new Response(req.body, { headers: { 'Content-Type': req.get('Content-Type') } }).formData();
-            req.body = undefined; // Release the raw request before decoding a large card.
-        } catch {
-            return res.status(400).json({ error: '无法读取 PNG 上传表单' });
-        }
-        const file = form.get('card_png');
-        if (!(file instanceof Blob) || form.getAll('card_png').length !== 1) {
-            return res.status(400).json({ error: '请选择一个角色卡 PNG 文件' });
-        }
-        if (req.method === 'POST' && file.size > MAX_UPLOAD_SIZE_BYTES) {
-            return res.status(413).json({ error: '文件大小超过 30 MiB 限制' });
-        }
-        let metadata;
-        try {
-            metadata = JSON.parse(form.get('metadata'));
-        } catch { /* Report malformed and missing metadata together below. */ }
-        if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || 'data' in metadata) {
-            return res.status(400).json({ error: 'PNG 上传表单中的作品信息无效' });
-        }
-        try {
-            const source = Buffer.from(await file.arrayBuffer());
-            const data = readCardPng(source);
-            if (!data || typeof data !== 'object') throw new Error('PNG 中没有有效角色卡数据');
-            req.body = { ...metadata, data, avatar_url: metadata.avatar_url ?? ('data:image/png;base64,' + source.toString('base64')) };
-        } catch (error) {
-            return res.status(400).json({ error: error.message });
-        }
-        next();
+        return parseCardForm(req, res, next);
     });
 }
+
+const parseCardForm = guardAsync(async (req, res, next) => {
+    let form;
+    try {
+        form = await new Response(req.body, { headers: { 'Content-Type': req.get('Content-Type') } }).formData();
+        req.body = undefined; // Release the raw request before decoding a large card.
+    } catch {
+        return res.status(400).json({ error: '无法读取 PNG 上传表单' });
+    }
+    const file = form.get('card_png');
+    if (!(file instanceof Blob) || form.getAll('card_png').length !== 1) {
+        return res.status(400).json({ error: '请选择一个角色卡 PNG 文件' });
+    }
+    if (req.method === 'POST' && file.size > MAX_UPLOAD_SIZE_BYTES) {
+        return res.status(413).json({ error: '文件大小超过 30 MiB 限制' });
+    }
+    let metadata;
+    try {
+        metadata = JSON.parse(form.get('metadata'));
+    } catch { /* Report malformed and missing metadata together below. */ }
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || 'data' in metadata) {
+        return res.status(400).json({ error: 'PNG 上传表单中的作品信息无效' });
+    }
+    try {
+        const source = Buffer.from(await file.arrayBuffer());
+        const data = readCardPng(source);
+        if (!data || typeof data !== 'object') throw new Error('PNG 中没有有效角色卡数据');
+        req.body = { ...metadata, data, avatar_url: metadata.avatar_url ?? ('data:image/png;base64,' + source.toString('base64')) };
+    } catch (error) {
+        return res.status(400).json({ error: error.message });
+    }
+    next();
+});
 
 function requireCardSubmissionAccess(req, res, next) {
     if (req.admin) return next();
@@ -6558,7 +6571,7 @@ function overlayRevision(card, revision) {
     return card;
 }
 
-async function stageCardRevision(req, res, staged) {
+function stageCardRevision(req, res, staged) {
     const { published, pendingVersion } = staged;
     // Compare with the file players have, carrying the same listing fields.
     let publishedFileHash = published.data_hash;
@@ -6630,7 +6643,7 @@ async function stageCardRevision(req, res, staged) {
     res.json([sanitizeCharacterCardForClient(updated, { viewer: { admin: req.admin, user: req.user } })]);
 }
 
-app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, res) => {
+app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(async (req, res) => {
     try {
         const published = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(req.params.id);
         if (!published) return res.status(404).json({ error: '卡片不存在' });
@@ -6864,7 +6877,7 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, async (req, re
         console.error('Update card error:', err);
         res.status(500).json({ error: '更新卡片失败' });
     }
-});
+}));
 
 // ============== Card Featured Toggle (Admin Only) ==============
 app.put('/api/cards/:id/feature', authenticateAdmin, (req, res) => {
@@ -7161,9 +7174,9 @@ app.post('/api/cards/:id/download', requireUserOrAdmin, requireVisibleCard, (req
         console.error('Download count error:', err);
         res.status(500).json({ error: '更新下载次数失败' });
     }
-}, requireVisibleCardAsset, sendCardDownloadFile);
+}, requireVisibleCardAsset, guardAsync(sendCardDownloadFile));
 
-app.get('/api/cards/:id/download/file', authenticateCardFile, requireVisibleCardAsset, sendCardDownloadFile);
+app.get('/api/cards/:id/download/file', authenticateCardFile, requireVisibleCardAsset, guardAsync(sendCardDownloadFile));
 
 async function sendCardDownloadFile(req, res) {
     try {
@@ -7204,7 +7217,7 @@ async function sendCardDownloadFile(req, res) {
         res.set('Cache-Control', 'private, no-store');
         sendCardMedia(req, res, fileBuffer, fileName);
     } catch (err) {
-        console.error('Download file error:', err);
+        reportRequestFailure(req, 'download-file', err);
         res.status(500).json({ error: '生成下载文件失败' });
     }
 }
@@ -7419,7 +7432,7 @@ async function getVisibleComments(req, options) {
     };
 }
 
-app.get('/api/cards/:cardId/comments', optionalUserAuth, requireVisibleCard, async (req, res) => {
+app.get('/api/cards/:cardId/comments', optionalUserAuth, requireVisibleCard, guardAsync(async (req, res) => {
     try {
         const cardId = req.params.cardId;
         const userId = req.user ? req.user.id : null;
@@ -7440,7 +7453,7 @@ app.get('/api/cards/:cardId/comments', optionalUserAuth, requireVisibleCard, asy
         console.error('Fetch comments error:', err);
         res.status(500).json({ error: '获取评论失败' });
     }
-});
+}));
 
 app.post('/api/cards/:cardId/comments', authenticateUser, (req, res) => {
     try {
@@ -7580,7 +7593,7 @@ app.post('/api/cards/:cardId/comments', authenticateUser, (req, res) => {
     }
 });
 
-app.get('/api/ui-templates/:templateId/comments', optionalUserAuth, async (req, res) => {
+app.get('/api/ui-templates/:templateId/comments', optionalUserAuth, guardAsync(async (req, res) => {
     try {
         const templateId = req.params.templateId;
         const userId = req.user ? req.user.id : null;
@@ -7609,7 +7622,7 @@ app.get('/api/ui-templates/:templateId/comments', optionalUserAuth, async (req, 
         console.error('Fetch UI template comments error:', err);
         res.status(500).json({ error: '获取评论失败' });
     }
-});
+}));
 
 app.post('/api/ui-templates/:templateId/comments', authenticateUser, (req, res) => {
     try {
@@ -8713,7 +8726,7 @@ app.get('/api/admin/newapi-redemptions', authenticateAdmin, (req, res) => {
 // Only cards suitable for a public, pre-audience landing page can appear here.
 const SHOWCASE_ELIGIBLE = `cc.review_status = 'approved' AND ${NON_R18_CARD}`;
 
-app.get('/api/discovery/covers', async function listCovers(req, res, next) {
+app.get('/api/discovery/covers', guardAsync(async function listCovers(req, res, next) {
     const visibilityAtStart = visibilityRevision;
     try {
         const discovery = readDiscoveryFilter(req.query);
@@ -8741,7 +8754,7 @@ app.get('/api/discovery/covers', async function listCovers(req, res, next) {
         }
         return sendCardListCache(req, res, setCardListCache(revision === cardListCacheRevision ? key : null, groups, rows.length));
     } catch (err) { next(err); }
-});
+}));
 
 app.put('/api/admin/showcase', authenticateAdmin, (req, res) => {
     const { pins, title, url, start, end } = req.body;
@@ -8772,7 +8785,7 @@ app.put('/api/admin/showcase', authenticateAdmin, (req, res) => {
     res.json({ success: true });
 });
 
-app.get('/api/showcase', optionalUserAuth, async function showcase(req, res, next) {
+app.get('/api/showcase', optionalUserAuth, guardAsync(async function showcase(req, res, next) {
     const visibilityAtStart = visibilityRevision;
     try {
         const config = JSON.parse(getSettingValue('plaza_showcase') || '{}');
@@ -8812,7 +8825,7 @@ app.get('/api/showcase', optionalUserAuth, async function showcase(req, res, nex
         const cards = rows.map(row => ({ ...row, is_r18: Boolean(row.is_r18), source: pins.includes(row.id) ? 'manual' : 'weekly' }));
         return sendCardListCache(req, res, setCardListCache(key, { cards, activity }, cards.length));
     } catch (err) { next(err); }
-});
+}));
 
 // 投稿须知独立存储。允许审核员维护正文，但公告及其他站点设置仍只由管理员修改。
 const UPLOAD_RULES_KEY = 'author_upload_rules';
@@ -9385,7 +9398,7 @@ app.post('/api/cards/:id/view', optionalUserAuth, requireVisibleCard, (req, res)
     }
 });
 
-app.get('/api/stats/visits', async (req, res) => {
+app.get('/api/stats/visits', guardAsync(async (req, res) => {
     try {
         markPerf(req, 'visits-start');
         const { count: total } = await sqliteReadPool.get('SELECT COUNT(*) as count FROM page_views');
@@ -9395,7 +9408,7 @@ app.get('/api/stats/visits', async (req, res) => {
     } catch (err) {
         res.status(500).json({ error: '获取访问量失败' });
     }
-});
+}));
 
 function getForumDbPath() {
     return path.join(SERVER_DATA_DIR, 'forum.db');
@@ -9502,7 +9515,7 @@ function streamAdminBackupSnapshot(req, res, snapshot, cleanup) {
 }
 
 // ============== Data Export/Import (SQLite DB File) ==============
-app.post('/api/admin/export-token', authenticateAdmin, async (req, res) => {
+app.post('/api/admin/export-token', authenticateAdmin, guardAsync(async (req, res) => {
     try {
         const snapshot = await createAdminBackupSnapshot();
         const token = crypto.randomBytes(32).toString('hex');
@@ -9533,7 +9546,7 @@ app.post('/api/admin/export-token', authenticateAdmin, async (req, res) => {
         console.error('Export prepare error:', err);
         res.status(500).json({ error: '导出失败: ' + err.message });
     }
-});
+}));
 
 app.get('/api/admin/export/file', (req, res) => {
     const token = String(req.cookies?.rph_admin_export_token || '');
@@ -9548,7 +9561,7 @@ app.get('/api/admin/export/file', (req, res) => {
     streamAdminBackupSnapshot(req, res, snapshot, () => cleanupAdminExportDownload(token));
 });
 
-app.get('/api/admin/export', authenticateAdmin, async (req, res) => {
+app.get('/api/admin/export', authenticateAdmin, guardAsync(async (req, res) => {
     let snapshot = null;
     try {
         snapshot = await createAdminBackupSnapshot();
@@ -9571,7 +9584,7 @@ app.get('/api/admin/export', authenticateAdmin, async (req, res) => {
             res.destroy(err);
         }
     }
-});
+}));
 
 app.post('/api/admin/import', authenticateAdmin, (req, res) => {
     try {

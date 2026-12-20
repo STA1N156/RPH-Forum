@@ -72,4 +72,28 @@ function startDiagnostics() {
     return { phase, snapshot };
 }
 
-module.exports = { startDiagnostics };
+// 只记录路由模板和卡号。原始 URL、请求体和异常消息可能带有私有信息。
+function reportRequestFailure(req, reason, error) {
+    const route = typeof req.route?.path === 'string' ? req.route.path : 'unknown';
+    const id = route.startsWith('/api/cards/') ? req.params?.id || req.params?.cardId : null;
+    const card = typeof id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(id) ? ' cardId=' + id : '';
+    const code = error?.cause?.code || error?.code || error?.name;
+    const kind = typeof code === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(code) ? ' type=' + code : '';
+    console.warn('[RequestFailure] ' + req.method + ' ' + route + card + ' reason=' + reason + kind);
+}
+
+// Express 4 不会接收异步处理器返回的拒绝。只结束当前请求，已开始传输时不能再写 JSON。
+function guardAsync(handler) {
+    return async function guarded(req, res, next) {
+        try {
+            return await handler(req, res, next);
+        } catch (error) {
+            reportRequestFailure(req, 'async-handler', error);
+            if (res.writableEnded || res.destroyed) return;
+            if (res.headersSent) return res.destroy();
+            return res.status(500).set('Cache-Control', 'private, no-store').json({ error: '请求处理失败，请稍后重试' });
+        }
+    };
+}
+
+module.exports = { startDiagnostics, guardAsync, reportRequestFailure };

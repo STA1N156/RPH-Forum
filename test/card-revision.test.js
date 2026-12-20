@@ -80,7 +80,7 @@ async function startForum(t) {
         assert.equal(response.status, 200);
         return { headers: { Cookie: response.headers.get('set-cookie').split(';')[0] } };
     }
-    return { request, author, player, reviewer, id, card: '/api/cards/' + id, data, credits, stored, revisionRow, adminLogin };
+    return { request, author, player, reviewer, id, card: '/api/cards/' + id, data, credits, stored, revisionRow, adminLogin, logs: () => errors };
 }
 
 test('已公开作品的改动先存成新版，旧版照常公开，审核员看到的是新版', async t => {
@@ -242,7 +242,15 @@ test('下架复核只编辑公开版本，不把先前被退回的稿件带入�
 });
 
 test('待审封面仅处理内嵌图片，坏图与外链回退不影响进程、公开封面或权限', async t => {
-    const { request, author, reviewer, player, card } = await startForum(t);
+    const { request, author, reviewer, player, card, logs } = await startForum(t);
+    const health = await request('GET', '/health', null, undefined, 200, true);
+    const build = require('node:crypto').createHash('sha256')
+        .update(await fs.readFile(require.resolve('../server')))
+        .update(await fs.readFile(require.resolve('../forum-diagnostics')))
+        .digest('hex').slice(0, 16);
+    assert.equal(health.headers.get('x-rph-build'), build);
+    assert.equal(health.headers.get('cache-control'), 'no-store');
+    assert.equal((await health.json()).status, 'ok');
     const url = card + '/thumbnail?w=240&revision=1';
     const published = await request('GET', card + '/thumbnail?w=240', player);
     assert.equal(published.toString('ascii', 8, 12), 'WEBP');
@@ -269,4 +277,8 @@ test('待审封面仅处理内嵌图片，坏图与外链回退不影响进程�
         assert.ok((await request('GET', '/api/cards?mine=1&zone=reviewed&limit=10', reviewer)).some(row => row.id === 'coast'));
         assert.ok((await request('GET', '/api/cards?limit=10')).some(row => row.id === 'coast'));
     }
+    const failures = logs().split('\n').filter(line => line.startsWith('[RequestFailure]'));
+    assert.ok(failures.some(line => line.includes('cardId=coast reason=revision-image-invalid')));
+    assert.ok(failures.some(line => line.includes('cardId=coast reason=revision-image-external')));
+    assert.doesNotMatch(failures.join('\n'), /example\.invalid|base64|新版本|新版远岸|\?revision|\?w=/);
 });
