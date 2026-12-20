@@ -672,10 +672,8 @@
   .wx-work-name { font-size: 1em; }
   .wx-caption { font-size: max(12.5px, .91em); line-height: 1.56; }
   .wx-work-by { gap: 4px; }
+  .labels { flex-wrap: wrap; }
   .labels > :is(span,button) { padding-inline: 5px; }
-}
-@container copy (max-width: 200px) {
-  .labels > :nth-child(3) { display: none; }
 }
 @container copy (min-width: 395px) {
   .wx-work-name { font-size: 1.14em; }

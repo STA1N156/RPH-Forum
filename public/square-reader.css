@@ -1022,12 +1022,19 @@ dialog.rd-window {
   .rd:not(.plain) .rd-hero {
     position: relative;
     isolation: isolate;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: var(--photo);
+    /* 标题和标签可以换行。给切卡箭头留出位置，文字多时封面随内容增高。 */
+    padding-top: calc(var(--photo) * .38 + 30px);
   }
   .rd:not(.plain) .rd-layout {
     --photo: clamp(300px, 46 * var(--wx-vh), 430px);
   }
   .rd:not(.plain) .rd-hero .rd-visual {
-    height: var(--photo);
+    position: absolute;
+    height: 100%;
     background: #0e0f16;
   }
   .rd:not(.plain) .rd-hero :is(.rd-poster,.rd-print) {
@@ -1042,15 +1049,12 @@ dialog.rd-window {
     content: "";
     position: absolute;
     inset: auto 0 0;
-    height: 72%;
+    height: calc(100% - var(--photo) * .22);
     pointer-events: none;
-    background: linear-gradient(to bottom, #0000, #0006 38%, #000c 78%, #000d);
+    background: linear-gradient(to bottom, #0000, #0008 calc(var(--photo) * .23), #000d);
   }
   .rd:not(.plain) .rd-hero .rd-info {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    position: relative;
     z-index: 2;
     padding: 0 var(--space) 16px;
     pointer-events: none;
@@ -1067,10 +1071,7 @@ dialog.rd-window {
     color: #ffffffcf;
   }
   .rd:not(.plain) .rd-hero .rd-keywords {
-    flex-wrap: nowrap;
     pointer-events: auto;
-    overflow-x: auto;
-    scrollbar-width: none;
     margin-top: 10px;
   }
   .rd:not(.plain) .rd-hero .rd-keywords button {
@@ -1080,6 +1081,10 @@ dialog.rd-window {
   }
   .rd:not(.plain) .rd-hero .rd-keywords button:first-child {
     background: #ffffff3a;
+  }
+  .rd-flow > .rd-more-tags {
+    margin: 0;
+    padding: 12px var(--space);
   }
   .rd:not(.plain) .rd-hero .rd-count {
     top: 12px;

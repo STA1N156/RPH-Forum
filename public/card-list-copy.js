@@ -6,6 +6,9 @@ const CardListCopy = (() => {
     const noteToken = /(?:https?:\/\/|www\.)[^\s<>"，。！？]+|\[[^\]\n]*\]\([^\n)]*\)|`[^`\n]*`|#([^\s#，。！？、；：,;!?"“”【】《》<>]+)/gi;
     const hexColor = /^(?:[a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})$/i;
 
+    const isColor = (line, tag, offset) => hexColor.test(tag) &&
+        /(?:颜色|色值|配色|colou?r|background)\s*[:：=]?\s*$/i.test(line.slice(0, offset));
+
     function readNotes(value) {
         const tags = new Set();
         const lines = [];
@@ -13,7 +16,7 @@ const CardListCopy = (() => {
             if (sourceLine.test(line.trim()) || /<\/?(?:html|style|script|iframe)\b/i.test(line)) break;
             const text = line.replace(noteToken, (token, tag, offset) => {
                 if (!tag) return token;
-                if (hexColor.test(tag) && /(?:颜色|色值|配色|colou?r|background)\s*[:：=]?\s*$/i.test(line.slice(0, offset))) return token;
+                if (isColor(line, tag, offset)) return token;
                 tags.add(tag);
                 return '';
             });
@@ -45,7 +48,7 @@ const CardListCopy = (() => {
     }
 
     // 详情用纯文本，代码和链接原样保留。代码中的 # 不是标签，版本号也不算更新。
-    function authorNotes(raw, title) {
+    function authorNotes(raw, title, tags) {
         const wanted = String(title || '').match(/v\d+(?:\.\d+)+/i)?.[0].toUpperCase();
         const lines = [];
         let blockEnd = '', update = null;
@@ -66,7 +69,11 @@ const CardListCopy = (() => {
                 continue;
             }
             const [body, footer] = line.split(/【\s*RP[- ]?HUB\s*防盗标识\s*】/i, 2);
-            const cleaned = body.replace(noteToken, (token, tag) => !tag || hexColor.test(tag) ? token : '');
+            const cleaned = body.replace(noteToken, (token, tag, offset) => {
+                if (!tag || isColor(body, tag, offset)) return token;
+                tags?.add(tag);
+                return '';
+            });
             const text = cleaned === body ? body : cleaned.replace(/^\s*[,，、；;：:]+\s*/, '').trim();
             if (text || !trimmed) lines.push(text);
             const entry = updateLine(text);
@@ -96,7 +103,7 @@ const CardListCopy = (() => {
             if (sourceLine.test(text) || /<\/?[a-z][^<>]*>/i.test(text)) break;
             const prose = (filter ? shelfLine(text) : text).replace(/^\s*(?:[-*+]\s+|#{1,6}\s+|>\s*)/, '')
                 .replace(/\[([^\]]+)\]\([^\n)]*\)/g, '$1').replace(/\*\*(.+?)\*\*/g, '$1');
-            if (!/[\p{L}\p{N}]/u.test(prose)) continue;
+            if (!/[\p{L}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(prose)) continue;
             lines.push(prose);
             length += prose.length;
             if (expanded ? length > limit * 2 : lines.length === 2) break;
@@ -168,7 +175,18 @@ const CardListCopy = (() => {
         return result;
     }
 
-    return { read, readNotes, authorNotes };
+    // 列表只带公开摘要。详情的原文可能是作者刚改过的版本，包括主动清空的备注。
+    function detailNotes(card) {
+        if (!('creator_notes' in card)) {
+            const copy = card.list_copy;
+            return { tags: copy?.tags ?? card.tags ?? [], text: copy?.has_note ? copy.excerpt : '' };
+        }
+        const tags = new Set();
+        const { text } = authorNotes(card.creator_notes, card.name, tags);
+        return { tags: [...tags], text };
+    }
+
+    return { read, readNotes, authorNotes, detailNotes };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = CardListCopy;

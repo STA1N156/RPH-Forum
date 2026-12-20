@@ -154,7 +154,7 @@ const SquareReader = {
     hasOpening() {
       if (!this.data) return true;
       if (this.data.previewUnavailable) return false;
-      return !!this.data._display?.first_mes;
+      return !!this.data._display?.first_mes?.trim();
     },
     hasTemplates() {
       if (this.data?.previewUnavailable) return false;
@@ -264,6 +264,13 @@ const SquareReader = {
     // 列表文案是备注摘录，不能当成尚未收到的作品简介。
     summary() {
       return this.data?.description || "";
+    },
+    detailLabels() {
+      if (this.card._r18) return [];
+      // 待审稿只在有权限的详情中显示。普通卡面继续使用公开标签。
+      if (!this.data?.pending_revision || !("creator_notes" in this.data)) return this.card.labels;
+      const { tags } = CardListCopy.detailNotes(this.data);
+      return catalogLabels(this.card.g, tags, this.data.name, new Set([this.card.user.toLowerCase()]));
     },
     authorNote() {
       if (!this.data?.creator_notes || this.card._r18) return null;
@@ -617,6 +624,7 @@ const SquareReader = {
         const offset = this.$refs.tabs?.offsetHeight || 0;
         const top = el.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - offset + 1;
         this.jumping = view;
+        this.jumpTarget = view;
         scroll.scrollTo({ top: Math.max(0, top), behavior: window.SquareMotion?.calm?.matches ? "auto" : "smooth" });
         clearTimeout(this.jumpTimer);
         this.jumpTimer = setTimeout(() => (this.jumping = ""), 700);
@@ -629,14 +637,19 @@ const SquareReader = {
         this.spyFrame = 0;
         const scroll = this.$refs.scroll;
         if (!scroll || this.jumping) return;
-        const line = scroll.getBoundingClientRect().top + (this.$refs.tabs?.offsetHeight || 0) + 24;
+        const top = scroll.getBoundingClientRect().top + (this.$refs.tabs?.offsetHeight || 0);
+        const line = top + 24;
         let current = this.sections[0];
         for (const name of this.sections) {
           const el = this.sectionEl(name);
           if (el && el.getBoundingClientRect().top <= line) current = name;
         }
-        // 滑到底时，最后一段也算读到了。
-        if (scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4) current = this.sections.at(-1);
+        // 短模板和评论可能共用同一个最底落点。模板量出高度后，保留刚点的章节。
+        if (scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4) {
+          if (this.jumpTarget === this.view && this.sectionEl(this.view)?.getBoundingClientRect().top >= top - 2) return;
+          current = this.sections.at(-1);
+        }
+        this.jumpTarget = null;
         if (current !== this.view) {
           this.view = current;
           this.$nextTick(() => this.measureInk());
@@ -741,13 +754,16 @@ const SquareReader = {
             <time>{{dateLabel}}</time>
             <span v-for="[icon,label,n] in visibleStats" :key="icon" :class="{'wx-heat':icon==='Flame'}" :title="label+' '+n" :aria-label="label+' '+n"><ico :n="icon"/>{{metricLabel(n)}}</span>
           </div>
-          <div v-if="card.labels.length || featured" class="rd-keywords">
+          <div v-if="detailLabels.length || featured" class="rd-keywords">
             <span v-if="featured" class="wx-featured">精选</span>
-            <button v-for="tag in (expanded?card.labels:card.labels.slice(0,desktop?12:4))" @click="$emit(tag===card.g?'channel':'tag',tag)">{{tag}}</button>
-            <button v-if="card.labels.length>(desktop?12:4)" class="rd-expand" @click="expanded=!expanded" :aria-expanded="expanded">{{expanded?'收起':'+'+(card.labels.length-(desktop?12:4))}}<ico :n="expanded?'ChevronUp':'ChevronDown'"/></button>
+            <button v-for="tag in (desktop && expanded ? detailLabels : detailLabels.slice(0,desktop?12:4))" :key="tag" @click="$emit(tag===card.g?'channel':'tag',tag)">{{tag}}</button>
+            <button v-if="detailLabels.length>(desktop?12:4)" class="rd-expand" :aria-label="expanded?'收起标签':'展开其余标签'" @click="expanded=!expanded" :aria-expanded="expanded">{{expanded?'收起':'+'+(detailLabels.length-(desktop?12:4))}}<ico :n="expanded?'ChevronUp':'ChevronDown'"/></button>
           </div>
           <div v-if="desktop" class="rd-byline">${readerByline}</div>
         </div>
+      </div>
+      <div v-if="!desktop && expanded && detailLabels.length>4" class="rd-keywords rd-more-tags">
+        <button v-for="tag in detailLabels.slice(4)" :key="tag" @click="$emit('tag',tag)">{{tag}}</button>
       </div>
       <div v-if="moderationActions.delete" class="rd-moderation" role="group" aria-label="作品管理">
         <strong><ico n="ShieldCheck"/>{{ admin ? '管理员' : '审核员' }}</strong>

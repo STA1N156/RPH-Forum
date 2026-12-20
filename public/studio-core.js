@@ -153,10 +153,11 @@ const isR18Tag = tag => /^r18$/i.test(tag);
 const isR18Card = card => card?.is_r18 === true || card?.is_r18 === 1 || (Array.isArray(card?.tags) && card.tags.some(isR18Tag));
 
 const WorkTags = {
-    props: { card: { type: Object, required: true }, full: Boolean, keyword: String },
+    props: { card: { type: Object, required: true }, full: Boolean, mobile: Boolean, keyword: String },
+    data: () => ({ expanded: false }),
     computed: {
         tags() {
-            const authored = this.card.tags || [];
+            const authored = this.card.tags ?? this.card.list_copy?.tags ?? [];
             const values = this.full ? [this.card.discovery_genre, ...authored] : (this.card.list_copy?.tags ?? authored);
             const tags = values.filter(tag => typeof tag === 'string' && tag.trim()).map(tag => tag.trim());
             const term = this.keyword?.trim().replace(/^#(?=\S)/, '').toLowerCase();
@@ -168,10 +169,18 @@ const WorkTags = {
             if (isR18Card(this.card)) tags.unshift('R18');
             const unique = [...new Set(tags.map(tag => isR18Tag(tag) ? 'R18' : tag))];
             return this.full ? unique : unique.slice(0, 3);
+        },
+        limit() {
+            return this.mobile ? 8 : 16;
         }
     },
     template: `<span v-if="tags.length" class="work-tags" :title="tags.join(' · ')">
-        <span v-for="tag in tags" :key="tag" class="work-tag" :class="{ 'work-tag-rating': tag === 'R18' }">{{ tag }}</span>
+        <span v-for="tag in tags.slice(0, limit)" :key="tag" class="work-tag" :class="{ 'work-tag-rating': tag === 'R18' }">{{ tag }}</span>
+        <button v-if="tags.length > limit" class="work-tag-more" type="button" :aria-expanded="expanded"
+                @click="expanded = !expanded">{{ expanded ? '收起标签' : '还有 ' + (tags.length - limit) + ' 个标签' }}</button>
+        <template v-if="expanded">
+            <span v-for="tag in tags.slice(limit)" :key="tag" class="work-tag">{{ tag }}</span>
+        </template>
     </span>`
 };
 
@@ -337,7 +346,9 @@ const CardDetailChapters = {
             frame = 0;
             if (!scroller || !nav.value || !targets.length) return;
             // 模板进入视窗才会量出完整高度。只在抵达刚点击的位置时校正，用户滚走后不再跟随。
-            if (jump && Math.abs(scroller.scrollTop - jump.top) < 2) {
+            // 短模板加载后页面会缩短，原定落点可能已经超出新的滚动范围。
+            const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+            if (jump && Math.abs(scroller.scrollTop - Math.min(jump.top, maxTop)) < 2) {
                 jump.reached = true;
                 if (Date.now() < jump.until) {
                     const next = destination(jump.section);
@@ -372,8 +383,7 @@ const CardDetailChapters = {
             schedule();
         };
         onMounted(() => {
-            if (props.mobile) return;
-            scroller = nav.value.closest('.st-reader-scroll');
+            scroller = nav.value.closest(props.mobile ? '.reader-scroll' : '.st-reader-scroll');
             if (!scroller) return;
             collect();
             scroller.addEventListener('scroll', schedule, { passive: true });
@@ -422,7 +432,7 @@ const CardDetailBody = {
     computed: {
         introBlocks() {
             const description = this.selectedCard?._display?.description;
-            if (this.mobile || !description || this.selectedCardDetailLoading || this.selectedCardDetailError) return null;
+            if (!description || this.selectedCardDetailLoading || this.selectedCardDetailError) return null;
             return window.SquareFrame?.descriptionBlocks(description);
         }
     },
@@ -436,7 +446,7 @@ const CardDetailBody = {
                                   @edit-heat="openHeatEdit(selectedCard)"></work-metrics>
                     <div v-if="(selectedCard.is_featured && selectedCard.review_status !== 'unreviewed') || selectedCard.discovery_genre || selectedCard.tags?.length || selectedCard.is_r18" class="detail-meta">
                         <featured-badge v-if="selectedCard.is_featured && selectedCard.review_status !== 'unreviewed'"></featured-badge>
-                        <work-tags full :card="selectedCard"></work-tags>
+                        <work-tags full :key="selectedCard.id" :mobile="mobile" :card="selectedCard"></work-tags>
                     </div>
                     <work-cover-counts v-if="mobile" class="reader-counts" :card="selectedCard"></work-cover-counts>
                 </div>
@@ -496,14 +506,14 @@ const CardDetailBody = {
                 </ol>
                 <button v-if="approvalNotes.length > 1" type="button" :aria-expanded="showEarlierNotes" @click="showEarlierNotes = !showEarlierNotes">{{ showEarlierNotes ? '收起历史建议' : '查看更早的建议（' + (approvalNotes.length - 1) + '）' }}</button>
             </section>
+            <p v-if="detailCover.failed" class="mt-4 text-sm text-gray-500">封面暂时无法加载。</p>
+            <aside v-if="selectedCard.clean_notes" class="detail-notes">
+                <strong>作者备注</strong>{{ selectedCard.clean_notes }}
+            </aside>
             <card-detail-chapters :mobile="mobile"></card-detail-chapters>
-            <div class="reader-extras">
-                <p v-if="detailCover.failed" class="mt-4 text-sm text-gray-500">封面暂时无法加载。</p>
-                <p v-if="selectedCard.clean_notes" class="detail-notes">{{ selectedCard.clean_notes }}</p>
-            </div>
 
                 <section v-if="'description' in selectedCard || selectedCard._display?.description" class="reader-summary">
-                    <h4 class="detail-heading">
+                    <h4 v-if="!introBlocks" class="detail-heading">
                         <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
                         作品简介
                         <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
@@ -529,12 +539,8 @@ const CardDetailBody = {
 
                 <template v-for="part in (mobile ? ['settings', 'opening'] : ['opening', 'settings'])" :key="part">
                     <section class="st-opening" v-if="part === 'opening' && selectedCard._display.first_mes">
-                        <h4 class="detail-heading">
-                            <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
-                            开场白
-                            <span class="w-8 h-0.5 bg-primary-200 rounded-full"></span>
-                        </h4>
-                        <div :key="selectedCard.id + '-first-message'" class="text-gray-700 prose prose-lg max-w-none leading-relaxed tracking-normal break-words" v-html="renderMarkdown(selectedCard._display.first_mes, true)"></div>
+                        <square-frame :key="selectedCard.id + '-opening'" :display="selectedCard._display"
+                                      mode="opening" @escape="closeSelectedCard"></square-frame>
                     </section>
 
                     <section class="st-settings-section" v-if="part === 'settings' && selectedCard._display.personality">
@@ -2544,26 +2550,12 @@ const app = createApp({
             }, duration);
         };
 
-        const parseCreatorNotes = (card) => {
-            card.list_copy = CardListCopy.read(card);
-            if (!card.creator_notes) {
-                card.tags = [];
-                card.clean_notes = '';
-                return;
-            }
-            // Extract tags starting with #, including adjacent tags like #TagA#TagB.
-            const regex = /#([^#\s]+)/g;
-            const tags = [];
-            let match;
-            const text = card.creator_notes;
-
-            while ((match = regex.exec(text)) !== null) {
-                tags.push(match[1]);
-            }
-
-            card.tags = tags;
-            // Remove tags from text for clean display
-            card.clean_notes = text.replace(regex, '').trim();
+        const parseCreatorNotes = card => {
+            const { tags, text } = CardListCopy.detailNotes(card);
+            // 公开摘要给列表用，完整详情只呈现当前版本，不能把待审稿写回公开摘要。
+            if (!card.list_copy) card.list_copy = { ...CardListCopy.read(card), tags };
+            if ('creator_notes' in card || !card.tags) card.tags = tags;
+            card.clean_notes = text;
         };
 
         let cardsRequestId = 0;
@@ -2680,7 +2672,7 @@ const app = createApp({
         };
 
         const prepareCard = card => {
-            if (!card.list_copy) parseCreatorNotes(card);
+            parseCreatorNotes(card);
             card.ui_template_count = Number(card.ui_template_count || 0);
             card.has_ui_templates = isUiTemplateCard(card);
             const assetVersion = getCardAssetVersion(card);
@@ -4614,7 +4606,7 @@ const app = createApp({
                     ...card,
                     _display: {
                         personality: card._display.personality || '',
-                        first_mes: card._display.first_mes || '',
+                        first_mes: card._display.first_mes?.trim() || '',
                         description: card._display.description || card.description || '',
                         uiTemplates: UiTemplatePreview.forCardPreview(card._display.uiTemplates),
                         name: card._display.name || card.name || ''
@@ -4633,7 +4625,7 @@ const app = createApp({
                 data: dataOverride || card.data,
                 _display: {
                     personality: processedPersonality,
-                    first_mes: processedFirstMes,
+                    first_mes: processedFirstMes.trim(),
                     description: processedDescription,
                     uiTemplates,
                     name: card.name || content.name || content.char_name || ''
@@ -4694,6 +4686,8 @@ const app = createApp({
                         return;
                     }
                     // Keep raw data, review reasons and visibility versions out of shared list caches.
+                    // 频道是列表分类，详情接口不带。作品标签和备注始终服从详情原文。
+                    fullCard.discovery_genre ??= card.discovery_genre;
                     selectedCard.value = buildPreviewCardModel(prepareCard(fullCard));
                 } catch (e) {
                     if (controller.signal.aborted || requestId !== previewOpenRequestId) return;
@@ -5168,7 +5162,7 @@ const app = createApp({
             }
         };
 
-        const renderMarkdownUncached = (text, opening) => {
+        const renderMarkdownUncached = text => {
             if (!text) return '';
             const trimmed = text.trim();
 
@@ -5182,27 +5176,11 @@ const app = createApp({
                 const container = document.createElement('div');
                 container.className = 'html-card-container';
                 container.style.marginBottom = '-1px';
-                container.appendChild(createIframe(rawHtml, opening ? UiTemplatePreview.frameStyle : undefined));
+                container.appendChild(createIframe(rawHtml));
                 return container;
             };
-            const looksLikeHtmlBlock = (rawHtml) => opening
-                ? /^\s*<(!doctype|html|head|body|div|span|style|script|table|img)/i.test(rawHtml)
-                : /^\s*<(!doctype|html|head|body|div|span|style|script|table|img|iframe|section|article|aside|header|footer)/i.test(rawHtml);
-            const needsFrame = html => /<(?:style|script|iframe|object|embed)\b|<[a-z][^>]*\s(?:on[a-z]+|data-slash|srcdoc)\s*=/i.test(html);
-            const parseMarkdown = (value) => {
-                const html = marked.parse(value);
-                if (!opening) return DOMPurify.sanitize(html, cleanConfig);
-                // Keep executable markup in the same opaque sandbox as full author documents.
-                if (needsFrame(html)) {
-                    return renderHtmlFrame(html).outerHTML;
-                }
-                return DOMPurify.sanitize(html);
-            };
-
-            if (opening) {
-                const blocks = window.SquareFrame?.styledOpening?.(trimmed);
-                if (blocks) return blocks.map(block => renderHtmlFrame(block.html).outerHTML).join('');
-            }
+            const looksLikeHtmlBlock = rawHtml => /^\s*<(!doctype|html|head|body|div|span|style|script|table|img|iframe|section|article|aside|header|footer)/i.test(rawHtml);
+            const parseMarkdown = value => DOMPurify.sanitize(marked.parse(value), cleanConfig);
 
             // Check for HTML Document
             const htmlDocPattern = /(<!doctype html>|<html\b[^>]*>)/i;
@@ -5237,7 +5215,6 @@ const app = createApp({
             // Smart detection for block HTML (without standard doc tags)
             const startsWithBlockHtml = /^\s*<(div|table|section|article|aside|header|footer|style|script)/i.test(trimmed);
             if (startsWithBlockHtml && !trimmed.includes('```')) {
-                if (opening && !needsFrame(text)) return DOMPurify.sanitize(text);
                 return renderHtmlFrame(text).outerHTML;
             }
 
@@ -5252,8 +5229,7 @@ const app = createApp({
                     const rawHtml = block.textContent || '';
                     const className = block.className || '';
                     const isHtmlClass = /\blanguage-(html|xml)\b/i.test(className);
-                    const explicitCodeLanguage = /\blanguage-[^\s]+/i.test(className);
-                    if (isHtmlClass || ((!opening || !explicitCodeLanguage) && looksLikeHtmlBlock(rawHtml))) {
+                    if (isHtmlClass || looksLikeHtmlBlock(rawHtml)) {
                         const pre = block.parentElement;
                         if (pre && pre.parentNode) {
                             pre.parentNode.replaceChild(renderHtmlFrame(rawHtml), pre);
@@ -5264,7 +5240,7 @@ const app = createApp({
 
                 doc.querySelectorAll('p').forEach(p => {
                     const rawHtml = p.textContent || '';
-                    const renderedAsHtml = opening ? /^\s*</.test(p.innerHTML) : /&lt;|<br/i.test(p.innerHTML);
+                    const renderedAsHtml = /&lt;|<br/i.test(p.innerHTML);
                     if (looksLikeHtmlBlock(rawHtml) && renderedAsHtml) {
                         p.parentNode.replaceChild(renderHtmlFrame(rawHtml), p);
                         modified = true;
@@ -5279,11 +5255,10 @@ const app = createApp({
         };
 
         const markdownRenderCache = new Map();
-        const renderMarkdown = (text, opening = false) => {
-            const source = String(text || '');
-            const key = (opening ? 'opening:' : 'markdown:') + source;
+        const renderMarkdown = text => {
+            const key = String(text || '');
             if (markdownRenderCache.has(key)) return markdownRenderCache.get(key);
-            const rendered = renderMarkdownUncached(source, opening);
+            const rendered = renderMarkdownUncached(key);
             if (markdownRenderCache.size >= 2000) markdownRenderCache.delete(markdownRenderCache.keys().next().value);
             markdownRenderCache.set(key, rendered);
             return rendered;
@@ -6199,7 +6174,7 @@ const app = createApp({
             const frames = Array.from(document.querySelectorAll('iframe.executable-html-frame'));
             const sourceFrame = frames.find(frame => frame.contentWindow === event.source)
                 || frames.find(frame => data.frameId && frame.dataset.rphFrameId === data.frameId);
-            if (!sourceFrame) return;
+            if (!sourceFrame || sourceFrame.closest('.wx-frame')) return;
             if (data.type === 'rph_iframe_resize') {
                 const height = Number(data.height);
                 if (!Number.isFinite(height)) return;

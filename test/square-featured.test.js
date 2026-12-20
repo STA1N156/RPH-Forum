@@ -8,7 +8,7 @@ const read = (file) => readFileSync(join(__dirname, "../public", file), "utf8");
 const index = read("index.html");
 const Vue = vm.runInNewContext(read("vue.global.js") + "\nVue");
 const [prepare, adopt, reader] = vm.runInNewContext(
-  ["square-catalog.js", "square-remote.js", "square-reader.js"].map(read).join("\n")
+  ["card-list-copy.js", "square-catalog.js", "square-remote.js", "square-reader.js"].map(read).join("\n")
     + "\n[prepareCatalog, remoteMixin.methods.adopt, SquareReader]",
 );
 const card = { id: "work", name: "月影", is_featured: 1, review_status: "approved" };
@@ -61,7 +61,7 @@ test("作品有图和无图都只显示一次精选，抽一张和多张共用�
 });
 
 test("详情没有普通标签也能显示精选，详情响应可以纠正旧列表的标记", () => {
-  const keywords = badges(reader.template, '<div v-if="card.labels.length', '</div>');
+  const keywords = badges(reader.template, '<div v-if="detailLabels.length', '</div>');
   const [work] = prepare([card]);
   for (const [data, expected] of [
     [null, ["精选"]],
@@ -72,7 +72,7 @@ test("详情没有普通标签也能显示精选，详情响应可以纠正旧�
     const metrics = reader.computed.metrics.call({ card: work, data });
     const featured = reader.computed.featured.call({ metrics });
     for (const desktop of [true, false])
-      assert.deepEqual(keywords({ card: work, featured, expanded: false, desktop }), expected);
+      assert.deepEqual(keywords({ card: work, detailLabels: work.labels, featured, expanded: false, desktop }), expected);
   }
 });
 
@@ -87,4 +87,16 @@ test("精选作者头衔按当前主页的精选总数显示，包含仅有模�
     assert.deepEqual(title({ ...ctx, writerInfo: { ...info, id: 4 } }), []);
     assert.deepEqual(title({ ...ctx, writerInfo: null }), []);
   }
+});
+
+test("广场保留表情标签，作者待审稿可改标签或清空，公开列表不变", () => {
+  const [work] = prepare([{ ...card, tags:["旅行", "🌊", "⚓️", "🇨🇳", "加群12345678", "!!!"] }]);
+  const labels = data => [...reader.computed.detailLabels.call({ card: work, data })];
+  assert.deepEqual(labels(null), ["旅行", "🌊", "⚓️", "🇨🇳"]);
+  const revision = { pending_revision:{status:"pending"}, creator_notes:"#夜航#🌃" };
+  assert.deepEqual(labels(revision), ["夜航", "🌃"]);
+  assert.deepEqual(labels({...revision, creator_notes:""}), []);
+  assert.deepEqual([...work.labels], ["旅行", "🌊", "⚓️", "🇨🇳"]);
+  work._r18 = true;
+  assert.deepEqual(labels(revision), []);
 });

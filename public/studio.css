@@ -611,7 +611,7 @@ html[data-space-form] .studio .modal-panel {
     .showcase-dialog,
     .detail-panel,
     .author-upload-dialog,
-    dialog:not(.author-upload-dialog)
+    dialog:not(.author-upload-dialog):not(.wx-frame)
   ) {
   border: 1px solid var(--st-line) !important;
   border-radius: 20px !important;
@@ -849,6 +849,42 @@ html[data-space-form] .studio .modal-panel {
 .studio .detail-panel .custom-scrollbar {
   padding-inline-end: 14px;
 }
+/* 手机和桌面共用同一段详情和广场预览控件。 */
+.studio .character-reader-body {
+  --bar: var(--c-surface);
+  --bg: var(--c-surface);
+  --fg: var(--c-text);
+  --dim: var(--c-text-2);
+  --line: var(--st-line);
+  --ac: var(--c-accent-text);
+  --sel: var(--c-accent-soft);
+  --hover: var(--c-raised);
+}
+.studio .work-tag-more {
+  padding: 0 7px;
+  min-height: 24px;
+  border-radius: 6px;
+  color: var(--c-accent-text);
+  background: var(--c-accent-soft);
+  font-size: 12px;
+  font-weight: 550;
+}
+.studio .reader-scroll .detail-meta .work-tags {
+  align-items: center;
+  gap: 5px;
+}
+.studio .reader-scroll .detail-meta .work-tag {
+  line-height: 24px;
+  font-size: 12px;
+}
+.studio .reader-scroll .work-tag-more { min-height: 32px; }
+.studio .detail-notes strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--c-accent-text);
+  font-size: 12px;
+  font-weight: 650;
+}
 .studio .detail-panel .reader-heading {
   padding-right: 35px;
 }
@@ -857,9 +893,11 @@ html[data-space-form] .studio .modal-panel {
   letter-spacing: 0 !important;
   font-weight: 710 !important;
 }
-.studio .detail-heading {
+.studio .detail-heading,
+.studio .character-reader-body .wx-frame-bar > strong {
   display: flex;
   justify-content: flex-start;
+  align-items: center;
   gap: 8px;
   font-size: 16px !important;
   font-weight: 670 !important;
@@ -869,7 +907,8 @@ html[data-space-form] .studio .modal-panel {
 .studio .detail-heading > span[class*="bg-primary"] {
   display: none;
 }
-.studio .detail-heading::before {
+.studio .detail-heading::before,
+.studio .character-reader-body .wx-frame-bar > strong::before {
   content: "";
   display: block;
   width: 4px;
@@ -1649,7 +1688,8 @@ html[data-space-form] .studio .modal-panel {
   }
 }
 .studio .template-detail-scroll iframe,
-.studio .st-template iframe {
+.studio .st-template iframe,
+.studio .character-reader-body .wx-frame:not(.wx-frame-wide) iframe {
   border-radius: 12px;
 }
 .studio .st-chapters {
@@ -1673,7 +1713,7 @@ html[data-space-form] .studio .modal-panel {
   padding-inline: clamp(8px, 1vw, 14px);
   min-height: 40px;
 }
-.studio .st-reader-scroll .st-chapters button[aria-current="location"] {
+.studio .st-chapters button[aria-current="location"] {
   background: var(--c-accent-soft);
   color: var(--c-accent-text);
   box-shadow: inset 0 -2px var(--c-accent-text);

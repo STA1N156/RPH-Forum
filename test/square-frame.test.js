@@ -49,7 +49,7 @@ test("an opening keeps the style marker with its prose and choices, outside the 
   assert.ok(blocks[1].html.includes(button));
   assert.match(blocks[1].html, /<textarea readonly/);
   assert.deepEqual(component.styledOpening(raw), blocks);
-  assert.match(asset("studio-core.js"), /SquareFrame\?\.styledOpening/);
+  assert.match(asset("studio-core.js"), /<square-frame [^>]*mode="opening"/);
   assert.equal(component.styledOpening(manual), null);
   assert.equal(component.styledOpening("普通前言" + manual + "尾声"), null);
   assert.equal(component.styledOpening(css + "\n~~~js\nalert(1)\n~~~"), null);

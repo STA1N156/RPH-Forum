@@ -91,3 +91,30 @@ test("the loading reader never renders list copy as a temporary work description
   page.summary = "这是简介。";
   assert.equal(reader.computed.authorNote.call(page), null);
 });
+
+test("短卡点模板后到达页尾，异步量高不抢选评论，滑离后正常切换", () => {
+  const page = createReader();
+  const scroll = page.$refs.scroll;
+  Object.assign(scroll, {scrollTop:0, clientHeight:500, scrollHeight:1000,
+    getBoundingClientRect:()=>({top:0}), scrollTo({top}) { this.scrollTop = Math.min(500,top); }});
+  page.$refs.tabs = { offsetHeight:44 };
+  page.sections = ["简介","模板","评论"];
+  page.measureInk = () => {};
+  const offset = { 简介:0, 模板:580, 评论:810 };
+  page.sectionEl = name => ({ getBoundingClientRect: () => ({top:offset[name]-scroll.scrollTop}) });
+  let update;
+  ctx.requestAnimationFrame = fn => { update = fn; return 1; };
+  ctx.clearTimeout = () => {};
+  page.select("模板");
+  page.jumping = "";
+  scroll.scrollHeight -= 15;
+  scroll.scrollTop -= 15;
+  page.spy(); update();
+  assert.equal(page.view, "模板");
+  scroll.scrollTop = 0;
+  page.spy(); update();
+  assert.equal(page.view, "简介");
+  scroll.scrollTop = 485;
+  page.spy(); update();
+  assert.equal(page.view, "评论");
+});

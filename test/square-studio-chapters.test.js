@@ -48,7 +48,10 @@ function setup(mobile = false) {
   browser.window = browser;
   const view = vm.runInNewContext(raw + "CardDetailChapters", browser).setup({ mobile });
   view.nav.value = {
-    offsetHeight: 54, closest: () => viewport,
+    offsetHeight: 54, closest: selector => {
+      assert.equal(selector, mobile ? ".reader-scroll" : ".st-reader-scroll");
+      return viewport;
+    },
     parentElement: {
       querySelector: selector => ({
         getBoundingClientRect: () => ({ top: 76 + offsets[selector] - viewport.scrollTop }),
@@ -124,12 +127,22 @@ test("跳到评论时模板异步变高会校正落点，手动滚走后不拉�
 });
 
 test("桌面切卡更换滚动容器并保留开场白前端渲染，手机沿用原目录和顺序", () => {
-  const { labels, listeners } = setup(true);
+  const { labels, listeners, collect, view, viewport, flush, unmount } = setup(true);
   assert.deepEqual(labels(), ["简介", "开场白", "UI 模板", "评论"]);
-  assert.equal(listeners().scroll, undefined);
+  collect();
+  viewport.scrollTop = 410;
+  listeners().scroll();
+  flush();
+  assert.equal(view.current.value, ".st-opening");
+  viewport.scrollTop = 0;
+  listeners().scroll();
+  flush();
+  assert.equal(view.current.value, ".reader-summary");
+  unmount();
+  assert.equal(listeners().scroll, null);
   assert.match(read("studio.html"), /<div :key="selectedCard.id" class="st-reader-scroll /);
   assert.match(source, /mobile \? \['settings', 'opening'\] : \['opening', 'settings'\]/);
-  assert.match(source, /renderMarkdown\(selectedCard\._display\.first_mes, true\)/);
+  assert.match(source, /<square-frame [^>]*:display="selectedCard\._display"\s+mode="opening"/);
 });
 
 test("评论跳转等待加载时换卡，旧跳转不会滚动新作品", async () => {
@@ -152,4 +165,58 @@ test("评论跳转等待加载时换卡，旧跳转不会滚动新作品", async
   assert.equal(calls, 0);
   await jump();
   assert.equal(calls, 1);
+});
+
+test("工作台从列表进详情、直达和修改后都显示当前版本的标签与附言，不污染列表", () => {
+  const CardListCopy = require("../public/card-list-copy");
+  const { prepareCard, WorkTags } = vm.runInNewContext([
+    source.slice(source.indexOf("const isR18Tag ="), source.indexOf("const WorkCoverCounts =")),
+    source.slice(source.indexOf("const parseCreatorNotes ="), source.indexOf("let cardsRequestId =")),
+    source.slice(source.indexOf("const prepareCard ="), source.indexOf("const plazaActivity =")),
+    "({prepareCard, WorkTags})"
+  ].join("\n"), {
+    CardListCopy, isUiTemplateCard: () => false, getCardAssetVersion: () => 1,
+    buildCardAssetUrl: () => "", API_BASE: "",
+  });
+  const creator_notes = "#航海#🌊 #灯塔 #航海\n📮 收到新来信。";
+  const list_copy = CardListCopy.read({creator_notes, description:"简介"}, {author:true});
+  const raw = { id:"coast", is_r18:true, list_copy };
+  const before = prepareCard({ ...raw, tags:list_copy.tags });
+  const after = prepareCard({ ...raw, creator_notes });
+  const direct = prepareCard({ creator_notes, is_r18:true });
+  const labels = card => [...WorkTags.computed.tags.call({ card, full:true })];
+  for (const c of [before, after, direct]) {
+    assert.deepEqual(labels(c), ["R18", "航海", "🌊", "灯塔"]);
+    assert.equal(c.clean_notes, "📮 收到新来信。");
+  }
+  const revised = prepareCard({ ...after, creator_notes:"#新航线\n🎉" });
+  assert.deepEqual(labels(revised), ["R18", "新航线"]);
+  assert.equal(revised.clean_notes, "🎉");
+  for (const creator_notes of ["", null]) {
+    const empty = prepareCard({ ...revised, creator_notes });
+    assert.deepEqual(labels(empty), ["R18"]);
+    assert.equal(empty.clean_notes, "");
+  }
+  assert.equal(list_copy.excerpt, "📮 收到新来信。");
+  assert.deepEqual(list_copy.tags, ["航海", "🌊", "灯塔"]);
+  assert.equal(prepareCard({list_copy: { tags:[], excerpt:"只有简介" }}).clean_notes, "");
+});
+
+test("手机模板首次量高后滚动范围缩短，选中的章节仍是模板，手动滑动可继续切换", async () => {
+  const { view, viewport, listeners, flush, collect } = setup(true);
+  collect();
+  flush();
+  await view.jumpTo(".st-template");
+  viewport.scrollHeight -= 15;
+  viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+  listeners().resize();
+  flush();
+  assert.equal(view.current.value, ".st-template");
+  viewport.scrollTop -= 250;
+  listeners().scroll();
+  flush();
+  assert.equal(view.current.value, ".st-opening");
+  await view.jumpTo(".comment-section");
+  flush();
+  assert.equal(view.current.value, ".comment-section");
 });

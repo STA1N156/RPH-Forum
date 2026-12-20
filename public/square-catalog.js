@@ -167,6 +167,30 @@ function squareCoverDirective(api) {
   return { mounted: bind, updated: bind, beforeUnmount: dispose };
 }
 
+const catalogAdult =
+  /R[- ]?18|18\+|NSFW|性奴|调教|洗脑|强制爱|色情|性爱|淫|催眠|NTR|萝莉|肉卡|乱伦|黄油|聊骚|潜规则|魅魔|隐奸|背德|后宫|人妻/i;
+const catalogContact =
+  /https?:|\d{7,}|(?:投稿|反馈|朋友|聊天|进|加|测试|催更|交流|联系|勾搭)群|群聊|群号|加群|进群|联系方式|qq[:：]/i;
+function catalogLabels(genre, tags, name, users) {
+  return [
+    ...new Set(
+      [genre, ...tags]
+        .map((t) => t.trim().replace(/^[#＃]+|[,，、]+$/g, ""))
+        .filter(
+          (t) =>
+            t !== "其他" &&
+            t !== name &&
+            !users.has(t.toLowerCase()) &&
+            t.length <= 12 &&
+            /[\p{L}\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(t) &&
+            !catalogAdult.test(t) &&
+            !catalogContact.test(t) &&
+            !/^(?:RP-?Hub|科技杯|古风杯|古代杯|v?[\d.]+)$/i.test(t),
+        ),
+    ),
+  ];
+}
+
 // Only the display copy is condensed. The original tags and list_copy remain intact.
 function prepareCatalog(data) {
   // Local front-page picks use stable IDs so refreshing the sample won't change
@@ -185,10 +209,6 @@ function prepareCatalog(data) {
     "b8cba4b8-1bc3-446b-8884-e4f110861db8", // 月亮计划大世界
     "96867e8a-a6b6-473d-8ea3-a6d609584ea7", // 烛龙
   ];
-  const adult =
-    /R[- ]?18|18\+|NSFW|性奴|调教|洗脑|强制爱|色情|性爱|淫|催眠|NTR|萝莉|肉卡|乱伦|黄油|聊骚|潜规则|魅魔|隐奸|背德|后宫|人妻/i;
-  const contact =
-    /https?:|\d{7,}|(?:投稿|反馈|朋友|聊天|进|加|测试|催更|交流|联系|勾搭)群|群聊|群号|加群|进群|联系方式|qq[:：]/i;
   const users = new Set(data.map((c) => c.uploader_username?.toLowerCase()));
   const colors = [
     "#865571",
@@ -221,8 +241,8 @@ function prepareCatalog(data) {
       .filter(
         (s) =>
           s &&
-          !contact.test(s) &&
-          !adult.test(s) &&
+          !catalogContact.test(s) &&
+          !catalogAdult.test(s) &&
           !/^(?:v?\d+(?:\.\d+)+[：:\s]?|更新[：，]|修复|优化|感谢|关注|反馈|更多卡|【更新|建议使用电脑)/i.test(
             s,
           ),
@@ -250,23 +270,7 @@ function prepareCatalog(data) {
     const g = c.discovery_genre || "其他";
     const rawText = c.list_copy?.excerpt || "";
     const tags = c.tags || c.list_copy?.tags || [];
-    const labels = [
-      ...new Set(
-        [g, ...tags]
-          .map((t) => t.trim().replace(/^[#＃]+|[,，、]+$/g, ""))
-          .filter(
-            (t) =>
-              t !== "其他" &&
-              t !== c.name &&
-              !users.has(t.toLowerCase()) &&
-              t.length <= 12 &&
-              /[\p{L}]/u.test(t) &&
-              !adult.test(t) &&
-              !contact.test(t) &&
-              !/^(?:RP-?Hub|科技杯|古风杯|古代杯|v?[\d.]+)$/i.test(t),
-          ),
-      ),
-    ];
+    const labels = catalogLabels(g, tags, c.name, users);
     // 从标题或文案推断的题材仅用于阅读提示和相似推荐，服务端按标签查不到它们。
     const hints = labels.length ? [] : vocabulary.filter(t => c.name.includes(t) || rawText.includes(t));
     const hay = [user, c.name, g, rawText, c.list_copy?.intro, ...tags].join(" ").toLowerCase();
@@ -274,7 +278,7 @@ function prepareCatalog(data) {
     const date = new Date(c.updated_at || c.created_at);
     // Uncurated works stay available, including in search and the original feeds.
     const order =
-      pick >= 0 ? pick : picks.length + i + (adult.test(hay) ? data.length : 0);
+      pick >= 0 ? pick : picks.length + i + (catalogAdult.test(hay) ? data.length : 0);
     return {
       ...c,
       featured: isFeaturedCard(c),

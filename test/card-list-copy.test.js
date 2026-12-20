@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { read, authorNotes } = require('../public/card-list-copy.js');
+const { read, authorNotes, detailNotes } = require('../public/card-list-copy.js');
 
 test('inline, adjacent and repeated hashtags leave the author’s opening sentences intact', () => {
     const card = {
@@ -151,4 +151,15 @@ test('纯备注、同文和代码不多发一份简介，单独的简介最多 1
     const text = '第一句。第二句。第三句。';
     assert.deepEqual(read({creator_notes:'#同文\n' + text, description:text}, {author:true}), {tags:['同文'],excerpt:text});
     assert.equal(preview('星🌠'.repeat(150)).intro, '星🌠'.repeat(69) + '星…');
+});
+
+test('纯表情附言与简介并存，标签、代码和链接分别处理', () => {
+    const card = { creator_notes: '#蓝海#🌊 #蓝海\n✨🎉', description: '看海的日子。' };
+    assert.deepEqual(read(card, { author: true }), {
+        tags: ['蓝海','🌊'], excerpt: '✨🎉', has_note: true, intro: card.description
+    });
+    assert.deepEqual(detailNotes({ creator_notes: '#地图#🧭\nhttps://example.org/#link 颜色 #fff `#id`\n#旅行' }), {
+        tags: ['地图', '🧭', '旅行'], text: 'https://example.org/#link 颜色 #fff `#id`'
+    });
+    assert.equal(read({creator_notes:'#地图\n📮 交流群：12345678'}, {author:true}).excerpt, '');
 });

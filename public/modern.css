@@ -1855,13 +1855,13 @@ body.forum-shell {
     max-width: 100% !important;
 }
 .reader-rest { margin-top:40px; }
-.reader-extras:empty,.reader-rest:empty { display:none; }
+.reader-rest:empty { display:none; }
 @media(max-width:767px) {
     .character-detail-overlay { flex-direction:column; background:var(--c-surface); }
     .card-mobile-reader { flex:1; min-height:0; display:flex; flex-direction:column; background:var(--c-surface); padding-top:env(safe-area-inset-top); }
     .reader-back { align-self:flex-start; display:inline-flex; align-items:center; gap:2px; padding:0 14px; min-height:44px; color:var(--c-text-2); font-size:14px; }
-    .reader-scroll { overflow-y:auto; overscroll-behavior:contain; padding:4px max(18px,env(safe-area-inset-right)) 28px max(18px,env(safe-area-inset-left)); }
-    .reader-scroll .character-reader-body { display:flex; flex-direction:column; }
+    .reader-scroll { overflow-y:auto; overscroll-behavior:contain; padding:0 max(18px,env(safe-area-inset-right)) 28px max(18px,env(safe-area-inset-left)); }
+    .reader-scroll .character-reader-body { padding-top:4px; display:flex; flex-direction:column; }
     .reader-title-group { margin-bottom: 12px; }
     .reader-card-title { margin: 0; font-size: 21px; line-height: 1.35; font-weight: 650; color: var(--c-text); overflow-wrap: anywhere; }
     .reader-heading .detail-byline { padding:0; margin:0; gap:8px; border:0; background:none; }
@@ -1870,10 +1870,9 @@ body.forum-shell {
     .reader-heading .detail-author-name { font-size:14px; }
     .reader-heading .detail-author-hint { font-size:11px; }
     .reader-heading .follow-button { height:34px; padding:0 12px; font-size:13px; }
-    .reader-summary { order:1; margin:15px 0 0; padding-top:16px; border-top:1px solid var(--c-border-soft); }
+    .reader-summary { margin:0; }
     .reader-summary .prose { font-size:15px; line-height:1.8; letter-spacing:normal; overflow-wrap:anywhere; }
-    .reader-extras { order:2; }
-    .reader-rest { order:3; margin-top:22px; }
+    .reader-rest { margin-top:0; }
     .reader-actions { flex:none; align-items:stretch; padding:9px 12px max(9px,env(safe-area-inset-bottom)); gap:8px; }
     .reader-actions .favorite-action { flex-direction:column; gap:1px; min-width:48px; padding:0 4px; font-size:11px; background:transparent; }
 }
