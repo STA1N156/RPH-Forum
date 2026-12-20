@@ -19,7 +19,7 @@
   // Safety net: never leave an image hidden if an event was missed.
   setTimeout(() => {
     for (const img of document.querySelectorAll("img:not(.wx-in)"))
-      if (img.complete) reveal(img);
+      if (img.complete && img.hasAttribute("src")) reveal(img);
     root.classList.add("wx-settled");
   }, 2600);
 

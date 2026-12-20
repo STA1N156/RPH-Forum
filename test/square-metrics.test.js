@@ -9,7 +9,7 @@ function setup() {
   const ctx = vm.createContext({
     window: {}, AbortController, SquareAPI: api,
     Vue: { createApp: () => ({
-      mount() {}, directive() {}, component(name, def) { components[name] = def; },
+      config: { globalProperties: {} }, mount() {}, directive() {}, component(name, def) { components[name] = def; },
     }) },
     sectionsMixin: {}, hubMixin: {}, readingMixin: {}, remoteMixin: {}, noticeMixin: {},
     SquareDraw: {}, SquareDiscussion: {},

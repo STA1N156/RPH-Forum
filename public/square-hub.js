@@ -56,6 +56,20 @@ const SquareAPI = (() => {
     checkAccount();
     return pageToken ? { Authorization: "Bearer " + pageToken } : {};
   }
+  // 内嵌浏览器可能不带资源 Cookie。只对本站固定的缩略图接口附带当前账号。
+  async function readCover(src, signal, priority) {
+    if (!/^\/api\/cards\/[A-Za-z0-9_-]+\/thumbnail\?w=(?:240|352|480)$/.test(src))
+      throw Error("封面地址无效");
+    const response = await fetch(src, {
+      headers: accountHeaders(), mode: "same-origin", redirect: "error",
+      cache: "no-store", signal, priority,
+    });
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("image/"))
+      throw Object.assign(Error("封面不可用"), { status: response.status });
+    const blob = await response.blob();
+    checkAccount();
+    return blob;
+  }
   async function logout() {
     checkAccount();
     if (!pageToken) return false;
@@ -392,6 +406,7 @@ const SquareAPI = (() => {
   return {
     rules,
     api,
+    readCover,
     adminApi,
     page,
     authors,
@@ -434,7 +449,6 @@ const hubMixin = {
     },
   },
   methods: {
-    coverAt(src, width) { return coverAt(src, width); },
     studio(open, id, section) {
       const target = SquareAPI.href(open, id, section);
       if (open === "reviews" || section === "review") {

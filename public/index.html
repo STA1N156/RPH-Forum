@@ -149,7 +149,7 @@
               <template v-if="term.trim()">
                 <b v-if="searchHits.length" class="wx-suggest-head">作品</b>
                 <button v-for="c in searchHits" class="hit" @click="detail(c,'搜索')">
-                  <img v-if="p.images" decoding="async" :src="coverAt(c.cover,240)" alt="" />
+                  <img v-if="p.images" decoding="async" v-cover="$cover(c,240)" alt="" />
                   <span>{{c.name}}</span>
                   <span v-if="c.featured" class="wx-featured">精选</span>
                   <small>{{c.user}}</small>
@@ -312,10 +312,10 @@
                   <p v-else-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelves.has(k)">{{retryingShelves.has(k)?'正在重试…':'重试'}}</button></p>
                   <p v-else-if="!ordered[k].length" class="wx-rec-note">当前分区暂无作品</p>
                   <div v-if="k==='newest'" class="arrival-grid" :style="{'--slots':newCount}">
-                    <div v-for="c in highlights[k]" :key="c.id" class="arrival" :data-id="c.id">
+                    <div v-for="(c,i) in highlights[k]" :key="c.id" class="arrival" :data-id="c.id">
                       <button class="front-link" @click="readGroup(c,highlights[k],k)" :title="c.name">
                         <span v-if="c.featured" class="wx-featured" :class="{'on-cover':p.images}">精选</span>
-                        <span v-if="p.images" class="tile-art"><img decoding="async" fetchpriority="high" :src="coverAt(c.cover,width<=700?352:480)" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
+                        <span v-if="p.images" class="tile-art"><img decoding="async" :loading="width<=700&&i>=3?'lazy':'eager'" :fetchpriority="width<=700&&i>=3?'low':'high'" v-cover="$cover(c,width<=700?352:480)" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
                         <b>{{c.name}}</b>
                       </button>
                       <div class="line-meta">
@@ -329,7 +329,7 @@
                   <div v-else class="release-grid">
                     <div v-for="c in highlights[k]" :key="c.id" class="release" :data-id="c.id">
                       <button class="release-open" :title="c.name" @click="readGroup(c,highlights[k],k)">
-                        <img v-if="p.images" loading="lazy" decoding="async" :src="coverAt(c.cover,240)" alt="" />
+                        <img v-if="p.images" loading="lazy" decoding="async" v-cover="$cover(c,240)" alt="" />
                         <span class="row-text">
                           <b><span v-if="c.featured" class="wx-featured">精选</span>{{c.name}}</b>
                           <span v-if="p.summary" class="row-preview">{{c.text}}</span>
@@ -390,7 +390,7 @@
                             :data-id="c.id"
                           >
                             <em>{{i+1}}</em>
-                            <img v-if="p.images" decoding="async" :src="coverAt(c.cover,240)" loading="lazy" alt="" />
+                            <img v-if="p.images" decoding="async" v-cover="$cover(c,240)" loading="lazy" alt="" />
                             <span class="rank-copy"><b>{{c.name}}</b><small><span v-if="c.featured" class="wx-featured">精选</span>{{c.user}}</small><square-stats :card="c"></square-stats></span>
                           </button>
                         </div>
@@ -419,7 +419,7 @@
                     <div v-for="c in recHome.items" :key="c.id" v-rec="c" class="arrival" :data-id="c.id">
                       <button class="front-link" @click="readGroup(c,recHome.items,'随机推荐')" :title="c.name">
                         <span v-if="c.featured" class="wx-featured" :class="{'on-cover':p.images}">精选</span>
-                        <span v-if="p.images" class="tile-art"><img decoding="async" :src="coverAt(c.cover,width<=700?352:480)" alt="" loading="lazy" /><small v-if="c.recommendation_reason" class="wx-reason">{{c.recommendation_reason}}</small></span>
+                        <span v-if="p.images" class="tile-art"><img decoding="async" v-cover="$cover(c,width<=700?352:480)" alt="" loading="lazy" /><small v-if="c.recommendation_reason" class="wx-reason">{{c.recommendation_reason}}</small></span>
                         <b>{{c.name}}</b>
                       </button>
                       <div class="line-meta">
@@ -461,7 +461,7 @@
                       :data-id="c.id"
                     >
                       <span v-if="c.featured" class="wx-featured" :class="{'on-cover':p.images}">精选</span>
-                      <span class="tile-art" v-if="p.images"><img decoding="async" :src="coverAt(c.cover,width<=700?352:480)" loading="lazy" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
+                      <span class="tile-art" v-if="p.images"><img decoding="async" v-cover="$cover(c,width<=700?352:480)" loading="lazy" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
                       <b>{{c.name}}</b>
                       <small>{{c.user}}</small>
                       <square-stats :card="c"></square-stats>
@@ -556,7 +556,7 @@
               <div class="board-list" :class="{'favorite-board':ranking==='favorites'}">
                 <button class="board-entry" v-for="(c,i) in boardRows" :key="c.id" @click="readGroup(c,boardRows,rankLabel(ranking))" :data-id="c.id" :class="{podium:boardOffset+i<3}">
                   <em>{{boardOffset+i+1}}</em>
-                  <img v-if="p.images" decoding="async" :src="coverAt(c.cover,240)" loading="lazy" alt="" />
+                  <img v-if="p.images" decoding="async" v-cover="$cover(c,240)" loading="lazy" alt="" />
                   <div>
                     <b>{{c.name}}</b>
                     <small><span v-if="c.featured" class="wx-featured">精选</span>{{c.user}}<template v-if="c.worldbook_entry_count"> · 世界书 {{fmt(c.worldbook_entry_count)}}</template><template v-if="c.ui_template_variable_count"> · 变量 {{c.ui_template_variable_count}}</template></small>
@@ -744,7 +744,7 @@
                         <img
                           :loading="readingIndices.get(c.id)<5?'eager':'lazy'"
                           :style="{aspectRatio:p.mode==='瀑布'?c.ratio:null}"
-                          decoding="async" :src="coverAt(c.cover,p.mode==='列表'?240:width<=700&&p.phone>=3?352:480)"
+                          decoding="async" v-cover="$cover(c,p.mode==='列表'?240:width<=700&&p.phone>=2?352:480)"
                           alt=""
                         />
                         <span v-if="c.featured" class="wx-featured on-cover">精选</span>

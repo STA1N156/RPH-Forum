@@ -20,11 +20,11 @@ function plaza(saved = {}) {
         tour(app, id) { calls.push(["chapter", id]); },
       },
     },
-    Vue: { createApp(c) { config = c; return { mount() {}, component() {}, directive() {} }; } },
+    Vue: { createApp(c) { config = c; return { config: { globalProperties: {} }, mount() {}, component() {}, directive() {} }; } },
     sectionsMixin: {}, hubMixin: {}, readingMixin: {}, remoteMixin: {}, noticeMixin: {},
-    SquareDraw: {}, SquareDiscussion: {}, SquareReader: {},
+    SquareAPI: {}, SquareDraw: {}, SquareDiscussion: {}, SquareReader: {},
   };
-  vm.runInNewContext(read("square-mate.js") + "\n;" + read("square.js"), ctx);
+  vm.runInNewContext(read("square-catalog.js") + "\n;" + read("square-mate.js") + "\n;" + read("square.js"), ctx);
   return { app: { ...config.data(), ...config.methods }, calls, art: ctx.window.SquareMate, slides: config.computed.heroSlides() };
 }
 

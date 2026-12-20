@@ -4,7 +4,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
 
-const source = ["square-reading.js", "square-motion.js", "square.js"]
+const source = ["square-catalog.js", "square-reading.js", "square-motion.js", "square.js"]
   .map((file) => readFileSync(join(__dirname, "../public", file), "utf8"))
   .join("\n;");
 
@@ -60,7 +60,7 @@ function page({ width = 390, native = false } = {}) {
     CSS: { escape: String }, cancelAnimationFrame() {}, setTimeout() {},
     Vue: {
       markRaw: (value) => value, nextTick,
-      createApp(config) { options = config; return { component() {}, directive() {}, mount() {} }; },
+      createApp(config) { options = config; return { config: { globalProperties: {} }, component() {}, directive() {}, mount() {} }; },
     },
     sectionsMixin: {}, hubMixin: {}, remoteMixin: {sortFromLink: () => undefined}, noticeMixin: {},
     SquareDraw: {}, SquareDiscussion: {}, SquareReader: {},

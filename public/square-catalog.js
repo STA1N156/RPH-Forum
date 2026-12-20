@@ -32,6 +32,141 @@ function coverAt(src, width) {
     src.replace(/\/thumbnail\?w=480$/, "/thumbnail?w=" + width) : src;
 }
 
+// 在模板渲染时读取属性，让 Vue 也能跟踪同一作品的分级确认、封面和权限变化。
+function squareCoverBinding(card, width) {
+  const src = coverAt(card.cover, width);
+  const local = !!src && src.startsWith("/api/cards/") && !card._r18;
+  const restricted = local && !!(card.is_r18 || card.restricted ||
+    (card.review_status && !["approved", "unreviewed"].includes(card.review_status)));
+  return { src, local, restricted };
+}
+
+// 广场、阅读器和抽卡共用。只使用当前可见的 cover，分级确认前它是占位图。
+function squareCoverDirective(api) {
+  const states = new WeakMap();
+  const pending = new Map();
+  const observers = new Map();
+
+  // 详情的前景与背景共用在途请求。最后一个使用者离开时中止，完成后不缓存。
+  function acquire(src, priority, retry) {
+    let job = pending.get(src);
+    if (!job) {
+      job = { users: 0 };
+      pending.set(src, job);
+      const request = async () => {
+        const controller = job.controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+          return await api.readCover(src, controller.signal, priority);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      job.result = request().catch(error => {
+        // 仅网络或服务临时故障重试一次。拒绝访问、已下架和无效图片不重试。
+        if (!job.users || !retry || (error.status && error.status < 500)) throw error;
+        return request();
+      }).finally(() => {
+        if (pending.get(src) === job) pending.delete(src);
+      });
+    }
+    job.users++;
+    return job;
+  }
+
+  function dispose(img) {
+    const state = states.get(img);
+    if (!state) return;
+    states.delete(img);
+    state.stopWatching?.();
+    img.removeEventListener("error", state.fail);
+    if (state.job && --state.job.users === 0 && pending.get(state.src) === state.job) {
+      pending.delete(state.src);
+      state.job.controller.abort();
+    }
+    img.removeAttribute("src");
+    if (state.url) URL.revokeObjectURL(state.url);
+    img.removeAttribute("data-cover-error");
+    img.removeAttribute("data-cover");
+    img.classList.remove("wx-in");
+  }
+
+  function bind(img, { value }) {
+    const { src, local } = value;
+    const restricted = value.restricted && api.token();
+    const lazy = (img.loading ?? img.getAttribute("loading")) === "lazy";
+    const previous = states.get(img);
+    if (previous && previous.src === src && previous.restricted === restricted) {
+      if (!lazy && previous.stopWatching) previous.start();
+      return;
+    }
+    dispose(img);
+    const state = { src, restricted };
+    states.set(img, state);
+    img.setAttribute("data-cover", "");
+    const current = () => states.get(img) === state;
+    function fallback() {
+      img.removeEventListener("error", state.fail);
+      img.setAttribute("data-cover-error", "");
+      img.src = "/wanxiang.svg?v=3";
+    }
+    async function loadBlob(retry) {
+      try {
+        state.job = acquire(src, img.fetchPriority || "auto", retry);
+        const blob = await state.job.result;
+        if (current()) img.src = state.url = URL.createObjectURL(blob);
+      } catch {
+        if (current()) fallback();
+      }
+    }
+    state.fail = () => {
+      if (!current() || !img.complete || img.naturalWidth) return;
+      if (!local || state.job) return fallback();
+      // 普通图优先原生缓存。请求失败时只补一次，兼容旧列表缺少分级字段。
+      img.removeAttribute("src");
+      img.classList.remove("wx-in");
+      loadBlob(false);
+    };
+    function start() {
+      if (!current() || state.started) return;
+      state.started = true;
+      state.stopWatching?.();
+      if (!src) return fallback();
+      img.addEventListener("error", state.fail);
+      if (restricted) loadBlob(true);
+      else img.src = src;
+    }
+    state.start = start;
+    if (!lazy || typeof IntersectionObserver === "undefined") return start();
+    // WebView 原生 lazy 会预取屏外多排，缩到主列表前后一排附近。
+    const root = img.closest("main");
+    let group = observers.get(root);
+    if (!group) {
+      const observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          const next = states.get(entry.target);
+          if (entry.isIntersecting && next?.watcher === observer && next.stopWatching) next.start();
+        }
+      }, { root, rootMargin: "200px 0px" });
+      group = { observer, count: 0 };
+      observers.set(root, group);
+    }
+    state.watcher = group.observer;
+    state.stopWatching = () => {
+      state.watcher = null;
+      state.stopWatching = null;
+      group.observer.unobserve(img);
+      if (--group.count === 0) {
+        group.observer.disconnect();
+        observers.delete(root);
+      }
+    };
+    group.count++;
+    group.observer.observe(img);
+  }
+  return { mounted: bind, updated: bind, beforeUnmount: dispose };
+}
+
 // Only the display copy is condensed. The original tags and list_copy remain intact.
 function prepareCatalog(data) {
   // Local front-page picks use stable IDs so refreshing the sample won't change

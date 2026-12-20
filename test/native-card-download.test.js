@@ -63,6 +63,35 @@ test('native file handoff preserves permissions and counts downloads at preparat
             .run(id, id, owner.id, status, status === 'approved' ? new Date().toISOString() : null, avatar, JSON.stringify({ name: id }));
     }
     db.prepare("INSERT INTO character_card_tags (card_id, tag, tag_key) VALUES ('rated', 'R18', 'r18')").run();
+    await t.test('cookie-less thumbnails accept a bearer token and recheck access after a moderation hold', async t => {
+        const thumbnail = (id, headers = {}) => fetch(base + '/api/cards/' + id + '/thumbnail?w=352', { headers });
+        async function expectImage(response) {
+            assert.equal(response.status, 200);
+            assert.match(response.headers.get('content-type'), /^image\//);
+            assert.ok((await response.arrayBuffer()).byteLength > 0);
+        }
+        await expectImage(await thumbnail('published'));
+        assert.equal((await thumbnail('rated')).status, 404);
+        const rated = await thumbnail('rated', player.headers);
+        await expectImage(rated);
+        assert.equal(rated.headers.get('cache-control'), 'private, no-store');
+        assert.equal((await thumbnail('rated')).status, 404);
+
+        const moderate = body => fetch(base + '/api/moderation/cards/rated/hold', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json', ...reviewer.headers },
+            body: JSON.stringify(body)
+        });
+        const held = await moderate({ action: 'hold', reason: '封面复审' });
+        assert.equal(held.status, 200);
+        const { card } = await held.json();
+        t.after(async () => {
+            const restored = await moderate({ action: 'restore', visibility_version: card.visibility_version });
+            assert.equal(restored.status, 200);
+        });
+        const denied = await thumbnail('rated', player.headers);
+        assert.equal(denied.status, 404);
+        assert.equal(denied.headers.get('cache-control'), 'private, no-store');
+    });
     const prepare = (id, headers, delivery = 'browser') => post('/api/cards/' + id + '/download', headers, { delivery });
     const inline = (id, headers) => post('/api/cards/' + id + '/download', headers, { delivery: 'import', inline: true });
     async function readInline(res) {

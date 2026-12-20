@@ -296,7 +296,7 @@ const SquareDraw = (() => {
         <div class="wx-draw-stage">
           <div class="wx-draw-fan" aria-hidden="true">
             <div class="wx-draw-hand" :class="{'wx-shuffled':draws}" :key="draws">
-              <span v-for="n in 3" :key="n"><img v-if="images && fan[n-1]" :src="fan[n-1].cover" alt=""><ico v-else n="Layers"></ico></span>
+              <span v-for="n in 3" :key="n"><img v-if="images && fan[n-1]" v-cover="$cover(fan[n-1],240)" alt=""><ico v-else n="Layers"></ico></span>
             </div>
           </div>
           <div class="wx-draw-options">
@@ -357,7 +357,7 @@ const SquareDraw = (() => {
           <p class="wx-draw-xr" v-if="cheer" :key="'x'+draws">{{cheer}}</p>
           <article v-if="result.length===1" class="wx-draw-solo" :class="{'wx-draw-fresh':draws,'wx-draw-text':!images}" :key="'s'+draws">
             <button v-if="images" class="wx-draw-flip" @click="$emit('read',result[0],result)" :aria-label="'查看 '+result[0].name">
-              <span class="wx-draw-art"><img :src="result[0].cover" alt=""></span>
+              <span class="wx-draw-art"><img v-cover="$cover(result[0])" alt=""></span>
               <span class="wx-draw-back" aria-hidden="true"><img src="/wanxiang.svg?v=3" alt=""></span>
             </button>
             <div class="wx-draw-info">
@@ -374,7 +374,7 @@ const SquareDraw = (() => {
           <div v-else class="wx-draw-grid" :class="{'wx-draw-fresh':draws,'wx-draw-text':!images}" :key="draws">
             <button v-for="(card,i) in result" :key="card.id" :style="{'--slot':i}" @click="$emit('read',card,result)">
               <span class="wx-draw-flip" v-if="images">
-                <span class="wx-draw-art"><img :src="card.cover" alt=""></span>
+                <span class="wx-draw-art"><img v-cover="$cover(card)" alt=""></span>
                 <span class="wx-draw-back" aria-hidden="true"><img src="/wanxiang.svg?v=3" alt=""></span>
               </span>
               <span class="wx-draw-info">

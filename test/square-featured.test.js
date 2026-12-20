@@ -50,8 +50,8 @@ test("作品有图和无图都只显示一次精选，抽一张和多张共用�
   const results = badges(draw, '<section class="wx-draw-results"', '</section>');
   const [work, plain] = prepare([card, { ...card, id: "plain", is_featured: 0 }]);
   for (const images of [true, false]) {
-    const ctx = { p: { images }, width: 1364, coverAt: src => src, readingIndices: new Map(), savedIds: [], fmt: String, remoteSpec: null, feed: "" };
-    const drawState = { clearRecord() {}, images, draws: 1, currentResult: true, cheer: "", empty: false, drawing: false };
+    const ctx = { p: { images }, width: 1364, $cover: c => c.cover, readingIndices: new Map(), savedIds: [], fmt: String, remoteSpec: null, feed: "" };
+    const drawState = { $cover: ctx.$cover, clearRecord() {}, images, draws: 1, currentResult: true, cheer: "", empty: false, drawing: false };
     assert.deepEqual(shelf({ ...ctx, col: [work] }), ["精选"]);
     assert.deepEqual(shelf({ ...ctx, col: [plain] }), []);
     assert.deepEqual(results({ ...drawState, result: [work] }), ["精选"]);

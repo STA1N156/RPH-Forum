@@ -386,7 +386,6 @@ const SquareReader = {
         this.modBusy = false;
       }
     },
-    coverAt(src, width) { return coverAt(src, width); },
     date(v) {
       return v
         ? new Date(v)
@@ -699,8 +698,8 @@ const SquareReader = {
       <div class="rd-hero">
         <div class="rd-visual" v-if="prefs.images">
           <button class="rd-art" ref="art" aria-label="放大封面" title="放大封面" @click="expandImage">
-            <img :src="card.cover" class="rd-wash" alt="">
-            <img :src="card.cover" class="rd-print" :alt="card.name" @load="tint">
+            <img v-cover="$cover(card)" class="rd-wash" alt="">
+            <img v-cover="$cover(card)" class="rd-print" :alt="card.name" @load="tint">
             <span class="rd-full"><ico n="Maximize2"/></span>
           </button>
           <span v-if="desktop&&(card.worldbook_entry_count||card.ui_template_variable_count)" class="rd-cover-facts">
@@ -712,7 +711,7 @@ const SquareReader = {
         <div v-if="rows.length>1" class="rd-strip">
           <button class="rd-prev rd-icon" @click="move(-1)" :disabled="position===0" title="上一张卡" aria-label="上一张卡"><ico n="ChevronLeft"/></button>
           <div v-if="prefs.images" class="rd-thumbs">
-            <button v-for="r in strip" :key="r.id" :title="r.name" :aria-label="'查看 '+r.name" :aria-current="r.id===card.id?'true':null" @click="r.id!==card.id&&$emit('change',r)"><img :src="coverAt(r.cover,240)" loading="lazy" decoding="async" alt=""></button>
+            <button v-for="r in strip" :key="r.id" :title="r.name" :aria-label="'查看 '+r.name" :aria-current="r.id===card.id?'true':null" @click="r.id!==card.id&&$emit('change',r)"><img v-cover="$cover(r,240)" loading="lazy" decoding="async" alt=""></button>
           </div>
           <span v-else>{{source}} · {{position+1}} / {{rows.length}}</span>
           <span v-if="prefs.images" class="rd-pos">{{position+1}} / {{rows.length}}</span>
@@ -800,7 +799,7 @@ const SquareReader = {
           <h3>相似推荐</h3>
           <div :class="{solo:similar.length===1}">
             <button v-for="x in similar" :key="x.card.id" :data-id="x.card.id" @click="$emit('more',x.card,similar.map(s=>s.card),'相似推荐')" :title="x.card.name">
-              <img v-if="prefs.images" :src="coverAt(x.card.cover,240)" loading="lazy" decoding="async" alt="">
+              <img v-if="prefs.images" v-cover="$cover(x.card,240)" loading="lazy" decoding="async" alt="">
               <span><b>{{x.card.name}}</b><small><span v-if="x.card.featured" class="wx-featured">精选</span>{{x.why.join(' · ')}}</small></span>
             </button>
           </div>
@@ -815,7 +814,9 @@ const SquareReader = {
       </template>
       <button v-else @click="transfer('download',$event.currentTarget)" :disabled="!!transferMode" class="wx-download rd-get"><ico n="Download"/>下载角色卡</button>
       <div v-if="importProgress" class="wx-transfer wx-import-progress" ref="transferPanel" tabindex="-1">
-        <card-transfer-progress :state="importProgress" :name="importProgress.name||card.name" :cover="prefs.images?card.cover:null"/>
+        <card-transfer-progress :state="importProgress" :name="importProgress.name||card.name">
+          <template #art><img v-if="prefs.images" v-cover="$cover(card,240)" alt="" decoding="async" class="rph-meter-art"></template>
+        </card-transfer-progress>
       </div>
       <div class="wx-transfer" v-else-if="transferMode" ref="transferPanel" tabindex="-1" role="alertdialog" aria-label="确认获取角色卡">
         <b>{{transferMode==='login'?'登录后下载':transferMode==='empty'?'下载次数不足':transferMode==='sample'?'预览里没有这张卡的文件':transferMode==='download'?'下载角色卡':'导入 RP-Hub'}}</b>
@@ -859,7 +860,7 @@ const SquareReader = {
     </form>
   </dialog>
   <div v-if="zoom" class="rd-zoom" role="group" aria-label="封面大图">
-    <button @click="large=!large" :class="{large}" aria-label="切换缩放"><img :src="card.cover" :alt="card.name"></button>
+    <button @click="large=!large" :class="{large}" aria-label="切换缩放"><img v-cover="$cover(card)" :alt="card.name"></button>
     <button ref="exitZoom" class="rd-icon" title="关闭大图" aria-label="关闭大图" @click="unzoom"><ico n="X"/></button>
   </div>
 </div>`,

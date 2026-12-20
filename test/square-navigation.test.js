@@ -5,7 +5,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 // 运行实际入口和路由，模拟浏览器历史及工作台往返，不需要线上账号。
-const source = ["square-sections", "square-remote", "square-hub", "square"]
+const source = ["square-catalog", "square-sections", "square-remote", "square-hub", "square"]
   .map(name => readFileSync(join(__dirname, "../public", name + ".js"), "utf8")).join("\n;");
 function page(path, previous = null, request = async () => ({}), storage = new Map(), catalog = async () => []) {
   const location = new URL(path, "https://example.invalid");
@@ -47,7 +47,7 @@ function page(path, previous = null, request = async () => ({}), storage = new M
     matchMedia: () => ({ matches: true }), document: { querySelector() { return null; } },
     Vue: {
       reactive: value => value, nextTick: cb => Promise.resolve().then(cb),
-      createApp(options) { root = options; return { mount() {}, directive() {}, component() {} }; },
+      createApp(options) { root = options; return { config: { globalProperties: {} }, mount() {}, directive() {}, component() {} }; },
     },
     SquareDiscovery: { rules: () => ({ params: new URLSearchParams() }) },
     SquareDraw: {}, SquareReader: {}, readingMixin: {}, noticeMixin: {},

@@ -134,7 +134,7 @@ window.CardImport = (() => {
     },
     template: `<section class="rph-meter" :class="['is-'+state.phase,{'is-busy':percent===null}]">
       <div class="rph-meter-info">
-        <img v-if="cover" :src="cover" alt="" decoding="async" class="rph-meter-art">
+        <slot name="art"><img v-if="cover" :src="cover" alt="" decoding="async" class="rph-meter-art"></slot>
         <div class="rph-meter-text">
           <span v-if="name" class="rph-meter-name">{{name}}</span>
           <strong role="status" aria-live="polite" aria-atomic="true">{{title}}</strong>

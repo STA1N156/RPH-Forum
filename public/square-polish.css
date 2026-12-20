@@ -415,6 +415,13 @@ html:not(.wx-settled) #app .plaza > :is(.rail:nth-of-type(4), .end-home) {
 }
 
 /* ---------- 图片淡入与占位 ---------- */
+#root img[data-cover]:not([src]) { visibility: hidden; }
+#root img[data-cover-error] {
+  object-fit: scale-down;
+  background: var(--field);
+  filter: grayscale(1);
+  opacity: .4;
+}
 .wx-fade-ready
   #app
   :is(.tile-art, .cover, .release-open, .board-entry, .rd-more, .rd-thumbs, .hit)

@@ -1442,6 +1442,8 @@ const app = createApp({
     }
   },
 });
+app.config.globalProperties.$cover = squareCoverBinding;
+app.directive("cover", squareCoverDirective(SquareAPI));
 app.component("square-draw", SquareDraw);
 // 推荐卡进入屏幕时记一次曝光，推荐规则的轮换靠它，和原广场相同。
 if (typeof discoveryHistory !== "undefined")
