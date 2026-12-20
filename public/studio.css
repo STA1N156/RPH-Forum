@@ -2672,3 +2672,11 @@ html[data-space-form] .studio .modal-panel {
   --cup-link: var(--c-accent-text);
   --cup-tint: var(--c-accent-soft);
 }
+
+/* 下架复核按卡面排：和上面的筛选按钮对齐，底部留出边距。 */
+.studio .card-holds .hold-cards {
+  padding: 2px 20px 20px;
+}
+.studio .card-holds .hold-cards .hold-reason {
+  margin: 0;
+}

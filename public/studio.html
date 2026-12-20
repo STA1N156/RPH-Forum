@@ -539,7 +539,7 @@
             </details>
             <card-holds v-if="isReviewQueue && studio.modTab === 'card-holds'" class="mod-panel"
                 id="card-holds" ref="cardHolds" :key="isAdmin ? 'admin-holds' : 'holds-' + currentUser.id"
-                :auth-headers="moderationAuthHeaders" :format-date="formatDate" @open-card="openCardFromLink"></card-holds>
+                :auth-headers="moderationAuthHeaders" :format-date="formatDate" :cover-binding="coverBinding" @open-card="openCardFromLink" @delete-card="deleteCard"></card-holds>
             <rejection-history v-if="isReviewQueue && studio.modTab === 'rejections'" class="mod-panel"
                 id="rejection-inbox" ref="rejectionHistory" :key="isAdmin ? 'admin' : currentUser.id" :auth-headers="moderationAuthHeaders"
                 @open-card="openCardFromLink"></rejection-history>
