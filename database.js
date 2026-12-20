@@ -416,6 +416,8 @@ function initDatabase() {
     try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_newapi_user_unique ON users(newapi_user_id) WHERE newapi_user_id IS NOT NULL AND newapi_user_id != ''"); } catch (e) { /* index exists */ }
     try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users(email COLLATE NOCASE) WHERE email IS NOT NULL AND email != ''"); } catch (e) { /* index exists */ }
     try { db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 0'); } catch (e) { /* column exists */ }
+    // 为 1 时登录后只能先改密码，其他接口一律拒绝。
+    try { db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE users ADD COLUMN is_moderator INTEGER DEFAULT 0'); } catch (e) { /* column exists */ }
     try { db.exec('CREATE INDEX IF NOT EXISTS idx_users_is_moderator ON users(is_moderator)'); } catch (e) { /* index exists */ }
     try { db.exec('ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0'); } catch (e) { /* column exists */ }
@@ -955,6 +957,37 @@ function initDatabase() {
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS idx_card_revisions_queue ON card_revisions(status, submitted_at);
     `);
+    if (process.env.NODE_ENV === 'production'
+        && !db.prepare("SELECT 1 FROM settings WHERE key = 'forced_password_change_20261221'").get()) {
+        // 12 月 21 日有账号被盗用：所有已有账号下次登录都要先设新密码。只执行一次，之后注册的账号不受影响。
+        db.transaction(() => {
+            const flagged = db.prepare('UPDATE users SET must_change_password = 1').run().changes;
+            db.prepare("INSERT INTO settings (key, value) VALUES ('forced_password_change_20261221', ?)")
+                .run(JSON.stringify({ at: new Date().toISOString(), users: flagged }));
+            console.warn(`[Security] Required ${flagged} accounts to set a new password at next sign-in.`);
+        })();
+    }
+    if (process.env.NODE_ENV === 'production'
+        && !db.prepare("SELECT 1 FROM settings WHERE key = 'unreviewed_zone_closed_20261221'").get()) {
+        // 12 月 21 日起关闭无审核区（无收益专区）：区里的卡一律改为退回，作者想继续公开就编辑后走正常审核。
+        // 原来的状态记在 closed_unreviewed_cards，需要时可以按这张表恢复。只执行一次。
+        db.exec(`CREATE TABLE IF NOT EXISTS closed_unreviewed_cards (
+            card_id TEXT PRIMARY KEY REFERENCES character_cards(id) ON DELETE CASCADE,
+            previous_rejection_reason TEXT,
+            closed_at TEXT NOT NULL
+        ) WITHOUT ROWID`);
+        db.transaction(() => {
+            const now = new Date().toISOString();
+            db.prepare(`INSERT OR IGNORE INTO closed_unreviewed_cards (card_id, previous_rejection_reason, closed_at)
+                SELECT id, rejection_reason, ? FROM character_cards WHERE review_status = 'unreviewed'`).run(now);
+            const closed = db.prepare(`UPDATE character_cards SET review_status = 'rejected', rejection_reason = ?, reviewed_at = ?
+                WHERE review_status = 'unreviewed'`)
+                .run('无审核区已关闭，这张卡已下架。想继续公开，请编辑后提交正常审核。', now).changes;
+            db.prepare("INSERT INTO settings (key, value) VALUES ('unreviewed_zone_closed_20261221', ?)")
+                .run(JSON.stringify({ at: now, cards: closed }));
+            console.warn(`[Security] Closed the unreviewed zone: ${closed} cards taken down.`);
+        })();
+    }
     // Older previews already have drafts. Give each one a stable identity without
     // changing its submission timestamp or sorting position.
     if (!db.pragma('table_info(card_revisions)').some(column => column.name === 'revision_version')) {

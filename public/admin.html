@@ -1072,6 +1072,20 @@
                                     </div>
                                 </div>
                             </div>
+
+                            <!-- Sign-in security -->
+                            <div v-show="settingsIndex===7" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                                <h3 class="text-lg font-bold text-gray-900 mb-2">让所有人重新登录</h3>
+                                <p class="text-sm text-gray-500 mb-4">发现账号被盗用时使用。所有账号（包括审核员和管理员）的登录立即失效，每个人都要重新输入密码登录，未用完的邮箱验证码也会作废。点完后你也会退出后台。</p>
+                                <label class="flex items-center gap-2 text-sm text-gray-700 mb-4">
+                                    <input v-model="requirePasswordChange" type="checkbox" class="w-4 h-4 rounded">
+                                    同时要求所有用户重新登录后先设置新密码（旧密码失效）
+                                </label>
+                                <button @click="revokeAllSessions" :disabled="revokingSessions" class="inline-flex items-center gap-2 bg-red-600 text-white px-6 py-2.5 rounded-xl hover:bg-red-700 transition text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed">
+                                    {{ revokingSessions ? '处理中...' : '让所有人重新登录' }}
+                                </button>
+                                <p v-if="revokeResult" class="mt-3 text-sm text-green-700">{{ revokeResult }}</p>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1127,7 +1141,7 @@
                     {id:'logs', title:'操作日志', icon:'ScrollText', load:loadLogs},
                     {id:'settings', title:'系统设置', icon:'Settings', load:loadSettings}
                 ];
-                const settingsPanels=['站点设置','人机验证','展示窗','网站公告','邮件','STA1N API','数据管理'];
+                const settingsPanels=['站点设置','人机验证','展示窗','网站公告','邮件','STA1N API','数据管理','登录安全'];
                 const settingsIndex=ref(0);
                 function selectPanel(index, event) {
                     settingsIndex.value=index;
@@ -1840,6 +1854,8 @@
                         admin_delete_ui_template: '管理员删模板',
                         admin_delete_ui_template_comment: '管理员删模板评论',
                         admin_update_turnstile_settings: '更新 Turnstile 配置',
+                        revoke_all_sessions: '让所有人重新登录',
+                        change_password: '修改密码',
                         moderator_delete_ui_template: '前台审核员删模板',
                         upload_unreviewed: '上传到无收益专区',
                         upload_ui_template: '上传模板',
@@ -2110,6 +2126,33 @@
                     setTimeout(() => a.remove(), 1000);
                 }
 
+                const revokingSessions = ref(false);
+                const revokeResult = ref('');
+                const requirePasswordChange = ref(true);
+                async function revokeAllSessions() {
+                    const message = '所有账号（包括审核员和管理员）的登录会立即失效，每个人都要重新登录，正在进行的上传或下载可能中断。'
+                        + (requirePasswordChange.value ? '用户登录后必须先设置新密码才能继续使用。' : '') + '确定继续吗？';
+                    if (!await askAction('让所有人重新登录', message, '全部下线', {destructive:true})) return;
+                    revokingSessions.value = true;
+                    revokeResult.value = '';
+                    try {
+                        const resp = await fetch(API_BASE + '/api/admin/sessions/revoke-all', {
+                            method: 'POST',
+                            headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ require_password_change: requirePasswordChange.value })
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (!resp.ok) throw new Error(data.error || '操作失败');
+                        revokeResult.value = `已让 ${data.users} 个用户、${data.admins} 个管理员账号下线。`;
+                        showToast('已让所有人下线，请重新登录后台', 'success');
+                        setTimeout(handleLogout, 1800);
+                    } catch (err) {
+                        showToast(err.message || '操作失败', 'error');
+                    } finally {
+                        revokingSessions.value = false;
+                    }
+                }
+
                 async function exportData() {
                     dataExporting.value = true;
                     let prepareTimer = null;
@@ -2245,7 +2288,8 @@
                     ipBanData, ipBanForm, ipBanSaving, loadIpBans, createIpBan, removeIpBan,
                     siteSettings, showcaseForm, showcaseSaving, saveShowcase, announcementSaving, emailSettings, emailSettingsSaving, turnstileSettings, turnstileSettingsSaving, newApiSettings, newApiSettingsSaving,
                     settingsSaving, loadSettings, saveSettings, pushAnnouncement, disableAnnouncement, saveEmailSettings, saveTurnstileSettings, saveNewApiSettings,
-                    dataExporting, dataImporting, importResult, exportProgress, exportData, importData
+                    dataExporting, dataImporting, importResult, exportProgress, exportData, importData,
+                    revokingSessions, revokeResult, revokeAllSessions, requirePasswordChange
                 };
             }
         });

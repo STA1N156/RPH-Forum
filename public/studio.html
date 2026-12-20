@@ -640,15 +640,7 @@
                         <span v-if="isReviewQueue && studio.reviewCounts.templates != null" class="st-count" :class="{ quiet: !studio.reviewCounts.templates }">{{ studio.reviewCounts.templates }}</span>
                         <span v-else-if="currentTab !== 'mine' || (viewingOwnCards && contentSection === 'uitemplates' && !loading)" class="text-[10px] opacity-80">{{ currentTab === 'mine' ? currentListLength : uiTemplateCardsCount }}</span>
                     </button>
-                    <button v-if="(currentTab === 'author' && isSelf(viewingAuthor.id) && cardSectionCounts.unreviewed > 0) || viewingOwnCards" @click="contentSection = 'unreviewed'" :aria-pressed="contentSection === 'unreviewed'"
-                            class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 flex-shrink-0"
-                            :class="contentSection === 'unreviewed'
-                                ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-100'
-                                : 'bg-white text-blue-600 border-blue-100 hover:border-blue-300 hover:bg-blue-50'">
-                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M5.07 19h13.86A2 2 0 0020.66 16L13.73 4a2 2 0 00-3.46 0L3.34 16A2 2 0 005.07 19z"/></svg>
-                        无收益区
-                        <span v-if="currentTab !== 'mine' || (contentSection === 'unreviewed' && !loading)" class="text-[10px] opacity-70">{{ currentTab === 'mine' ? currentListLength : cardSectionCounts.unreviewed }}</span>
-                    </button>
+                    <!-- 无审核区（无收益专区）已于 12 月 21 日关闭，入口一并移除。 -->
                 </div>
             </div>
                 <a v-if="currentTab === 'all'" class="past-events-trigger" href="/events/archive.html">
@@ -656,10 +648,7 @@
                 </a>
             </div>
 
-            <p v-if="contentSection === 'unreviewed'" class="section-note leading-relaxed">
-                <template v-if="currentTab === 'mine'">这些作品不产生收益。取消隐藏或通过复核后，作品仍保留在无收益区。</template>
-                <template v-else>下载不消耗次数。广场不对无收益专区内容和质量负责。</template>
-            </p>
+
 
             <nav v-if="isDiscoveryList" ref="feedToolbar" tabindex="-1" class="st-genres" aria-label="按题材筛选">
               <button v-for="genre in discoveryGenres" :key="genre" type="button" :aria-pressed="discoveryGenre===genre" @click="discoveryGenre=genre">{{genre||'全部题材'}}</button>
@@ -1971,6 +1960,7 @@
                   <button type="button" class="st-sign" @click="sendBindEmailCode" :disabled="bindEmailSending || bindEmailCooldown>0 || !turnstileState.verified">{{bindEmailSending?'发送中':bindEmailCooldown>0?bindEmailCooldown+'s':'发送验证码'}}</button>
                 </span>
               </label>
+              <label v-if="emailChangeMode">当前密码<input v-model="bindEmailForm.currentPassword" type="password" autocomplete="current-password" placeholder="确认是你本人在更换"></label>
               <p v-if="bindEmailError" role="alert" class="text-red-500">{{bindEmailError}}</p>
               <p v-if="bindEmailMessage" role="status" class="text-green-600">{{bindEmailMessage}}</p>
               <button type="submit" class="st-primary">{{emailChangeMode?'确认更换':'完成绑定'}}<st-icon name="ArrowRight"></st-icon></button>
@@ -1978,6 +1968,25 @@
             <footer>
               <button v-if="emailChangeMode" @click="showEmailBindModal=false">取消</button>
               <button v-else @click="handleUserLogout()">退出账号</button>
+            </footer>
+          </section>
+        </div>
+
+        <div v-if="showPasswordModal" class="st-screen fixed inset-0 z-[115]">
+          <section class="st-access" role="dialog" aria-modal="true" aria-labelledby="st-password-title">
+            <header><st-icon name="ShieldCheck"></st-icon><b>账号安全</b></header>
+            <h2 id="st-password-title">{{passwordForm.forced?'请先设置新密码':'修改密码'}}</h2>
+            <p>{{passwordForm.forced?'广场近期有账号被他人盗用。为了你的账号安全，设置一个新密码后才能继续使用，旧密码会失效。':'改好后，其他设备上的登录会失效，需要用新密码重新登录。'}}</p>
+            <form @submit.prevent="submitPasswordChange">
+              <label v-if="passwordForm.askCurrent">当前密码<input v-model="passwordForm.current" type="password" autocomplete="current-password" required></label>
+              <label>新密码<input v-model="passwordForm.next" type="password" autocomplete="new-password" minlength="6" placeholder="至少 6 位，别和其他网站用同一个" required></label>
+              <label>再输一次新密码<input v-model="passwordForm.confirm" type="password" autocomplete="new-password" minlength="6" required></label>
+              <p v-if="passwordForm.error" role="alert" class="text-red-500">{{passwordForm.error}}</p>
+              <button type="submit" class="st-primary" :disabled="passwordForm.saving">{{passwordForm.saving?'保存中':'确认修改'}}<st-icon name="ArrowRight"></st-icon></button>
+            </form>
+            <footer>
+              <button v-if="passwordForm.forced" @click="cancelForcedPasswordChange">先不改，退出登录</button>
+              <button v-else @click="showPasswordModal=false">取消</button>
             </footer>
           </section>
         </div>
@@ -2011,6 +2020,13 @@
                             <p class="text-xs text-gray-500 mt-1 truncate">{{ currentUser.email || '未绑定邮箱' }}</p>
                         </div>
                         <button type="button" @click="openEmailChange" class="flex-shrink-0 px-3 py-1.5 rounded-xl border border-gray-200 text-sm font-bold text-gray-600 hover:bg-gray-50 transition-colors">更换邮箱</button>
+                    </div>
+                    <div class="st-option flex items-center justify-between gap-4 py-2">
+                        <div class="min-w-0">
+                            <div class="text-base font-bold text-gray-900">登录密码</div>
+                            <p class="text-xs text-gray-500 mt-1">改好后其他设备需要重新登录</p>
+                        </div>
+                        <button type="button" @click="openPasswordChange()" class="flex-shrink-0 px-3 py-1.5 rounded-xl border border-gray-200 text-sm font-bold text-gray-600 hover:bg-gray-50 transition-colors">修改密码</button>
                     </div>
                     <div class="st-option flex items-center justify-between gap-4 py-2">
                         <div class="min-w-0">

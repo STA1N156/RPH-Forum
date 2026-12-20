@@ -163,6 +163,7 @@ const SquareAPI = (() => {
       }
     }
   }
+  let passwordRedirected = false;
   async function api(
     path,
     body,
@@ -185,6 +186,12 @@ const SquareAPI = (() => {
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
+    // 账号被要求重设密码：交给创作中心弹出「设置新密码」，改完才能继续用广场。
+    if (res.status === 403 && data?.code === "PASSWORD_CHANGE_REQUIRED" && !passwordRedirected) {
+      passwordRedirected = true;
+      const back = location.pathname + location.search + location.hash;
+      location.assign("/studio.html?" + new URLSearchParams({ back }));
+    }
     if (!res.ok || data === null)
       throw Error(data?.error || "请求未完成，请稍后重试");
     return data;

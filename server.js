@@ -67,10 +67,32 @@ const TRUST_PROXY_SETTING = process.env.TRUST_PROXY === 'false'
     : (process.env.TRUST_PROXY === 'true' || !process.env.TRUST_PROXY ? true : process.env.TRUST_PROXY);
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || (IS_PRODUCTION ? '' : '123456');
 const EXPLICIT_JWT_SECRET = (process.env.JWT_SECRET || '').trim();
-const DERIVED_JWT_SECRET = process.env.ADMIN_PASSWORD
-    ? crypto.createHash('sha256').update(`rp-forum:${process.env.ADMIN_PASSWORD}`).digest('hex')
-    : '';
-const JWT_SECRET = EXPLICIT_JWT_SECRET || DERIVED_JWT_SECRET || (IS_PRODUCTION ? '' : crypto.randomBytes(32).toString('hex'));
+// 没有显式配置时，用一份存在数据目录里的随机密钥。以前由管理员密码派生：仓库公开，
+// 任何人拿自己的令牌就能离线猜管理员密码，猜中后可以伪造任意账号的令牌。
+// 「全员重新登录」会换掉这份密钥，所有令牌和未用的邮箱验证码随之失效。
+const JWT_SECRET_FILE = path.join(SERVER_DATA_DIR, 'jwt-secret');
+function readStoredJwtSecret() {
+    try {
+        const value = fs.readFileSync(JWT_SECRET_FILE, 'utf8').trim();
+        return /^[a-f0-9]{64,}$/.test(value) ? value : '';
+    } catch {
+        return '';
+    }
+}
+function storeNewJwtSecret() {
+    const secret = crypto.randomBytes(48).toString('hex');
+    fs.mkdirSync(SERVER_DATA_DIR, { recursive: true });
+    const temp = `${JWT_SECRET_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(temp, secret, { mode: 0o600 });
+    fs.renameSync(temp, JWT_SECRET_FILE);
+    return secret;
+}
+let JWT_SECRET = EXPLICIT_JWT_SECRET || readStoredJwtSecret() || storeNewJwtSecret();
+function rotateJwtSecret() {
+    if (EXPLICIT_JWT_SECRET) return false;
+    JWT_SECRET = storeNewJwtSecret();
+    return true;
+}
 const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
 const RESEND_FROM = (process.env.RESEND_FROM || process.env.EMAIL_FROM || '').trim();
 const RESEND_EMAIL_ENDPOINT = 'https://api.resend.com/emails';
@@ -116,7 +138,7 @@ if (!JWT_SECRET) {
 }
 
 if (IS_PRODUCTION && !EXPLICIT_JWT_SECRET) {
-    console.warn('[Security] JWT_SECRET is not set. Falling back to a derived secret from ADMIN_PASSWORD. Set JWT_SECRET explicitly for independent secret rotation.');
+    console.warn('[Security] JWT_SECRET is not set. Using the random secret stored in DATA_DIR/jwt-secret.');
 }
 
 app.set('trust proxy', TRUST_PROXY_SETTING);
@@ -639,15 +661,22 @@ function validateAdminTokenPayload(decoded) {
     return { id: admin.id, username: admin.username, role: 'admin', token_version: admin.token_version || 0 };
 }
 
-function validateUserTokenPayload(decoded) {
+function validateUserTokenPayload(decoded, { allowPasswordChange = false } = {}) {
     if (!decoded || decoded.role !== 'user') return null;
-    const user = db.prepare('SELECT id, username, email, email_verified, download_credits, token_version, is_moderator, is_certified_author, is_banned, ban_reason, comment_email_notifications FROM users WHERE id = ?').get(decoded.id);
+    const user = db.prepare('SELECT id, username, email, email_verified, download_credits, token_version, is_moderator, is_certified_author, is_banned, ban_reason, comment_email_notifications, must_change_password FROM users WHERE id = ?').get(decoded.id);
     if (!user || user.username !== decoded.username || Number(user.token_version || 0) !== Number(decoded.token_version || 0)) {
         return null;
     }
     if (user.is_banned) {
         const err = new Error(user.ban_reason ? `账号已被封禁：${user.ban_reason}` : '账号已被封禁');
         err.code = 'USER_BANNED';
+        throw err;
+    }
+    // 要求重设密码的账号，登录后只能先改密码。
+    if (user.must_change_password && !allowPasswordChange) {
+        const err = new Error('为了账号安全，请先设置新密码');
+        err.code = 'PASSWORD_CHANGE_REQUIRED';
+        err.statusCode = 403;
         throw err;
     }
     return {
@@ -685,7 +714,7 @@ function authenticateAdmin(req, res, next) {
         markPerf(req, 'auth-admin-ok', { adminId: admin.id });
         next();
     } catch (err) {
-        if (err.code === 'USER_BANNED') return res.status(403).json({ error: err.message });
+        if (err.code === 'USER_BANNED' || err.code === 'PASSWORD_CHANGE_REQUIRED') return res.status(403).json({ error: err.message, code: err.code });
         return res.status(401).json({ error: '令牌无效或已过期' });
     }
 }
@@ -706,7 +735,7 @@ function authenticateUser(req, res, next) {
         markPerf(req, 'auth-user-ok', { userId: user.id });
         next();
     } catch (err) {
-        if (err.code === 'USER_BANNED') return res.status(403).json({ error: err.message });
+        if (err.code === 'USER_BANNED' || err.code === 'PASSWORD_CHANGE_REQUIRED') return res.status(403).json({ error: err.message, code: err.code });
         return res.status(401).json({ error: '令牌无效或已过期' });
     }
 }
@@ -726,7 +755,7 @@ function authenticateUserAllowUnbound(req, res, next) {
         markPerf(req, 'auth-user-unbound-ok', { userId: user.id });
         next();
     } catch (err) {
-        if (err.code === 'USER_BANNED') return res.status(403).json({ error: err.message });
+        if (err.code === 'USER_BANNED' || err.code === 'PASSWORD_CHANGE_REQUIRED') return res.status(403).json({ error: err.message, code: err.code });
         return res.status(401).json({ error: '令牌无效或已过期' });
     }
 }
@@ -792,7 +821,7 @@ function requireUserOrAdmin(req, res, next) {
         }
         next();
     } catch (err) {
-        if (err.code === 'USER_BANNED') return res.status(403).json({ error: err.message });
+        if (err.code === 'USER_BANNED' || err.code === 'PASSWORD_CHANGE_REQUIRED') return res.status(403).json({ error: err.message, code: err.code });
         return res.status(401).json({ error: '令牌无效或已过期' });
     }
 }
@@ -824,7 +853,7 @@ function requireModeration(req, res, next) {
         }
         return res.status(403).json({ error: '权限不足' });
     } catch (err) {
-        if (err.code === 'USER_BANNED') return res.status(403).json({ error: err.message });
+        if (err.code === 'USER_BANNED' || err.code === 'PASSWORD_CHANGE_REQUIRED') return res.status(403).json({ error: err.message, code: err.code });
         return res.status(401).json({ error: '令牌无效或已过期' });
     }
 }
@@ -2480,8 +2509,47 @@ app.post('/api/user/login', guardAsync(async (req, res) => {
     const token = generateUserToken(user, res);
     res.json({ 
         token, 
-        user: buildUserResponse(user)
+        user: buildUserResponse(user),
+        ...(user.must_change_password ? { must_change_password: true } : {})
     });
+}));
+
+// 改密码：要输对当前密码。改完旧登录全部失效，当前页面换用新令牌；要求重设密码的账号也从这里解除。
+app.put('/api/user/password', guardAsync(async (req, res) => {
+    const token = getBearerToken(req);
+    if (!token) return res.status(401).json({ error: '请先登录' });
+    let user;
+    try {
+        user = validateUserTokenPayload(jwt.verify(token, JWT_SECRET), { allowPasswordChange: true });
+    } catch (err) {
+        if (err.code === 'USER_BANNED') return res.status(403).json({ error: err.message, code: err.code });
+        return res.status(401).json({ error: '登录状态已失效，请重新登录' });
+    }
+    if (!user) return res.status(401).json({ error: '登录状态已失效，请重新登录' });
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newPassword = String(req.body?.newPassword || '');
+    if (!currentPassword || !newPassword) return res.status(400).json({ error: '请输入当前密码和新密码' });
+    if (newPassword.length < 6) return res.status(400).json({ error: '新密码长度至少6位' });
+    if (newPassword.length > 128) return res.status(400).json({ error: '新密码最多 128 位' });
+    const rate = checkUserLoginRate(getRequestIp(req), `password:${user.id}`);
+    if (rate.blocked) {
+        res.set('Retry-After', String(rate.retryAfter));
+        return res.status(429).json({ error: '尝试太频繁，请稍后再试' });
+    }
+    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id);
+    if (!row?.password_hash || !(await bcrypt.compare(currentPassword, row.password_hash))) {
+        return res.status(403).json({ error: '当前密码不正确' });
+    }
+    if (await bcrypt.compare(newPassword, row.password_hash)) {
+        return res.status(400).json({ error: '新密码不能和当前密码一样' });
+    }
+    const hash = await bcrypt.hash(newPassword, 12);
+    db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?')
+        .run(hash, user.id);
+    logOperation({ userType: 'user', userId: user.id, username: user.username, action: 'change_password', targetType: 'user', targetId: String(user.id), ip: getRequestIp(req) });
+    const updated = getAccountProfile(user.id);
+    const nextToken = generateUserToken(updated, res);
+    res.set('Cache-Control', 'no-store').json({ success: true, token: nextToken, user: buildUserResponse(updated) });
 }));
 
 app.get('/api/user/me', authenticateUserAllowUnbound, (req, res) => {
@@ -2725,7 +2793,7 @@ app.get('/api/users/:id/avatar', (req, res) => {
     res.send(avatar.data);
 });
 
-app.post('/api/user/bind-email', authenticateUserAllowUnbound, (req, res) => {
+app.post('/api/user/bind-email', authenticateUserAllowUnbound, guardAsync(async (req, res) => {
     try {
         const emailCheck = validateQqEmail(req.body.email);
         const email = emailCheck.email;
@@ -2734,6 +2802,21 @@ app.post('/api/user/bind-email', authenticateUserAllowUnbound, (req, res) => {
 
         const existingEmail = db.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE AND id != ?').get(email, req.user.id);
         if (existingEmail) return res.status(409).json({ error: '这个邮箱已经被其他账号绑定' });
+
+        // 换掉已绑定的邮箱要验证当前密码。只凭登录令牌换绑，再用新邮箱找回密码，就能把账号整个夺走。
+        const account = db.prepare('SELECT email, email_verified, password_hash FROM users WHERE id = ?').get(req.user.id);
+        if (account?.email_verified && account.email && normalizeEmail(account.email) !== email) {
+            const password = String(req.body.currentPassword || '');
+            if (!password) return res.status(400).json({ error: '更换邮箱需要输入当前密码' });
+            const rate = checkUserLoginRate(getRequestIp(req), `rebind:${req.user.id}`);
+            if (rate.blocked) {
+                res.set('Retry-After', String(rate.retryAfter));
+                return res.status(429).json({ error: '尝试太频繁，请稍后再试' });
+            }
+            if (!account.password_hash || !(await bcrypt.compare(password, account.password_hash))) {
+                return res.status(403).json({ error: '当前密码不正确' });
+            }
+        }
 
         const codeCheck = verifyEmailCode({ email, purpose: 'bind', userId: req.user.id, code: emailCode });
         if (!codeCheck.ok) return res.status(400).json({ error: codeCheck.error });
@@ -2747,7 +2830,7 @@ app.post('/api/user/bind-email', authenticateUserAllowUnbound, (req, res) => {
         console.error('Bind email error:', err);
         res.status(500).json({ error: '绑定邮箱失败' });
     }
-});
+}));
 
 // 找回密码第一步：邮箱和验证码对上了，页面就进入「设置新密码」；验证码留到第二步再用掉。
 app.post('/api/user/forgot-password/verify', (req, res) => {
@@ -2788,7 +2871,7 @@ app.post('/api/user/forgot-password/reset', guardAsync(async (req, res) => {
         if (!codeCheck.ok) return res.status(400).json({ error: codeCheck.error });
 
         const hash = await bcrypt.hash(newPassword, 12);
-        db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?').run(hash, user.id);
+        db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?').run(hash, user.id);
         logOperation({ userType: 'user', userId: user.id, username: user.username, action: 'reset_password_by_email', targetType: 'user', targetId: String(user.id), ip: getRequestIp(req) });
         res.json({ success: true });
     } catch (err) {
@@ -7072,13 +7155,14 @@ app.put('/api/ui-templates/:id/heat', authenticateAdmin, (req, res) => {
 
 // A native browser download cannot attach the plaza's Authorization header. Only the
 // file route accepts this card-scoped ticket; it is signed with a separate key.
-const CARD_DOWNLOAD_TICKET_KEY = crypto.createHmac('sha256', JWT_SECRET).update('card-download-ticket-v1').digest();
+// 跟着当前签名密钥走：「让所有人重新登录」换掉密钥后，旧票据一并失效。
+const cardDownloadTicketKey = () => crypto.createHmac('sha256', JWT_SECRET).update('card-download-ticket-v1').digest();
 
 function createCardDownloadTicket(req, cardId) {
     const { id, username, role, token_version } = req.admin || req.user;
     const sessionExpiry = jwt.decode(getRequestAuthToken(req)).exp;
     const exp = Math.min(sessionExpiry, Math.floor(Date.now() / 1000) + 300);
-    return jwt.sign({ id, username, role, token_version, exp }, CARD_DOWNLOAD_TICKET_KEY, { audience: cardId });
+    return jwt.sign({ id, username, role, token_version, exp }, cardDownloadTicketKey(), { audience: cardId });
 }
 
 function authenticateCardFile(req, res, next) {
@@ -7087,7 +7171,7 @@ function authenticateCardFile(req, res, next) {
     res.locals.cardMediaCacheControl = 'private, no-store';
     res.set('Cache-Control', res.locals.cardMediaCacheControl);
     try {
-        const claims = jwt.verify(ticket, CARD_DOWNLOAD_TICKET_KEY, { algorithms: ['HS256'], audience: req.params.id });
+        const claims = jwt.verify(ticket, cardDownloadTicketKey(), { algorithms: ['HS256'], audience: req.params.id });
         if (claims.role === 'admin') {
             req.admin = validateAdminTokenPayload(claims);
             if (!req.admin) return res.sendStatus(404);
@@ -8359,6 +8443,32 @@ app.delete('/api/admin/comments/:id', authenticateAdmin, (req, res) => {
     } catch (err) {
         console.error('Admin delete comment error:', err);
         res.status(500).json({ error: '删除失败' });
+    }
+});
+
+// 发现账号被盗用时使用：所有用户、审核员和管理员的登录立即失效。
+// 登录版本号整体加一；没有用环境变量固定密钥时，同时换掉签名密钥，连伪造的令牌也一起作废。
+app.post('/api/admin/sessions/revoke-all', authenticateAdmin, (req, res) => {
+    try {
+        const requirePasswordChange = req.body?.require_password_change === true;
+        const counts = db.transaction(() => ({
+            users: db.prepare(requirePasswordChange
+                ? 'UPDATE users SET token_version = COALESCE(token_version, 0) + 1, must_change_password = 1'
+                : 'UPDATE users SET token_version = COALESCE(token_version, 0) + 1').run().changes,
+            admins: db.prepare('UPDATE admin_users SET token_version = COALESCE(token_version, 0) + 1').run().changes,
+            password_change_required: requirePasswordChange
+        }))();
+        const secretRotated = rotateJwtSecret();
+        logOperation({
+            userType: 'admin', userId: req.admin.id, username: req.admin.username,
+            action: 'revoke_all_sessions', targetType: 'system', targetId: 'sessions',
+            ip: getRequestIp(req), details: { ...counts, secret_rotated: secretRotated }
+        });
+        clearAdminAuthCookie(res);
+        res.set('Cache-Control', 'no-store').json({ success: true, ...counts, secret_rotated: secretRotated });
+    } catch (err) {
+        console.error('Revoke sessions error:', err);
+        res.status(500).json({ error: '操作失败，请重试' });
     }
 });
 

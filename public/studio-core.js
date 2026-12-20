@@ -1405,7 +1405,10 @@ const app = createApp({
         const emailCodeCooldown = ref(0);
         const emailCodeMessage = ref('');
         const showEmailBindModal = ref(false);
-        const bindEmailForm = reactive({ email: '', emailCode: '' });
+        // 修改密码。forced：登录后被要求先设新密码，没改完不建立登录。
+        const showPasswordModal = ref(false);
+        const passwordForm = reactive({ current: '', next: '', confirm: '', error: '', saving: false, forced: false, token: '', askCurrent: true });
+        const bindEmailForm = reactive({ email: '', emailCode: '', currentPassword: '' });
         const bindEmailError = ref('');
         const bindEmailMessage = ref('');
         const bindEmailSending = ref(false);
@@ -1693,6 +1696,9 @@ const app = createApp({
                         showEmailBindModal.value = true;
                         return;
                     }
+                } else if (resp.status === 403 && (await resp.json().catch(() => ({})))?.code === 'PASSWORD_CHANGE_REQUIRED') {
+                    if (token !== userToken.value) return;
+                    openPasswordChange({ forced: true });
                 } else if ([401, 403, 404].includes(resp.status)) {
                     userToken.value = '';
                     currentUser.value = null;
@@ -1906,6 +1912,13 @@ const app = createApp({
                     });
                     return;
                 }
+                if (!isRegister && data.must_change_password) {
+                    // 先不建立登录：设好新密码后用新令牌登录。刚输入的密码就是当前密码。
+                    openPasswordChange({ forced: true, token: data.token, current: userAuthForm.password, askCurrent: false });
+                    showUserAuthModal.value = false;
+                    userAuthForm.password = '';
+                    return;
+                }
                 userToken.value = data.token;
                 currentUser.value = data.user;
                 StudioShell.studio.loginStored = storeLoginChange(data.token, data.user.id);
@@ -1957,11 +1970,65 @@ const app = createApp({
         // Personal settings reuse the bind dialog to replace the login e-mail.
         const emailChangeMode = ref(false);
         const openEmailChange = () => {
-            Object.assign(bindEmailForm, { email: '', emailCode: '' });
+            Object.assign(bindEmailForm, { email: '', emailCode: '', currentPassword: '' });
             bindEmailError.value = '';
             bindEmailMessage.value = '';
             emailChangeMode.value = true;
             showEmailBindModal.value = true;
+        };
+
+        const openPasswordChange = (options = {}) => {
+            Object.assign(passwordForm, { current: '', next: '', confirm: '', error: '', saving: false, forced: false, token: '', askCurrent: true }, options);
+            showUserSettingsModal.value = false;
+            showPasswordModal.value = true;
+        };
+        const cancelForcedPasswordChange = () => {
+            const restored = Boolean(passwordForm.forced && !passwordForm.token);
+            Object.assign(passwordForm, { current: '', next: '', confirm: '', error: '', forced: false, token: '' });
+            showPasswordModal.value = false;
+            // 从已保存的登录恢复时被要求改密码：放弃就等于退出登录。
+            if (restored) {
+                userToken.value = '';
+                currentUser.value = null;
+                storeLoginChange('');
+            }
+        };
+        const submitPasswordChange = async () => {
+            passwordForm.error = '';
+            if (!passwordForm.current) return (passwordForm.error = '请输入当前密码');
+            if (passwordForm.next.length < 6) return (passwordForm.error = '新密码至少 6 位');
+            if (passwordForm.next !== passwordForm.confirm) return (passwordForm.error = '两次输入的新密码不一样');
+            if (passwordForm.next === passwordForm.current) return (passwordForm.error = '新密码不能和当前密码一样');
+            passwordForm.saving = true;
+            try {
+                const resp = await fetch(API_BASE + '/api/user/password', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (passwordForm.token || userToken.value) },
+                    body: JSON.stringify({ currentPassword: passwordForm.current, newPassword: passwordForm.next })
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw new Error(data.error || '修改失败，请重试');
+                const forced = passwordForm.forced;
+                Object.assign(passwordForm, { current: '', next: '', confirm: '', error: '', forced: false, token: '' });
+                showPasswordModal.value = false;
+                userToken.value = data.token;
+                currentUser.value = data.user;
+                StudioShell.studio.loginStored = storeLoginChange(data.token, data.user.id);
+                if (data.user?.requires_email_binding) {
+                    showEmailBindModal.value = true;
+                    showToast('请先绑定邮箱后再进入广场', 'warning');
+                    return;
+                }
+                showToast(forced ? '新密码已设置，欢迎回来' : '密码已修改，其他设备上的登录已失效', 'success');
+                if (forced) {
+                    if (contentSection.value === 'uitemplates') fetchUiTemplates();
+                    else fetchCards();
+                }
+            } catch (err) {
+                passwordForm.error = err.message || '修改失败，请重试';
+            } finally {
+                passwordForm.saving = false;
+            }
         };
 
         const handleBindEmail = async () => {
@@ -1973,7 +2040,8 @@ const app = createApp({
                     headers: userAuthHeaders(),
                     body: JSON.stringify({
                         email: bindEmailForm.email,
-                        emailCode: bindEmailForm.emailCode
+                        emailCode: bindEmailForm.emailCode,
+                        ...(emailChangeMode.value ? { currentPassword: bindEmailForm.currentPassword } : {})
                     })
                 });
                 const data = await resp.json().catch(() => ({}));
@@ -5166,10 +5234,14 @@ const app = createApp({
             if (!text) return '';
             const trimmed = text.trim();
 
+            // 这里的结果直接插进工作台页面，和登录令牌、管理员登录同源。只留排版用的标签：
+            // <iframe srcdoc> 里的脚本与页面同源，曾被用来读取后台设置；按钮、表单和行内事件同理禁用。
+            // 带脚本或交互的简介在下面整体放进沙箱 iframe（renderHtmlFrame），不经过这份清单。
             const cleanConfig = {
-                ADD_TAGS: ['details', 'summary', 'iframe', 'svg', 'path', 'g', 'circle', 'rect', 'defs', 'linearGradient', 'stop', 'style', 'div', 'span', 'script', 'button', 'input'],
-                ADD_ATTR: ['style', 'open', 'srcdoc', 'sandbox', 'frameborder', 'allow', 'allowfullscreen', 'class', 'id', 'viewBox', 'fill', 'stroke', 'stroke-width', 'd', 'stroke-linecap', 'stroke-linejoin', 'x1', 'y1', 'x2', 'y2', 'offset', 'stop-color', 'stop-opacity', 'width', 'height', 'onclick', 'type', 'value', 'checked', 'data-slash'],
-                FORBID_ATTR: ['onmouseover', 'onload'],
+                ADD_TAGS: ['details', 'summary', 'svg', 'path', 'g', 'circle', 'rect', 'defs', 'linearGradient', 'stop', 'style', 'div', 'span'],
+                ADD_ATTR: ['style', 'open', 'class', 'id', 'viewBox', 'fill', 'stroke', 'stroke-width', 'd', 'stroke-linecap', 'stroke-linejoin', 'x1', 'y1', 'x2', 'y2', 'offset', 'stop-color', 'stop-opacity', 'width', 'height', 'data-slash'],
+                FORBID_TAGS: ['iframe', 'frame', 'frameset', 'object', 'embed', 'script', 'form', 'input', 'button', 'textarea', 'select', 'base', 'link', 'meta'],
+                FORBID_ATTR: ['srcdoc', 'sandbox', 'allow', 'onclick', 'onmouseover', 'onload', 'onerror', 'formaction', 'action'],
                 FORCE_BODY: true
             };
             const renderHtmlFrame = (rawHtml) => {
@@ -5213,7 +5285,7 @@ const app = createApp({
             }
 
             // Smart detection for block HTML (without standard doc tags)
-            const startsWithBlockHtml = /^\s*<(div|table|section|article|aside|header|footer|style|script)/i.test(trimmed);
+            const startsWithBlockHtml = /^\s*<(div|table|section|article|aside|header|footer|style|script|iframe)/i.test(trimmed);
             if (startsWithBlockHtml && !trimmed.includes('```')) {
                 return renderHtmlFrame(text).outerHTML;
             }
@@ -6323,6 +6395,7 @@ const app = createApp({
             announcement, showAnnouncementModal, announcementConfirmCountdown, closeAnnouncement,
             authTitle, authSubtitle, emailCodeSending, emailCodeCooldown, emailCodeMessage,
             handleUserAuth, handleUserLogout, sendAuthEmailCode,
+            showPasswordModal, passwordForm, openPasswordChange, cancelForcedPasswordChange, submitPasswordChange,
             showEmailBindModal, emailChangeMode, openEmailChange, bindEmailForm, bindEmailError, bindEmailMessage, bindEmailSending, bindEmailCooldown, sendBindEmailCode, handleBindEmail,
             showNewApiModal, newApiRewardLoading, newApiSaving, newApiUnbinding, newApiRedeeming, newApiReward, newApiForm,
             openNewApiModal, rewardError, tipsError, tipsLoading, loadReceivedTips, bindNewApiUser, unbindNewApiUser, redeemNewApiQuota, formatCookieAmount,
