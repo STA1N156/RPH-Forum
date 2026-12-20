@@ -208,3 +208,14 @@ test('a work knows it came from the results table only for a matching fresh clic
     assert.equal(open({ activation: { from: { url: 'https://plaza.test/' } } }), undefined);
     assert.equal(tab()(dest).window.eventCardEntry, undefined);
 });
+
+test('Pure Love Cup publishes only the top ten searchable results, including the tie at eighth', () => {
+    const page = readFileSync(join(__dirname, '../public/events/pure-love.html'), 'utf8');
+    const rows = page.match(/<tbody>([\s\S]*?)<\/tbody>/)[1].match(/<tr>[\s\S]*?<\/tr>/g);
+    const ranks = rows.map(row => Number(row.match(/class="rank">(?:<span>)?(\d+)/)[1]));
+    assert.deepEqual(ranks, [1, 2, 3, 4, 5, 6, 7, 8, 8, 10]);
+    assert.match(rows.at(-1), /千万次初见/);
+    assert.ok(rows.every(row => row.includes('href="/card/')));
+    assert.match(page, /id="result-count"[^>]*>10 部作品/);
+    assert.match(page, /33 部参赛作品/);
+});
