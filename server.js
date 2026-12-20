@@ -687,9 +687,28 @@ function validateUserTokenPayload(decoded, { allowPasswordChange = false } = {})
         is_moderator: Number(user.is_moderator || 0),
         is_certified_author: user.is_certified_author === 1,
         comment_email_notifications: Number(user.comment_email_notifications || 0),
+        must_change_password: Number(user.must_change_password || 0),
         role: 'user',
         token_version: user.token_version || 0
     };
+}
+
+// 被要求更换密码、但还没绑邮箱的账号：先用这次登录绑定邮箱，再用邮箱验证码更换密码。
+function authenticateUserForBinding(req, res, next) {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return res.status(401).json({ error: '请先登录' });
+    try {
+        const user = validateUserTokenPayload(jwt.verify(authHeader.split(' ')[1], JWT_SECRET), { allowPasswordChange: true });
+        if (!user) return res.status(401).json({ error: '登录状态已失效，请重新登录' });
+        if (user.must_change_password && user.email_verified && user.email) {
+            return res.status(403).json({ error: '为了广场安全，请先用已绑定的邮箱更换新密码', code: 'PASSWORD_CHANGE_REQUIRED' });
+        }
+        req.user = user;
+        next();
+    } catch (err) {
+        if (err.code === 'USER_BANNED') return res.status(403).json({ error: err.message, code: err.code });
+        return res.status(401).json({ error: '令牌无效或已过期' });
+    }
 }
 
 function isModeratorUser(user) {
@@ -2384,8 +2403,11 @@ app.post('/api/email/send-code', guardAsync(async (req, res) => {
                 return res.status(401).json({ error: '请先登录' });
             }
             const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
-            const user = validateUserTokenPayload(decoded);
+            const user = validateUserTokenPayload(decoded, { allowPasswordChange: true });
             if (!user) return res.status(401).json({ error: '登录状态已失效，请重新登录' });
+            if (user.must_change_password && user.email_verified && user.email) {
+                return res.status(403).json({ error: '为了广场安全，请先用已绑定的邮箱更换新密码', code: 'PASSWORD_CHANGE_REQUIRED' });
+            }
             const existingEmail = db.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE AND id != ?').get(email, user.id);
             if (existingEmail) return res.status(409).json({ error: '这个邮箱已经被其他账号绑定' });
             userId = user.id;
@@ -2512,44 +2534,6 @@ app.post('/api/user/login', guardAsync(async (req, res) => {
         user: buildUserResponse(user),
         ...(user.must_change_password ? { must_change_password: true } : {})
     });
-}));
-
-// 改密码：要输对当前密码。改完旧登录全部失效，当前页面换用新令牌；要求重设密码的账号也从这里解除。
-app.put('/api/user/password', guardAsync(async (req, res) => {
-    const token = getBearerToken(req);
-    if (!token) return res.status(401).json({ error: '请先登录' });
-    let user;
-    try {
-        user = validateUserTokenPayload(jwt.verify(token, JWT_SECRET), { allowPasswordChange: true });
-    } catch (err) {
-        if (err.code === 'USER_BANNED') return res.status(403).json({ error: err.message, code: err.code });
-        return res.status(401).json({ error: '登录状态已失效，请重新登录' });
-    }
-    if (!user) return res.status(401).json({ error: '登录状态已失效，请重新登录' });
-    const currentPassword = String(req.body?.currentPassword || '');
-    const newPassword = String(req.body?.newPassword || '');
-    if (!currentPassword || !newPassword) return res.status(400).json({ error: '请输入当前密码和新密码' });
-    if (newPassword.length < 6) return res.status(400).json({ error: '新密码长度至少6位' });
-    if (newPassword.length > 128) return res.status(400).json({ error: '新密码最多 128 位' });
-    const rate = checkUserLoginRate(getRequestIp(req), `password:${user.id}`);
-    if (rate.blocked) {
-        res.set('Retry-After', String(rate.retryAfter));
-        return res.status(429).json({ error: '尝试太频繁，请稍后再试' });
-    }
-    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id);
-    if (!row?.password_hash || !(await bcrypt.compare(currentPassword, row.password_hash))) {
-        return res.status(403).json({ error: '当前密码不正确' });
-    }
-    if (await bcrypt.compare(newPassword, row.password_hash)) {
-        return res.status(400).json({ error: '新密码不能和当前密码一样' });
-    }
-    const hash = await bcrypt.hash(newPassword, 12);
-    db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?')
-        .run(hash, user.id);
-    logOperation({ userType: 'user', userId: user.id, username: user.username, action: 'change_password', targetType: 'user', targetId: String(user.id), ip: getRequestIp(req) });
-    const updated = getAccountProfile(user.id);
-    const nextToken = generateUserToken(updated, res);
-    res.set('Cache-Control', 'no-store').json({ success: true, token: nextToken, user: buildUserResponse(updated) });
 }));
 
 app.get('/api/user/me', authenticateUserAllowUnbound, (req, res) => {
@@ -2793,7 +2777,7 @@ app.get('/api/users/:id/avatar', (req, res) => {
     res.send(avatar.data);
 });
 
-app.post('/api/user/bind-email', authenticateUserAllowUnbound, guardAsync(async (req, res) => {
+app.post('/api/user/bind-email', authenticateUserForBinding, guardAsync(async (req, res) => {
     try {
         const emailCheck = validateQqEmail(req.body.email);
         const email = emailCheck.email;

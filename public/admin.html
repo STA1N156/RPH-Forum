@@ -1079,7 +1079,7 @@
                                 <p class="text-sm text-gray-500 mb-4">发现账号被盗用时使用。所有账号（包括审核员和管理员）的登录立即失效，每个人都要重新输入密码登录，未用完的邮箱验证码也会作废。点完后你也会退出后台。</p>
                                 <label class="flex items-center gap-2 text-sm text-gray-700 mb-4">
                                     <input v-model="requirePasswordChange" type="checkbox" class="w-4 h-4 rounded">
-                                    同时要求所有用户重新登录后先设置新密码（旧密码失效）
+                                    同时要求所有用户用绑定邮箱的验证码更换新密码，换好之前和访客一样
                                 </label>
                                 <button @click="revokeAllSessions" :disabled="revokingSessions" class="inline-flex items-center gap-2 bg-red-600 text-white px-6 py-2.5 rounded-xl hover:bg-red-700 transition text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed">
                                     {{ revokingSessions ? '处理中...' : '让所有人重新登录' }}
@@ -1855,7 +1855,6 @@
                         admin_delete_ui_template_comment: '管理员删模板评论',
                         admin_update_turnstile_settings: '更新 Turnstile 配置',
                         revoke_all_sessions: '让所有人重新登录',
-                        change_password: '修改密码',
                         moderator_delete_ui_template: '前台审核员删模板',
                         upload_unreviewed: '上传到无收益专区',
                         upload_ui_template: '上传模板',
@@ -2131,7 +2130,7 @@
                 const requirePasswordChange = ref(true);
                 async function revokeAllSessions() {
                     const message = '所有账号（包括审核员和管理员）的登录会立即失效，每个人都要重新登录，正在进行的上传或下载可能中断。'
-                        + (requirePasswordChange.value ? '用户登录后必须先设置新密码才能继续使用。' : '') + '确定继续吗？';
+                        + (requirePasswordChange.value ? '用户登录后要先用绑定邮箱的验证码更换新密码，换好之前和访客一样。' : '') + '确定继续吗？';
                     if (!await askAction('让所有人重新登录', message, '全部下线', {destructive:true})) return;
                     revokingSessions.value = true;
                     revokeResult.value = '';

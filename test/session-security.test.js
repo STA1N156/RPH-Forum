@@ -165,7 +165,7 @@ test('工作台简介的排版清单不再放行 iframe、srcdoc、脚本和行�
     assert.match(source, /startsWithBlockHtml = \/\^\\s\*<\([^)]*\biframe\b/);
 });
 
-test('被要求改密码的账号：登录后只能改密码，改好前其他接口都拒绝；改完用新令牌', async t => {
+test('被要求更换密码的账号：改好前和访客一样；只能用绑定邮箱的验证码更换；没绑邮箱的先绑定', async t => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'forum-forced-'));
     const port = await freePort('127.0.0.1');
     const forum = await startForum(dir, port);
@@ -176,7 +176,11 @@ test('被要求改密码的账号：登录后只能改密码，改好前其他�
         await fs.rm(dir, { recursive: true, force: true });
     });
     db = new Database(path.join(dir, 'forum.db'), { fileMustExist: true });
-    db.prepare(`INSERT INTO users (username, password_hash, email, email_verified, must_change_password) VALUES ('flagged', ?, '100000051@qq.com', 1, 1)`)
+    const secret = (await fs.readFile(path.join(dir, 'jwt-secret'), 'utf8')).trim();
+    const addCode = (email, purpose, userId, code) => db.prepare(`INSERT INTO email_verification_codes (email, purpose, user_id, code_hash, expires_at, ip_address)
+        VALUES (?, ?, ?, ?, ?, '127.0.0.1')`).run(email, purpose, userId,
+        crypto.createHmac('sha256', secret).update(`${email}:${purpose}:${userId}:${code}`).digest('hex'), new Date(Date.now() + 600000).toISOString());
+    const { lastInsertRowid: flaggedId } = db.prepare(`INSERT INTO users (username, password_hash, email, email_verified, must_change_password) VALUES ('flagged', ?, '100000051@qq.com', 1, 1)`)
         .run(bcrypt.hashSync('old-secret', 4));
     const call = async (method, url, token, body) => {
         const res = await fetch(forum.base + url, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: body && JSON.stringify(body) });
@@ -187,32 +191,45 @@ test('被要求改密码的账号：登录后只能改密码，改好前其他�
     assert.equal(login.body.must_change_password, true);
     const pending = login.body.token;
 
+    // 改好前和访客一样：需要登录的接口都拒绝，公开列表照常能看。
     const me = await call('GET', '/api/user/me', pending);
     assert.equal(me.status, 403);
     assert.equal(me.body.code, 'PASSWORD_CHANGE_REQUIRED');
     assert.equal((await call('PUT', '/api/user/bio', pending, { bio: 'x' })).status, 403);
+    assert.equal((await call('GET', '/api/cards?limit=1', pending)).status, 200);
+    // 只凭旧密码修改的接口已经没有了；已绑邮箱的账号也不能趁机换绑邮箱。
+    assert.equal((await call('PUT', '/api/user/password', pending, { currentPassword: 'old-secret', newPassword: 'brand-new-1' })).status, 404);
+    addCode('100000052@qq.com', 'bind', flaggedId, '778899');
+    assert.equal((await call('POST', '/api/user/bind-email', pending, { email: '100000052@qq.com', emailCode: '778899', currentPassword: 'old-secret' })).status, 403);
 
-    assert.equal((await call('PUT', '/api/user/password', pending, { currentPassword: 'wrong', newPassword: 'brand-new-1' })).status, 403);
-    assert.equal((await call('PUT', '/api/user/password', pending, { currentPassword: 'old-secret', newPassword: 'old-secret' })).status, 400);
-    assert.equal((await call('PUT', '/api/user/password', pending, { currentPassword: 'old-secret', newPassword: '12345' })).status, 400);
-    const changed = await call('PUT', '/api/user/password', pending, { currentPassword: 'old-secret', newPassword: 'brand-new-1' });
-    assert.equal(changed.status, 200, changed.body.error);
-    assert.equal((await call('GET', '/api/user/me', changed.body.token)).status, 200);
+    // 用绑定邮箱的验证码更换：标记清除，旧令牌失效，新密码登录不再要求更换。
+    addCode('100000051@qq.com', 'reset_password', flaggedId, '135790');
+    assert.equal((await call('POST', '/api/user/forgot-password/reset', null, { email: '100000051@qq.com', emailCode: '135790', newPassword: 'brand-new-1' })).status, 200);
+    assert.equal(db.prepare('SELECT must_change_password FROM users WHERE id = ?').get(flaggedId).must_change_password, 0);
     assert.equal((await call('GET', '/api/user/me', pending)).status, 401);
-    assert.equal(db.prepare("SELECT must_change_password FROM users WHERE username = 'flagged'").get().must_change_password, 0);
-    assert.equal((await call('POST', '/api/user/login', null, { username: 'flagged', password: 'old-secret' })).status, 401);
     const again = await call('POST', '/api/user/login', null, { username: 'flagged', password: 'brand-new-1' });
     assert.equal(again.status, 200);
     assert.equal(again.body.must_change_password, undefined);
+    assert.equal((await call('GET', '/api/user/me', again.body.token)).status, 200);
 
-    // 全员重新登录时可以顺带要求所有人改密码。
+    // 还没绑邮箱的账号：可以先用这次登录绑定邮箱，绑好后仍要更换密码。
+    const { lastInsertRowid: bareId } = db.prepare(`INSERT INTO users (username, password_hash, must_change_password) VALUES ('bare', ?, 1)`)
+        .run(bcrypt.hashSync('bare-secret', 4));
+    const bare = await call('POST', '/api/user/login', null, { username: 'bare', password: 'bare-secret' });
+    assert.equal(bare.body.must_change_password, true);
+    addCode('100000053@qq.com', 'bind', bareId, '246802');
+    const bound = await call('POST', '/api/user/bind-email', bare.body.token, { email: '100000053@qq.com', emailCode: '246802' });
+    assert.equal(bound.status, 200, bound.body.error);
+    assert.equal(db.prepare('SELECT must_change_password, email_verified FROM users WHERE id = ?').get(bareId).must_change_password, 1);
+
+    // 全员重新登录时可以顺带要求所有人更换密码。
     const adminLogin = await fetch(forum.base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'fixture-password' }) });
     const cookie = adminLogin.headers.getSetCookie().map(c => c.split(';')[0]).find(c => c.startsWith('rph_admin_token='));
     const revoke = await fetch(forum.base + '/api/admin/sessions/revoke-all', {
         method: 'POST', headers: { Cookie: cookie, Origin: forum.base, 'Content-Type': 'application/json' }, body: JSON.stringify({ require_password_change: true })
     });
     assert.equal(revoke.status, 200);
-    assert.equal(db.prepare("SELECT must_change_password FROM users WHERE username = 'flagged'").get().must_change_password, 1);
+    assert.equal(db.prepare('SELECT must_change_password FROM users WHERE id = ?').get(flaggedId).must_change_password, 1);
 });
 
 test('正式环境第一次启动新版本时，已有账号都要重设密码；只执行一次', async t => {

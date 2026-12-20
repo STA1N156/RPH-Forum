@@ -1892,7 +1892,7 @@
               <label v-if="userAuthMode!=='forgot'">{{userAuthMode==='login'?'用户名或邮箱':'用户名'}}
                 <input name="username" type="text" v-model="userAuthForm.username" autocomplete="username" :placeholder="userAuthMode==='login'?'用户名或邮箱':'2 至 20 个字符'">
               </label>
-              <label v-if="userAuthMode!=='login'">QQ 邮箱<input name="email" type="email" placeholder="123456@qq.com" v-model="userAuthForm.email" autocomplete="email"></label>
+              <label v-if="userAuthMode!=='login'">{{passwordRenewal.active?'验证码会发到绑定的邮箱':'QQ 邮箱'}}<input name="email" type="email" placeholder="123456@qq.com" v-model="userAuthForm.email" autocomplete="email" :readonly="passwordRenewal.active"></label>
               <label v-if="userAuthMode!=='forgot'">密码
                 <span class="st-pass">
                   <input name="password" v-model="userAuthForm.password" :type="studio.passwordVisible?'text':'password'" :placeholder="userAuthMode==='login'?'密码':'至少 6 位'" :autocomplete="userAuthMode==='login'?'current-password':'new-password'">
@@ -1972,25 +1972,6 @@
           </section>
         </div>
 
-        <div v-if="showPasswordModal" class="st-screen fixed inset-0 z-[115]">
-          <section class="st-access" role="dialog" aria-modal="true" aria-labelledby="st-password-title">
-            <header><st-icon name="ShieldCheck"></st-icon><b>账号安全</b></header>
-            <h2 id="st-password-title">{{passwordForm.forced?'请先设置新密码':'修改密码'}}</h2>
-            <p>{{passwordForm.forced?'广场近期有账号被他人盗用。为了你的账号安全，设置一个新密码后才能继续使用，旧密码会失效。':'改好后，其他设备上的登录会失效，需要用新密码重新登录。'}}</p>
-            <form @submit.prevent="submitPasswordChange">
-              <label v-if="passwordForm.askCurrent">当前密码<input v-model="passwordForm.current" type="password" autocomplete="current-password" required></label>
-              <label>新密码<input v-model="passwordForm.next" type="password" autocomplete="new-password" minlength="6" placeholder="至少 6 位，别和其他网站用同一个" required></label>
-              <label>再输一次新密码<input v-model="passwordForm.confirm" type="password" autocomplete="new-password" minlength="6" required></label>
-              <p v-if="passwordForm.error" role="alert" class="text-red-500">{{passwordForm.error}}</p>
-              <button type="submit" class="st-primary" :disabled="passwordForm.saving">{{passwordForm.saving?'保存中':'确认修改'}}<st-icon name="ArrowRight"></st-icon></button>
-            </form>
-            <footer>
-              <button v-if="passwordForm.forced" @click="cancelForcedPasswordChange">先不改，退出登录</button>
-              <button v-else @click="showPasswordModal=false">取消</button>
-            </footer>
-          </section>
-        </div>
-
         <!-- User Settings Modal -->
         <div v-if="showUserSettingsModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[100] p-4" @click.self="!userSettingsSaving && (showUserSettingsModal = false)">
             <div class="st-settings modal-panel bg-white rounded-2xl shadow-2xl w-full max-w-md animate-scale-in overflow-hidden" role="dialog" aria-modal="true" aria-label="个人设置">
@@ -2024,7 +2005,7 @@
                     <div class="st-option flex items-center justify-between gap-4 py-2">
                         <div class="min-w-0">
                             <div class="text-base font-bold text-gray-900">登录密码</div>
-                            <p class="text-xs text-gray-500 mt-1">改好后其他设备需要重新登录</p>
+                            <p class="text-xs text-gray-500 mt-1">用绑定邮箱的验证码更换，改好后其他设备需要重新登录</p>
                         </div>
                         <button type="button" @click="openPasswordChange()" class="flex-shrink-0 px-3 py-1.5 rounded-xl border border-gray-200 text-sm font-bold text-gray-600 hover:bg-gray-50 transition-colors">修改密码</button>
                     </div>
