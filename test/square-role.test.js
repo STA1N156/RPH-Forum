@@ -69,10 +69,12 @@ function setup({ viewer = 1, writer = 1, cards = 0, unreviewed = 0, info = {} } 
   return { app, api, calls, details, remote, location: ctx.location };
 }
 
+const spaceKeys = app => Array.from(app.spaceGroups, group => Array.from(group.actions, ([k]) => k)).flat();
+
 test("访客没有账号操作，未确定身份时不提前显示作者或玩家入口", async () => {
   const { app } = setup({ viewer: null });
   assert.equal(app.role, "guest");
-  assert.deepEqual(Array.from(app.hubEntries, ([k]) => k), ["blocks", "tags", "announcement", "rules", "templates"]);
+  assert.deepEqual(spaceKeys(app), ["display", "blocks"]);
   app.user = { id: 1 };
   await app.loadWriter();
   assert.equal(app.role, "unknown");
@@ -89,8 +91,8 @@ test("自己两个分区的卡和已公开模板都算，自己的非公开卡�
     assert.deepEqual(calls, ["/api/user/work-summary"]);
     assert.equal(app.role, "author");
     assert.equal(app.writerRole, "author");
-    assert.deepEqual(Array.from(app.hubEntries.slice(0, 5), ([k]) => k),
-      ["my-page", "mine", "upload", "template-upload", "earnings"]);
+    assert.deepEqual(spaceKeys(app),
+      ["mine", "upload", "template-upload", "earnings", "settings", "display", "blocks"]);
     assert.ok(profile(app).buttons.includes("创作收益"));
     assert.doesNotMatch(profile(app).text, /投稿第一张卡|还没有发布作品/);
   }
@@ -110,7 +112,7 @@ test("玩家自己的主页只保留投稿和编辑，他人主页只说明一�
     assert.deepEqual(view.buttons, own ? ["投稿第一张卡", "编辑资料"] : []);
     if (own) {
       assert.equal(app.roleName, "玩家");
-      assert.ok(!app.hubEntries.some(([k]) => ["mine", "earnings", "my-page"].includes(k)));
+      assert.ok(!spaceKeys(app).some(k => ["mine", "earnings", "my-page"].includes(k)));
     } else assert.equal(view.text.match(/Ta 还没有公开的作品/g)?.length, 1);
   }
 });
@@ -223,15 +225,15 @@ test("审核员和有历史收益的用户没有在架作品也能直接查看�
     Object.assign(app.user, profile);
     await app.loadMyWorks();
     assert.equal(app.role, "player");
-    assert.equal(app.hubEntries.filter(([k]) => k === "earnings").length, 1);
-    assert.ok(!app.hubEntries.some(([k]) => k === "mine"));
+    assert.equal(spaceKeys(app).filter(k => k === "earnings").length, 1);
+    assert.ok(!spaceKeys(app).some(k => k === "mine"));
     app.hubEntry("earnings");
     assert.equal(new URL(location.href, "https://test.invalid").searchParams.get("open"), "earnings");
   }
   const { app } = setup({ cards: 1 });
   app.user.is_moderator = 1;
   await app.loadMyWorks();
-  assert.equal(app.hubEntries.filter(([k]) => k === "earnings").length, 1);
+  assert.equal(spaceKeys(app).filter(k => k === "earnings").length, 1);
 });
 
 test("只有确认身份后的游客才提示登录，详情、公告、侧栏抽屉和登录态优先", () => {
@@ -277,4 +279,29 @@ test("游客关闭提示仅对本标签页生效，登录按钮沿用原有工�
   hub.methods.dismissGuestLogin.call(guest);
   assert.equal(hub.data().guestHintDismissed, true);
   assert.match(index, /<square-login-hint[^>]*@login="dismissGuestLogin\(\);studio\('login'\)"/);
+});
+
+test("我的空间按权限分开创作、管理和偏好，账号设置不再重复", async () => {
+  const { app } = setup({ cards: 1 });
+  await app.loadMyWorks();
+  for (const [reviewer, admin, expected] of [[0,false,[]],[1,false,["reviews"]],[0,true,["reviews","admin-console"]]]) {
+    app.user.is_moderator = reviewer;
+    app.admin = admin;
+    const desk = app.spaceGroups.find(g => g.key === "manage");
+    assert.deepEqual(Array.from(desk?.actions || [], ([key]) => key), expected);
+    assert.equal(spaceKeys(app).filter(key => key === "settings").length, 1);
+    assert.equal(new Set(spaceKeys(app)).size, spaceKeys(app).length);
+  }
+});
+
+test("个人浏览直接走广场路由，当前列表和本人主页不重进、不清筛选", () => {
+  const { app } = setup({ writer: 1 });
+  const visits = [];
+  app.mine = { 关注: "Users", 收藏: "Bookmark", 足迹: "History" };
+  app.panel = { close() { visits.push("close"); } };
+  app.route = name => visits.push(name);
+  app.studio = () => assert.fail("个人浏览不进创作中心");
+  app.tab = "收藏";
+  for (const key of ["关注", "收藏", "足迹", "my-page"]) app.hubEntry(key);
+  assert.deepEqual(visits, ["关注", "close", "足迹", "close"]);
 });

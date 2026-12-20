@@ -35,7 +35,7 @@
     <link rel="stylesheet" href="/rejection-dialog.css?v=20261203-approval">
     <script src="/rejection-dialog.js?v=20261219-r7"></script>
     <script src="/vue.global.js"></script>
-    <script src="/events/page-motion.js?v=20261219-nav4" defer></script>
+    <script src="/events/page-motion.js?v=20261220-nav5" defer></script>
     <script src="/ui-template-preview.js"></script>
     <script src="/preview-frame.js"></script>
     <script src="/square-frame.js?v=r9"></script>
@@ -269,6 +269,13 @@
 </head>
 <body class="forum-shell studio bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
+        <div v-if="studio.storageWarning" class="st-screen fixed inset-0 z-[100]">
+          <div class="st-access" role="alertdialog" aria-labelledby="storage-warning">
+            <h2 id="storage-warning">无法保存登录状态</h2>
+            <p>请允许浏览器存储本站数据，再重新登录。</p>
+            <button class="st-primary" @click="studio.leave()">关闭</button>
+          </div>
+        </div>
         <!-- Toasts -->
         <div class="toast-viewport">
             <transition-group name="toast" tag="div" class="toast-stack">
@@ -281,7 +288,7 @@
 
 
         <button v-if="studio.drawer" class="st-shade" aria-label="关闭导航" @click="studio.drawer=false"></button>
-        <aside class="st-rail" :class="{shown:studio.drawer}" :inert="Boolean(selectedCard||selectedTemplate||windowWidth<=820&&!studio.drawer)">
+        <aside v-show="!studio.embedded" class="st-rail" :class="{shown:studio.drawer}" :inert="Boolean(selectedCard||selectedTemplate||windowWidth<=820&&!studio.drawer)">
           <div class="st-brand">
             <a href="/?v=5" @click.exact.prevent="studio.leave" title="返回万相广场"><img src="/wanxiang.svg?v=3" alt="" width="34" height="34">万相广场</a>
             <button class="st-mobile st-square" aria-label="关闭菜单" @click="studio.drawer=false"><st-icon name="X"></st-icon></button>
@@ -291,11 +298,11 @@
             <b>创作</b>
             <button @click="studio.go('overview')" :aria-current="studio.overview?'page':null"><st-icon name="LayoutDashboard"></st-icon>创作中心</button>
             <button @click="studio.go('mine')" :aria-current="viewingOwnCards?'page':null"><st-icon name="LibraryBig"></st-icon>我的作品</button>
+            <button @click="studio.go('earnings')"><st-icon name="Wallet"></st-icon>创作收益</button>
             <button @click="studio.go('templates')" :aria-current="currentTab==='all'&&contentSection==='uitemplates'?'page':null"><st-icon name="PanelsTopLeft"></st-icon>UI 模板</button>
             <button v-if="canModerate" @click="studio.go('reviews')" :aria-current="isReviewQueue?'page':null"><st-icon name="ShieldCheck"></st-icon>审核队列<b v-if="studio.reviewTotal" class="st-count">{{studio.reviewTotal}}</b></button>
             <b>账号</b>
             <button @click="studio.go('favorites')"><st-icon name="Bookmark"></st-icon>我的收藏</button>
-            <button @click="studio.go('earnings')"><st-icon name="Wallet"></st-icon>创作收益</button>
             <button @click="studio.go('settings')"><st-icon name="UserRoundCog"></st-icon>个人设置</button>
             <button @click="studio.go('blocks')"><st-icon name="EyeOff"></st-icon>屏蔽设置<small v-if="blockCount">{{blockCount}}</small></button>
             <b>更多</b>
@@ -309,7 +316,7 @@
             <button v-if="isAdmin" @click="handleAdminLogout"><st-icon name="LogOut"></st-icon>退出管理</button>
           </div>
         </aside>
-        <header class="st-header" :inert="Boolean(selectedCard||selectedTemplate)">
+        <header v-show="!studio.embedded" class="st-header" :inert="Boolean(selectedCard||selectedTemplate)">
           <div class="st-header-line">
             <button class="st-mobile st-square" aria-label="展开菜单" @click="studio.drawer=true"><st-icon name="Menu"></st-icon></button>
             <button class="st-mobile st-square" aria-label="返回广场" @click="studio.leave"><st-icon name="ArrowLeft"></st-icon></button>
@@ -390,13 +397,13 @@
                             <button @click="openReviewInbox('preview-timeouts')">开场白超时</button>
                             <button @click="openQuotaInbox">补档申请审核</button>
                           </template>
-                          <button @click="studio.go('mine')">我的卡片</button>
+                          <button @click="studio.go('mine')">我的作品</button>
                           <button v-if="!canModerate" @click="studio.go('mytemplates')">我的 UI 模板</button>
                           <button @click="studio.go('favorites')">我的收藏</button>
                           <button @click="studio.go('earnings')">创作收益</button>
                           <button @click="studio.go('settings')">个人设置</button>
                           <button @click="studio.leave">返回广场</button>
-                          <button class="st-danger" @click="handleUserLogout();showUserMenu=false">退出登录</button>
+                          <button class="st-danger" @click="handleUserLogout();showUserMenu=false">退出账号</button>
                         </div>
                     </div>
                     <button v-else class="st-sign" @click="studio.go('login')">登录</button>
@@ -452,7 +459,7 @@
         </dialog>
 
         <!-- Main Content -->
-        <main :inert="Boolean(selectedCard||selectedTemplate)" :class="{ 'discovery-home': isDiscoveryList, 'author-catalog': currentTab === 'author', 'plaza-home': currentTab === 'all' }" class="site-main flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full">
+        <main v-show="!studio.embedded" :inert="Boolean(selectedCard||selectedTemplate)" :class="{ 'discovery-home': isDiscoveryList, 'author-catalog': currentTab === 'author', 'plaza-home': currentTab === 'all' }" class="site-main flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full">
             <p v-if="isLoggedIn && !studio.loginStored" class="earn-note is-warn" role="alert">已登录，但浏览器未能保存登录状态。刷新或离开工作台后需要重新登录。请检查是否允许网站存储数据。</p>
             <section v-if="studio.overview" class="st-home">
               <div class="st-profile">
@@ -462,20 +469,20 @@
                   <div><h1>{{currentUser?.username || (isAdmin?'管理员':'创作中心')}}</h1>
                     <span v-if="currentUser">{{canModerate?'审核员':isCertifiedAuthor?'已通过投稿认证':'广场用户'}} · 剩余下载额度 {{downloadCredits ?? '—'}} 次</span>
                     <span v-else-if="isAdmin">管理投稿与作品审核</span>
-                    <span v-else>登录后即可管理投稿、收藏和消息。</span>
+                    <span v-else>登录后可管理角色卡和 UI 模板，查看投稿进度与收益。</span>
                   </div>
                 </div>
-                <button v-if="currentUser" @click="studio.go('settings')">编辑资料<st-icon name="Pencil"></st-icon></button>
+                <button v-if="currentUser" @click="studio.go('settings')">个人设置<st-icon name="Pencil"></st-icon></button>
                 <button v-else-if="isAdmin" @click="studio.go('reviews')">作品审核<st-icon name="ArrowRight"></st-icon></button>
                 <button v-else @click="studio.go('login')">登录或注册<st-icon name="ArrowRight"></st-icon></button>
               </div>
-              <h2>作品管理</h2>
+              <h2>投稿与管理</h2>
               <div class="st-tools">
                 <button v-for="[slug,title,icon,note] in studio.tools" :key="slug" @click="studio.go(slug)">
                   <st-icon :name="icon"></st-icon><span><strong>{{title}}</strong><small>{{note}}</small></span><st-icon name="ChevronRight"></st-icon>
                 </button>
               </div>
-              <h2>账号与广场</h2>
+              <h2>常用工具</h2>
               <div class="st-list">
                 <button v-for="[slug,title,icon,note] in studio.more" :key="slug" @click.stop="studio.go(slug)">
                   <st-icon :name="icon"></st-icon><span><strong>{{title}}</strong><small>{{note}}</small></span><st-icon name="ChevronRight"></st-icon>
@@ -1096,7 +1103,7 @@
                     {{ visibilityTarget.moderation_state === 'revised' ? '请确认已查看最新版本，问题已解决。' : '作者还没有修改作品。仅在误下架时撤销。' }}
                     {{ visibilityTarget.author_hidden ? '作者已隐藏这张卡，解除下架后仍不会公开。' : '确认后，作品会在原分区重新公开。' }}
                 </p>
-                <p v-else-if="visibilityTarget.action === 'hide'">其他玩家将无法查看或下载这张卡。你可以在「我的卡片」里取消隐藏。{{ visibilityTarget.moderation_state ? '隐藏不会影响下架复核。' : '' }}</p>
+                <p v-else-if="visibilityTarget.action === 'hide'">其他玩家将无法查看或下载这张卡。你可以在「我的作品」里取消隐藏。{{ visibilityTarget.moderation_state ? '隐藏不会影响下架复核。' : '' }}</p>
                 <p v-else-if="!isPublishedCard(visibilityTarget)">取消隐藏不会改变审核状态。作品通过审核后才会公开。</p>
                 <p v-else>{{ visibilityTarget.moderation_state ? '这张卡仍处于下架状态，解除下架后才会公开。' : '作品将在原分区重新公开，其他玩家可以查看和下载。' }}</p>
                 <p v-if="visibilityError" role="alert">{{ visibilityError }}</p>
@@ -1379,23 +1386,23 @@
         </div>
 
         <!-- Upload Modal -->
-        <dialog v-if="showUploadModal" ref="uploadDialog" class="author-upload-dialog" :class="{ 'is-reading': contentSection !== 'uitemplates' && uploadStep !== 'file' }"
+        <dialog v-if="showUploadModal" ref="uploadDialog" class="author-upload-dialog" :class="{ 'is-reading': uploadSection !== 'uitemplates' && uploadStep !== 'file' }"
                 aria-labelledby="author-upload-title" @cancel.prevent="closeUpload">
             <div class="modal-panel bg-white rounded-[2rem] w-full max-w-md shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
                 <div class="modal-head border-b flex justify-between items-center flex-shrink-0">
-                    <h2 ref="uploadTitle" id="author-upload-title" tabindex="-1">{{ contentSection === 'uitemplates' ? '上传 UI 模板' : uploadStep === 'rules' ? '角色卡上传须知' : uploadStep === 'quiz' ? '作者认证' : '上传角色卡' }}</h2>
+                    <h2 ref="uploadTitle" id="author-upload-title" tabindex="-1">{{ uploadSection === 'uitemplates' ? '上传 UI 模板' : uploadStep === 'rules' ? '角色卡上传须知' : uploadStep === 'quiz' ? '作者认证' : '上传角色卡' }}</h2>
                     <button type="button" class="xr-help" @click="guide('upload')" title="小R 讲解投稿流程"><st-icon name="BookOpen"></st-icon>讲解</button>
                     <button type="button" @click="closeUpload" class="modal-close" aria-label="关闭上传窗口">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
                 </div>
-                <ol class="st-steps" v-if="contentSection!=='uitemplates'" aria-label="投稿流程">
+                <ol class="st-steps" v-if="uploadSection!=='uitemplates'" aria-label="投稿流程">
                     <li :aria-current="uploadStep==='rules'?'step':null">1　阅读须知</li>
                     <li v-if="!isCertifiedAuthor&&!isAdmin" :aria-current="!['rules','file'].includes(uploadStep)?'step':null">2　作者认证</li>
                     <li :aria-current="uploadStep==='file'?'step':null">{{isCertifiedAuthor||isAdmin?'2':'3'}}　提交作品</li>
                 </ol>
                 <div class="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex flex-col h-full">
-                    <template v-if="contentSection !== 'uitemplates' && uploadStep !== 'file'">
+                    <template v-if="uploadSection !== 'uitemplates' && uploadStep !== 'file'">
                         <p v-if="cardPauseNotice" class="author-quiz-error" role="status">{{ cardPauseNotice }}</p>
                         <template v-if="uploadStep === 'rules'">
                             <author-upload-rules ref="rulesPanel" :can-edit="canModerate" :auth-headers="moderationAuthHeaders"></author-upload-rules>
@@ -1410,7 +1417,7 @@
                             @back="uploadStep = 'rules'" @certified="finishCertification" @next="continueUpload"></author-upload-gate>
                     </template>
                     <template v-else>
-                    <div v-if="contentSection !== 'uitemplates' && isLoggedIn" class="submission-quota" aria-live="polite">
+                    <div v-if="uploadSection !== 'uitemplates' && isLoggedIn" class="submission-quota" aria-live="polite">
                         <div><strong>本周已用新卡名额</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
                         <p v-if="submissionQuota?.pending != null && submissionQuota?.approved != null">待审占用 {{ submissionQuota.pending }} 张 · 已过审 {{ submissionQuota.approved }} 张<template v-if="submissionQuota.extra"> · 含 {{ submissionQuota.extra }} 张补档名额</template></p>
                         <p>新卡送审占 1 个名额，首次过审前被退回或删除会返还原投稿周的名额。已过审的原卡更新不再占用。每周一 00:00（北京时间）重置。</p>
@@ -1432,7 +1439,7 @@
                         </details>
                         <button v-if="quotaError" type="button" @click="refreshQuota">重试</button>
                     </div>
-                    <div v-if="contentSection === 'uitemplates'" class="flex flex-col h-full">
+                    <div v-if="uploadSection === 'uitemplates'" class="flex flex-col h-full">
                         <div v-if="!uploadingTemplate"
                              @click="$refs.templateFileInput.click()"
                              class="upload-drop border-2 border-dashed p-8 sm:p-12 text-center cursor-pointer group relative overflow-hidden flex-1 flex flex-col items-center justify-center min-h-[300px]">
@@ -1970,17 +1977,17 @@
             </form>
             <footer>
               <button v-if="emailChangeMode" @click="showEmailBindModal=false">取消</button>
-              <button v-else @click="handleUserLogout();showEmailBindModal=false">退出登录</button>
+              <button v-else @click="handleUserLogout()">退出账号</button>
             </footer>
           </section>
         </div>
 
         <!-- User Settings Modal -->
-        <div v-if="showUserSettingsModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[100] p-4" @click.self="showUserSettingsModal = false">
+        <div v-if="showUserSettingsModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[100] p-4" @click.self="!userSettingsSaving && (showUserSettingsModal = false)">
             <div class="st-settings modal-panel bg-white rounded-2xl shadow-2xl w-full max-w-md animate-scale-in overflow-hidden" role="dialog" aria-modal="true" aria-label="个人设置">
                 <header class="modal-head flex items-center justify-between">
                   <h2>个人设置</h2>
-                  <button @click="showUserSettingsModal=false" class="modal-close" aria-label="关闭设置"><st-icon name="X"></st-icon></button>
+                  <button :disabled="userSettingsSaving" @click="showUserSettingsModal=false" class="modal-close" aria-label="关闭设置"><st-icon name="X"></st-icon></button>
                 </header>
                 <div class="p-5">
                     <div class="settings-profile">
@@ -2018,7 +2025,7 @@
                         </label>
                     </div>
                     <div class="mt-5 pt-4 border-t border-gray-100 flex gap-2">
-                        <button @click="showUserSettingsModal = false" class="flex-1 py-2.5 rounded-xl border border-gray-200 text-sm font-bold text-gray-500 hover:bg-gray-50 transition-colors">取消</button>
+                        <button :disabled="userSettingsSaving" @click="showUserSettingsModal = false" class="flex-1 py-2.5 rounded-xl border border-gray-200 text-sm font-bold text-gray-500 hover:bg-gray-50 transition-colors">取消</button>
                         <button @click="saveUserSettings" :disabled="userSettingsSaving" class="btn-primary flex-1 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-bold transition-colors disabled:opacity-60">
                             {{ userSettingsSaving ? '保存中' : '保存' }}
                         </button>

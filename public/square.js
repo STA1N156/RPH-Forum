@@ -93,6 +93,7 @@ const copyFilters = (f) => ({
   hideTags: [...(f.hideTags || [])],
 });
 const defaultView = () => ({
+  savedSearch: "",
   feed: "",
   query: "",
   genre: "",
@@ -209,7 +210,6 @@ const app = createApp({
       榜单: "ChartNoAxesColumn",
       我的: "UserRound",
     },
-    lastMine: "收藏",
     audienceNames, ratingNames,
     genreIcons: {
       现代: "Building2",
@@ -352,7 +352,7 @@ const app = createApp({
     },
     // 原地切换排序、频道或移除筛选时，同步改地址，刷新不会复活已移除的条件。
     browseAddress(address, previous) {
-      if (!address || !previous || history.state?.detail) return;
+      if (!address || !previous || history.state?.detail || history.state?.spaceForm) return;
       const current = location.pathname + location.search + location.hash;
       if (address !== current && address !== location.hash) history.replaceState(this.pageState(), "", address);
     },
@@ -520,6 +520,9 @@ const app = createApp({
         .map((id) => this.cards.find((c) => c.uploader_user_id === id))
         .filter(Boolean);
     },
+    savedUpdates() {
+      return this.savedIds.filter(id => this.byId.get(id)?.has_update).length;
+    },
     scope() {
       const ids = { 足迹: this.p.history, 收藏: this.savedIds }[this.tab];
       let rows = ids
@@ -530,6 +533,14 @@ const app = createApp({
           this.followedIds.includes(c.uploader_user_id),
         );
       const feed = this.tab === "探索" && this.feed;
+      // 收藏搜索不改全站搜索栏，只匹配当前能看见的字段。
+      if (this.tab === "收藏" && this.savedSearch.trim()) {
+        const terms = this.savedSearch.trim().toLowerCase().split(/\s+/);
+        rows = rows.filter(c => {
+          const text = [c.name, c.user, ...(c.labels || [])].join(" ").toLowerCase();
+          return terms.every(term => text.includes(term));
+        });
+      }
       const words = this.query.toLowerCase().split(/\s+/);
       return rows.filter(
         (c) =>
@@ -875,6 +886,7 @@ const app = createApp({
       this.navigationVersion++;
       const from = this.panel?.open && !this.detailOpen ? this.modal : "";
       if (!returning) {
+        if (from === "我的空间" && from !== name) this.spaceOrigin = this.spacePosition();
         if (from && from !== name && name !== "作品详情") this.panelTrail = [...this.panelTrail, from];
         else if (!from) this.panelTrail = [];
       }
@@ -897,6 +909,7 @@ const app = createApp({
       const trail = this.panelTrail.slice();
       const previous = trail.pop();
       this.panelTrail = trail;
+      if (previous === "我的空间") return this.openSpaceAt(this.spaceOrigin);
       if (previous === "消息" && this.openInbox) return this.openInbox({ returning: true });
       if (previous === "推荐规则" && this.openRules) return this.openRules({ returning: true });
       if (previous) this.open(previous, { returning: true });
@@ -1128,9 +1141,19 @@ const app = createApp({
       this.rememberView();
       history.replaceState(this.pageState(), "");
     },
+    resetSavedSearch() {
+      this.reset();
+      // 搜索只存在当前浏览记录里，清空后刷新不能再恢复上次进详情时的旧关键词。
+      history.replaceState(this.pageState(), "");
+    },
+    clearSavedSearch() {
+      this.savedSearch = "";
+      this.resetSavedSearch();
+    },
     view() {
       return {
         tab: this.tab,
+        ...(this.tab === "收藏" ? { savedSearch: this.savedSearch } : {}),
         ...(this.tab === "赛事" ? { evSlide: this.evSlide, evFilter: this.evFilter, evView: this.evView } : {}),
         ...(this.home
           ? {
@@ -1161,9 +1184,8 @@ const app = createApp({
       this.rememberView();
       const previous = this.view();
       this.savedViews[this.tab] = previous;
-      if (this.mine[this.tab]) this.lastMine = this.tab;
       if (!back) {
-        if (!fromDetail) history.replaceState(this.pageState(), "");
+        if (!fromDetail && !history.state?.spaceForm) history.replaceState(this.pageState(), "");
         this.canBack = true;
       }
       const target = changes || this.savedViews[name];
@@ -1213,8 +1235,7 @@ const app = createApp({
     },
     go(name) {
       if (name === "榜单") name = "排行榜";
-      if (name === "我的")
-        name = this.mine[this.tab] ? this.tab : this.lastMine;
+      if (name === "我的") return this.open("我的空间");
       this.drawer = this.suggest = false;
       if (name === this.tab) {
         this.navigationVersion++;
@@ -1280,6 +1301,7 @@ const app = createApp({
       }
     },
     shortcut(e) {
+      if (this.spaceForm) return;
       if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (
         this.$refs.reader?.zoom ||
@@ -1322,6 +1344,11 @@ const app = createApp({
       if (url) this.activity = { ...activity, url: url.href, external: url.origin !== location.origin };
     }).catch(() => {});
     history.scrollRestoration = "manual";
+    // 刷新只恢复原来的列表或详情，表单草稿不写入历史。
+    if (history.state?.spaceForm) {
+      const { spaceForm, spaceMenu, spaceTags, ...base } = history.state;
+      history.replaceState(base, "");
+    }
     const prior = history.state;
     const initialVersion = this.navigationVersion;
     const link = linkedView(this.partitions);
@@ -1347,8 +1374,24 @@ const app = createApp({
       history.replaceState(this.pageState(), "");
     }
     window.addEventListener("popstate", (e) => {
-      const version = ++this.navigationVersion;
       const state = e.state;
+      if (this.spaceForm) {
+        const samePage = this.spaceForm.base === state?.spaceBase;
+        if (!this.dismissSpaceForm() || samePage) return;
+      }
+      const reopen = () => {
+        if (!state?.spaceForm) return;
+        if (this.user && ["login", "register"].includes(state.spaceForm)) {
+          const { spaceForm, spaceMenu, spaceTags, ...base } = state;
+          history.replaceState(base, "");
+          return;
+        }
+        this.openSpaceForm(state.spaceForm, true);
+      };
+      // 只有从相同底页前进到弹窗时可以跳过路由。标签结果返回、跨多级前进都要先恢复底页。
+      if (state?.spaceForm && state.navIndex === this.navIndex && state.view?.tab === this.tab &&
+          (state.detail?.id ?? null) === (this.detailOpen ? this.item?.id : null)) return reopen();
+      const version = ++this.navigationVersion;
       const previousTab = this.tab;
       const view = state?.view || linkedView(this.partitions);
       const tab = view.tab;
@@ -1376,6 +1419,7 @@ const app = createApp({
         if (version !== this.navigationVersion) return;
         if (state?.detail) this.restoreDetail(state.detail);
         else if (!state?.square) this.routeFromLink();
+        reopen();
       };
       if (!sweep) {
         go();
@@ -1426,7 +1470,9 @@ const app = createApp({
       if (untouched && restoring) {
         if (prior.anchor && !earlyList) restoreList();
         if (prior.detail) this.restoreDetail(prior.detail);
+        else this.restoreSpace();
       } else if (untouched) await this.routeFromLink();
+      this.showSpaceSubmission();
       // 首次来广场只在首页问一次是否导览，老用户可以接着上次的进度浏览。
       window.SquareOnboard?.maybeStart(this);
       // 新公告和消息：导览开着时公告先不弹，等下一轮检查。

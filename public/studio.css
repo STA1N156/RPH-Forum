@@ -72,6 +72,18 @@ body.studio {
 .studio #app {
   padding-inline-start: var(--st-rail);
 }
+/* 同源广场里的单个表单沿用原弹窗和遮罩，下面仍然是用户正在看的广场。 */
+html[data-space-form],
+html[data-space-form] body.studio {
+  background: transparent !important;
+}
+html[data-space-form] .studio #app {
+  padding-inline-start: 0;
+}
+/* 外层遮罩已有淡入，表单上的关闭按钮从首帧就应在最终位置。 */
+html[data-space-form] .studio .modal-panel {
+  --dur-3: 0s;
+}
 .studio button:not(:disabled),
 .studio summary {
   cursor: pointer;

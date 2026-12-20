@@ -135,17 +135,6 @@
 #app .wx-shelf-fail {
   margin: 4px 0 10px;
 }
-#app .hub-links .wx-dot {
-  margin-left: auto;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: #d9534f;
-  color: #fff;
-  font-size: 11px;
-  line-height: 18px;
-}
 
 /* ---------- 搜索候选：作品和作者分组 ---------- */
 #app .suggest .wx-suggest-head {

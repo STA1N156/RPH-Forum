@@ -57,7 +57,7 @@ const noticeMixin = (() => {
       logoutError: "",
       notice: { title: "", content: "", version: "", key: "", countdown: 0 },
       noticeShown: false,
-      inbox: { items: [], unread: 0, busy: false },
+      inbox: { items: [], unread: 0, busy: false, failed: false },
       // 审核员：待审角色卡和 UI 模板各有几件（null 表示还没取到）。
       review: { cards: null, templates: null },
       rulesHtml: "",
@@ -70,35 +70,30 @@ const noticeMixin = (() => {
         const { cards, templates } = this.review;
         return cards == null || templates == null ? null : cards + templates;
       },
-      // 「我的空间」里的入口按身份给：作者有作品管理和收益，玩家没有；访客只留不用登录的。
-      hubEntries() {
-        const common = [
-          ["messages", "Bell", "消息通知"],
-          ["settings", "UserRoundCog", "账号设置"],
-          ["blocks", "Shield", "屏蔽管理"],
-          ["tags", "Tags", "标签库"],
-          ["announcement", "Megaphone", "广场公告"],
-          ["rules", "BookOpenCheck", "推荐规则"],
-          ["templates", "PanelsTopLeft", "UI 模板"],
-          ["overview", "LayoutDashboard", "工作台"],
-        ];
-        if (this.user) common.push(["logout", "LogOut", "退出账号"]);
-        const earnings = ["earnings", "Wallet", "作者收益"];
-        const author = [
-          ["my-page", "BookUser", "我的作者主页"],
-          ["mine", "FolderOpen", "管理作品"],
-          ["upload", "CloudUpload", "投稿作品"],
-          ["template-upload", "FileCode2", "发布模板"],
-          earnings,
-        ];
-        const desk = this.moderator ? [["reviews", "ShieldCheck", "审核队列"]] : [];
-        if (this.admin) desk.push(["admin-console", "LayoutDashboard", "管理后台"]);
-        if (this.role === "author") return [...desk, ...author, ...common];
-        // 收益记录可能在最后一件作品下架或删除后仍然存在，审核员也要能直达。
-        if (this.canViewEarnings) return [...desk, earnings, ...common];
-        if (this.role === "guest")
-          return [...desk, ...common.filter(([k]) => !["messages", "settings", "overview"].includes(k))];
-        return [...desk, ...common];
+      // 个人浏览沿用侧栏的 mine，创作、管理与偏好分别按当前身份给入口。
+      spaceGroups() {
+        const groups = [];
+        if (this.user) {
+          const actions = [];
+          if (this.role === "author") {
+            actions.push(["mine", "FolderOpen", "我的作品"], ["upload", "CloudUpload", "投稿角色卡"],
+              ["template-upload", "FileCode2", "发布 UI 模板"]);
+          } else if (this.role === "player") {
+            actions.push(["upload", "CloudUpload", "投稿第一张卡"]);
+          }
+          // 作品下架后仍可能有收益，也有只负责审核的账号。
+          if (this.canViewEarnings) actions.push(["earnings", "Wallet", "创作收益"]);
+          groups.push({ key: "overview", title: "创作中心", actions });
+        }
+        if (this.moderator) {
+          const actions = [["reviews", "ShieldCheck", "审核队列"]];
+          if (this.admin) actions.push(["admin-console", "LayoutDashboard", "管理后台"]);
+          groups.push({ key: "manage", title: "审核与管理", actions });
+        }
+        const actions = [["display", "Settings", "显示设置"], ["blocks", "EyeOff", "屏蔽设置"]];
+        if (this.user) actions.unshift(["settings", "UserRoundCog", "个人设置"]);
+        groups.push({ key: "preferences", title: "设置", actions });
+        return groups;
       },
       canViewEarnings() {
         const u = this.user;
@@ -199,7 +194,7 @@ const noticeMixin = (() => {
         if (!force && seen) return;
         if (this.noticeShown) return;
         // 导览、作品详情、别的面板开着的时候先不打扰，下一轮再看。
-        if (!force && (this.panel?.open || document.querySelector(".ob") || this.$refs.r18?.open)) return;
+        if (!force && (this.spaceForm || this.panel?.open || document.querySelector(".ob") || this.$refs.r18?.open)) return;
         Object.assign(this.notice, next, { countdown: 0 });
         this.noticeShown = true;
         this.$refs.notice?.showModal();
@@ -227,19 +222,25 @@ const noticeMixin = (() => {
       setCredits(n) {
         if (this.user && Number.isInteger(n)) this.user.download_credits = n;
       },
-      // 我的空间里的入口：消息、公告、自己的作品页在广场里打开，其余去工作台。
+      // 选中正在看的列表只收起菜单，避免 go() 重新排序或滚回顶部。
       hubEntry(k) {
         if (k === "logout") return this.askLogout();
-        if (k === "admin-console" && this.admin) return location.assign("/admin");
-        if (k === "messages" && this.user) return this.openInbox();
-        if (k === "announcement") {
-          if (this.panel?.open) this.panel.close();
-          return this.checkNotice(true);
+        if (k === "admin-console") {
+          if (this.admin) location.assign("/admin");
+          return;
         }
+        if (k === "display") return this.open("显示设置");
+        if (k === "messages") return this.openInbox();
+        if (k === "announcement") return this.checkNotice(true);
         if (k === "rules") return this.openRules();
         if (k === "my-page") {
           if (!this.user) return this.studio("login");
+          if (this.ownPage) return this.panel.close();
           return this.route("探索", { writer: { id: this.user.id, user: this.user.username } });
+        }
+        if (this.mine?.[k]) {
+          if (this.tab === k) return this.panel.close();
+          return this.route(k);
         }
         this.studio(k);
       },
@@ -265,24 +266,39 @@ const noticeMixin = (() => {
         ]);
         if (this.moderator && version === this.reviewRequest) this.review = { cards, templates };
       },
-      async loadInbox() {
+      loadInbox() {
+        if (this.pendingInbox) return this.pendingInbox;
         this.loadReviewCount();
-        if (!this.user) return;
-        const data = await SquareAPI.api("/api/notifications").catch(() => null);
-        if (!data) return;
-        this.inbox.items = data.items || [];
-        this.inbox.unread = Number(data.unread) || 0;
-      },
-      // 打开就算读过；没读的那几条在这次打开期间仍然标出来。
-      async openInbox(options) {
-        if (!this.user) return this.studio("login");
-        this.open("消息", options);
+        if (!this.user) return false;
+        const userId = this.user.id;
         this.inbox.busy = true;
-        await this.loadInbox();
-        this.inbox.busy = false;
-        if (this.modal !== "消息" || !this.inbox.unread) return;
+        this.inbox.failed = false;
+        this.pendingInbox = SquareAPI.api("/api/notifications").catch(() => null).then(data => {
+          if (userId !== this.user?.id) return false;
+          if (!Array.isArray(data?.items)) {
+            this.inbox.failed = true;
+            return false;
+          }
+          this.inbox.items = data.items;
+          this.inbox.unread = Number(data.unread) || 0;
+          return true;
+        }).finally(() => {
+          this.pendingInbox = null;
+          this.inbox.busy = false;
+        });
+        return this.pendingInbox;
+      },
+      // 只有用户主动打开或重试、且消息确实显示时才标为已读。
+      async refreshInbox() {
+        const loaded = await this.loadInbox();
+        if (!loaded || this.modal !== "消息" || !this.panel?.open || !this.inbox.unread) return;
         this.inbox.unread = 0;
         SquareAPI.api("/api/notifications/read", {}).catch(() => {});
+      },
+      openInbox(options) {
+        if (!this.user) return this.studio("login");
+        this.open("消息", options);
+        return this.refreshInbox();
       },
       messageAction(item) {
         return ACTIONS[item.type] || "";

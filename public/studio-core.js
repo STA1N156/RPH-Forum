@@ -1191,6 +1191,8 @@ const app = createApp({
         let announcementCountdownVersion = '';
         const downloadCredits = computed(() => currentUser.value ? currentUser.value.download_credits : parseInt(safeStorage.getItem('download_credits') || '0'));
         const showUploadModal = ref(false);
+        // 投稿类型只属于弹窗。打开或取消投稿不切换底下的作品列表。
+        const uploadSection = ref('all');
         // 小R explains the upload steps or the review console when someone asks (never by herself).
         const guide = id => window.SquareOnboard?.run(id);
         const uploadDialog = ref(null);
@@ -2050,7 +2052,7 @@ const app = createApp({
                     // The login token names the user, so a rename comes with a fresh one.
                     userToken.value = renamed.token;
                     currentUser.value = { ...currentUser.value, ...renamed.user };
-                    storeLoginChange(renamed.token, currentUser.value.id);
+                    StudioShell.studio.loginStored = storeLoginChange(renamed.token, currentUser.value.id);
                 }
                 if (userSettingsForm.avatarImage || userSettingsForm.removeAvatar) {
                     const avatar = userSettingsForm.avatarImage
@@ -2059,6 +2061,7 @@ const app = createApp({
                     currentUser.value = { ...currentUser.value, avatar_updated_at: avatar.avatar_updated_at };
                 }
                 showUserSettingsModal.value = false;
+                if (StudioShell.studio.embedded) return StudioShell.finishEmbedded('saved');
                 showToast('个人设置已保存', 'success');
             } catch (err) {
                 showToast(err.message || '保存失败', 'error');
@@ -2314,7 +2317,7 @@ const app = createApp({
             if (turnstileKeyChanged && (showEmailBindModal.value || (showUserAuthModal.value && userAuthMode.value !== 'login'))) {
                 resetTurnstile();
             }
-            applyAnnouncementSettings(settings || {});
+            if (!StudioShell.studio.embedded) applyAnnouncementSettings(settings || {});
         };
 
         const loadPublicSettings = async () => {
@@ -2762,7 +2765,7 @@ const app = createApp({
             }
         };
         const fetchCards = async (options = {}) => {
-            if (contentSection.value === 'uitemplates') return;
+            if (StudioShell.studio.embedded || contentSection.value === 'uitemplates') return;
             const { page = 1 } = options;
             const review = isReviewQueue.value;
             if (review && StudioShell.studio.modTab !== 'queue') {
@@ -2895,7 +2898,7 @@ const app = createApp({
         };
 
         const fetchUiTemplates = async (options = {}) => {
-            if (contentSection.value !== 'uitemplates') return;
+            if (StudioShell.studio.embedded || contentSection.value !== 'uitemplates') return;
             const pageSize = catalogPageSize.value;
             const { page = 1 } = options;
             const force = options.force ?? Object.keys(options).length === 0;
@@ -3427,7 +3430,7 @@ const app = createApp({
         // Opening adds a history entry, so Back closes it; closing back to the entry it came from steps back
         // instead of stacking a second plaza entry, and a page entered straight from a link closes in place.
         watch(routePath, (path) => {
-            if (restoringAuthorTab || path === StudioShell.path()) return;
+            if (StudioShell.studio?.embedded || restoringAuthorTab || path === StudioShell.path()) return;
             if (history.state?.rphFrom === path) history.back();
             else if (path === '/') history.replaceState(null, '', StudioShell.url('/'));
             else history.pushState({ rphFrom: StudioShell.path() }, '', StudioShell.url(path));
@@ -3472,6 +3475,7 @@ const app = createApp({
             pendingR18Card = null;
         });
         const applyLocationRoute = async () => {
+            if (StudioShell.studio?.embedded) return;
             if (!selectedCard.value && detailRequest) stopPreviewOpening();
             const path = StudioShell.path();
             const route = parseRoute(path);
@@ -3841,7 +3845,7 @@ const app = createApp({
         const formatPauseEnd = ms => pauseDate.format(ms) + '（北京时间）';
         const quotaToken = computed(() => {
             // The upload form submits as the signed-in author, while an admin edits with the admin session.
-            const authorFormOpen = showEditModal.value ? !isAdmin.value : showUploadModal.value && contentSection.value !== 'uitemplates';
+            const authorFormOpen = showEditModal.value ? !isAdmin.value : showUploadModal.value && uploadSection.value !== 'uitemplates';
             return authorFormOpen && isLoggedIn.value ? userToken.value : '';
         });
         const quotaFull = computed(() => !!quotaToken.value && submissionQuota.value && submissionQuota.value.used >= submissionQuota.value.limit);
@@ -3932,7 +3936,7 @@ const app = createApp({
             }
         };
         const openQuotaInbox = () => openReviewInbox('archives');
-        const requestedInbox = new URLSearchParams(location.search).get('review');
+        const requestedInbox = !StudioShell.studio.embedded && new URLSearchParams(location.search).get('review');
         if (['archives', 'rejections', 'preview-timeouts', 'card-holds'].includes(requestedInbox)) {
             const stop = watch(canModerate, allowed => { if (allowed) { stop(); openReviewInbox(requestedInbox); } });
         }
@@ -4012,14 +4016,14 @@ const app = createApp({
             if (!showUploadModal.value || uploadStep.value !== 'quiz' || !currentUser.value) return;
             currentUser.value = { ...currentUser.value, is_certified_author: true };
         };
-        const handleUploadClick = event => {
+        const handleUploadClick = (event, section = contentSection.value) => {
             if (showUploadModal.value) return;
             uploadOrigin = event?.currentTarget || document.activeElement;
-            if (contentSection.value === 'uitemplates') {
+            uploadSection.value = section;
+            if (uploadSection.value === 'uitemplates') {
                 if (!isLoggedIn.value && !isAdmin.value) {
-                    userAuthMode.value = 'login';
-                    showUserAuthModal.value = true;
-                    return;
+                    // 顶栏和空列表也要像创作中心入口一样，登录后续开模板表单。
+                    return StudioShell.studio.go('template-upload');
                 }
                 uploadingTemplate.value = null;
                 uploadStep.value = 'file';
@@ -4045,7 +4049,7 @@ const app = createApp({
         watch([showUserAuthModal, showEmailBindModal, isLoggedIn], ([auth, bind, loggedIn]) => {
             if (!resumeCardAfterLogin || auth || bind) return;
             resumeCardAfterLogin = false;
-            if (loggedIn && contentSection.value !== 'uitemplates') {
+            if (loggedIn && uploadSection.value !== 'uitemplates') {
                 continueUpload();
                 showUploadModal.value = true;
             } else if (uploadOrigin?.isConnected) uploadOrigin.focus({ preventScroll: true });
@@ -4080,8 +4084,12 @@ const app = createApp({
                 showToast(data?.some?.(item => item.pending_review) ? '上传成功，已进入管理员审核队列' : 'UI 模板发布成功', 'success');
                 showUploadModal.value = false;
                 uploadingTemplate.value = null;
-                if (contentSection.value === 'uitemplates') fetchUiTemplates();
-                else contentSection.value = 'uitemplates';
+                // 审核身份的 mine=1 表示待审队列，不能把它当作本人模板。
+                const destination = canModerate.value ? 'templates' : 'mytemplates';
+                if (StudioShell.studio.embedded) return StudioShell.finishEmbedded(destination);
+                const refresh = StudioShell.studio.page === destination;
+                StudioShell.studio.go(destination);
+                if (refresh) fetchUiTemplates();
             } catch (err) {
                 showToast('上传失败: ' + err.message, 'error');
             } finally {
@@ -4287,8 +4295,9 @@ const app = createApp({
                 uploadingCard.value = null;
 
                 // Land on the author's own works, also for moderators who submit cards.
-                const onMine = currentTab.value === 'mine';
-                openMine(true);
+                if (StudioShell.studio.embedded) return StudioShell.finishEmbedded('mine');
+                const onMine = viewingOwnCards.value && contentSection.value === 'all';
+                StudioShell.studio.go(isLoggedIn.value ? 'mine' : 'reviews');
                 if (onMine) fetchCards();
             } catch (err) {
                 if (token && token !== userToken.value) return;
@@ -5601,7 +5610,7 @@ const app = createApp({
         let notificationTimer = null;
         const loadNotifications = async () => {
             const token = userToken.value;
-            if (!isLoggedIn.value || !token) return;
+            if (StudioShell.studio.embedded || !isLoggedIn.value || !token) return;
             notificationsLoading.value = true;
             try {
                 const resp = await fetch(API_BASE + '/api/notifications', { headers: userAuthHeaders(), cache: 'no-store' });
@@ -5665,6 +5674,7 @@ const app = createApp({
         };
         const openNotification = async (item) => {
             if (!notificationDestination(item)) return;
+            StudioShell.followMessage();
             showNotifications.value = false;
             if (item.type === 'card_approval_note' || item.type === 'card_hold') return openCardFromLink(item.card_id);
             if (!opensComments(item)) {
@@ -6195,8 +6205,12 @@ const app = createApp({
 
         onMounted(() => {
             if (StudioShell.studio.intent === 'cup') return StudioShell.start();
+            favoritesDialog.value?.addEventListener('close', () => {
+                if (!favoriteReturn && !favoritesDialog.value?.open) StudioShell.closeFavorites();
+            });
             // A shared address opens once the session is known, so permissions and the R18 choice are the visitor's own.
             // 公共公告和上传设置不参与审核授权，网络慢时也不阻塞队列首屏。
+            window.addEventListener('resize', handleWindowResize);
             const settings = loadPublicSettings();
             const reviewEntry = StudioShell.studio.intent === 'reviews';
             Promise.allSettled([checkAdminToken(), checkUserToken(), ...(reviewEntry ? [] : [settings])]).then(async () => {
@@ -6206,9 +6220,10 @@ const app = createApp({
                 await StudioShell.start();
             });
             window.addEventListener('popstate', applyLocationRoute);
+            // 广场自身管理浏览历史、通知、访问计数和 RP-Hub 通信。表单只复用登录与安全验证。
+            if (StudioShell.studio.embedded) return;
             trackVisit();
             announcementPollTimer = setInterval(loadPublicSettings, 30000);
-            window.addEventListener('resize', handleWindowResize);
             authorMotionPreference.addEventListener?.('change', syncAuthorMotion);
             window.addEventListener('focus', handleWindowFocus);
             document.addEventListener('visibilitychange', handleWindowFocus);
@@ -6298,7 +6313,7 @@ const app = createApp({
             notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
             openNotification, notificationDestination, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
             TIP_PRESETS, tipsEnabled, canTipAuthor, showTipModal, danmakuItems, removeDanmaku, tipCookies, tipMessage, tipCookiesValid, tipSubmitting, openTipModal, submitTip, receivedTips, authorHueStyle, formatJoinDate, isSelf, followBusy, toggleFollow, pickAvatar, loading, searchQuery, selectedTag, clearCardFilters, pagedCards, defaultAvatar,
-            showUploadModal, guide, uploadDialog, uploadTitle, uploadStep, closeUpload, continueUpload, finishCertification,
+            showUploadModal, uploadSection, guide, uploadDialog, uploadTitle, uploadStep, closeUpload, continueUpload, finishCertification,
             isCertifiedAuthor, needsCertification, certificationEndpoint, userAuthHeaders, rulesPanel, showSearchModal, searchTrigger, searchInput, openSearch, closeSearch,
             searchDraft, searchMode, setSearchMode, searchPlaceholder, publicAuthors: authorLookup.result, submitWorkSearch, onSearchEnter, showUserMenu, uploadingCard, uploadingTemplate, isUploading, isUploadingTemplate,
             editingTemplate, showTemplateEditModal, isTemplateEditSaving, startEditTemplate, handleEditTemplateFileSelect, confirmEditTemplate,

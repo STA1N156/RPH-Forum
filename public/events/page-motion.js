@@ -1,5 +1,7 @@
 // Keep browser navigation, focus and scroll restoration intact.
 (() => {
+    // 内嵌表单与外页共用 sessionStorage，赛事的往返记录只由外页维护。
+    if (document.documentElement.dataset?.spaceForm) return;
     const handoffKey = 'forum-event-navigation-v2';
     let clickedPath = '';
     let sourceKey;

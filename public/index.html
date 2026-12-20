@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="/square-draw.css?v=11" />
     <link rel="preload" href="fonts/ma-shan-zheng-cup.ttf" as="font" type="font/ttf" crossorigin />
     <script defer src="/square-motion.js?v=20261219.2"></script>
-    <script defer src="/events/page-motion.js?v=20261219-nav4"></script>
+    <script defer src="/events/page-motion.js?v=20261220-nav5"></script>
     <script defer src="/forum-links.js"></script>
     <script defer fetchpriority="high" src="/vue.global.js"></script>
     <script defer fetchpriority="high" src="/square-discovery.js?v=8"></script>
@@ -94,10 +94,10 @@
               </button>
             </section>
           </nav>
-          <button class="wx-account" @click="open('我的空间')" ref="guestAccount" :aria-label="user?user.username+' · 我的空间':admin?'管理员 · 我的空间':'登录与工作台'" :title="mini&&width>820?null:user?.username||(admin?'管理员':'登录与工作台')">
+          <button class="wx-account" @click="open('我的空间')" ref="guestAccount" :aria-label="user?user.username+' · 我的空间':admin?'管理员 · 我的空间':'登录与注册'" :title="mini&&width>820?null:user?.username||(admin?'管理员':'登录与注册')">
               <square-avatar v-if="user" :uid="user.id" :at="user.avatar_updated_at" :name="user.username" eager></square-avatar>
               <i v-else><ico :n="admin?'ShieldCheck':'UserRound'"></ico></i>
-              <span>{{user?.username||(admin?'管理员':'登录 / 注册')}}<small>{{user?(roleName?roleName+' · 我的空间':'我的空间'):admin?'审核与管理':'访问工作台'}}</small></span>
+              <span>{{user?.username||(admin?'管理员':'登录 / 注册')}}<small>{{user?(roleName?roleName+' · 我的空间':'我的空间'):admin?'审核与管理':'我的空间'}}</small></span>
               <ico n="ChevronRight"></ico>
           </button>
           <footer>
@@ -590,8 +590,59 @@
                 <button :aria-pressed="zone==='unreviewed'" @click="setZone('unreviewed')">无收益区<small>{{writerInfo.unreviewed_count}}</small></button>
               </div>
               <p v-if="zone==='unreviewed'" class="wx-zone-note">这些作品不产生收益。取消隐藏或通过复核后，作品仍保留在无收益区。</p>
-              <button v-if="tab==='收藏'&&otherSaved.some(c=>savedIds.includes(c.id))" class="wx-hidden" @click="studio('favorites')">另有已下架、分级或屏蔽的作品，前往收藏管理 <ico n="ChevronRight"></ico></button>
-              <div class="wx-page-title" v-if="!writer&&!exploreHeader">
+              <section v-if="tab==='收藏'" class="saved-head" aria-labelledby="saved-title">
+                <div>
+                  <h1 id="saved-title">我的收藏</h1>
+                  <p v-if="!ready||savedRetrying" role="status">正在读取收藏…</p>
+                  <p v-else-if="savedError" role="alert">收藏加载失败，稍后可以重试。</p>
+                  <p v-else-if="savedIds.length">
+                    <span>{{user?'账号收藏':'本机收藏'}}</span>
+                    <span>{{savedIds.length}} 部作品</span>
+                    <span v-if="savedUpdates">{{savedUpdates}} 部有更新</span>
+                  </p>
+                  <p v-else>点封面右上角的书签即可收藏。</p>
+                  <div v-if="ready&&(savedError||!savedIds.length)" class="saved-actions">
+                    <button v-if="savedError" class="saved-explore" :disabled="savedRetrying" @click="retrySaved">
+                      <ico n="RefreshCw"></ico>重新加载
+                    </button>
+                    <template v-else>
+                      <button class="saved-explore" @click="route('探索',{})">去探索作品<ico n="ArrowRight"></ico></button>
+                      <button v-if="!user" class="saved-login" @click="studio('login')">登录查看账号收藏<ico n="ChevronRight"></ico></button>
+                    </template>
+                  </div>
+                </div>
+                <svg class="saved-art" viewBox="0 0 326 144" aria-hidden="true" focusable="false">
+                  <g fill="none" stroke="currentColor" stroke-width="1" opacity=".25">
+                    <circle cx="187" cy="116" r="103"/><circle cx="187" cy="116" r="89"/>
+                    <path d="M4 127H324M47 133H301"/>
+                  </g>
+                  <g fill="currentColor">
+                    <path d="M44 61q0 11 11 11-11 0-11 11 0-11-11-11 11 0 11-11m241-35q0 14 14 14-14 0-14 14 0-14-14-14 14 0 14-14M96 27q0 7 7 7-7 0-7 7 0-7-7-7 7 0 7-7"/>
+                    <circle cx="64" cy="52" r="2"/><circle cx="308" cy="91" r="2"/>
+                  </g>
+                  <g transform="rotate(-13 180 119)">
+                    <rect x="90" y="59" width="78" height="98" rx="6" fill="#002fa7"/>
+                    <path d="M107 59v98m11-77h35m-35 7h22" fill="none" stroke="#fff" stroke-width="2" opacity=".7"/>
+                  </g>
+                  <g transform="rotate(14 205 124)">
+                    <rect x="177" y="27" width="83" height="119" rx="6" fill="#848de3"/>
+                    <path d="M182 35h78m-78 92h78" stroke="#fff" stroke-width="2" opacity=".65"/>
+                    <path d="M228 27h17v40l-8.5-7-8.5 7z" fill="#f7f7f8"/>
+                  </g>
+                  <g transform="rotate(-3 181 82)">
+                    <rect x="125" y="15" width="93" height="127" rx="6" fill="#f7f7f8"/>
+                    <rect x="130" y="20" width="83" height="117" rx="3" fill="#343792"/>
+                    <path d="M130 111l23-22 16 12 27-29 17 20v45h-83" fill="#747cf0"/>
+                    <path d="M130 122l27-17 18 10 23-16 15 10v28h-83" fill="#a4b5ff"/>
+                    <circle cx="165" cy="64" r="17" fill="#fff"/>
+                    <circle cx="172" cy="57" r="16" fill="#343792"/>
+                    <path d="M177 52q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9" fill="#fff"/>
+                    <path d="M188 15h15v36l-7.5-6-7.5 6z" fill="#ffc769"/>
+                    <path d="M137 20v117" stroke="#fff" opacity=".4"/>
+                  </g>
+                </svg>
+              </section>
+              <div class="wx-page-title" v-else-if="!writer&&!exploreHeader">
                 <h1>{{query?'搜索结果':genre||audienceNames[activeAudience]||headings[tab]}}</h1>
                 <p>
                   <span>{{countLabel}}</span>
@@ -600,8 +651,14 @@
                   <span v-if="blocking"><ico n="EyeOff"></ico>已按你的屏蔽设置筛选</span>
                 </p>
               </div>
-              <div class="toolbar" :class="{'wx-explore-toolbar':exploreHeader}">
-                <div v-if="exploreHeader" class="wx-explore-heading">
+              <div v-if="tab!=='收藏'||savedIds.length" class="toolbar" :class="{'wx-explore-toolbar':exploreHeader,'saved-tools':tab==='收藏'}">
+                <div v-if="tab==='收藏'" class="saved-find">
+                  <ico n="Search"></ico>
+                  <input type="text" inputmode="search" aria-label="在收藏中搜索" placeholder="搜索收藏的作品、作者或标签"
+                    maxlength="100" v-model="savedSearch" @input="!$event.isComposing && resetSavedSearch()" @keydown.esc.stop="clearSavedSearch">
+                  <button v-if="savedSearch" aria-label="清空收藏搜索" @click="clearSavedSearch"><ico n="X"></ico></button>
+                </div>
+                <div v-else-if="exploreHeader" class="wx-explore-heading">
                   <h1>{{query?'搜索结果':genre||audienceNames[activeAudience]||headings[tab]}}</h1>
                   <span>{{countLabel}}</span>
                   <span v-if="blocking" class="wx-blocking"><ico n="EyeOff"></ico>已按你的屏蔽设置筛选</span>
@@ -634,9 +691,9 @@
                   </button>
                 </div>
               </div>
-              <button class="mobile wx-person" v-if="mine[tab]" @click="open('我的空间')">
+              <button class="mobile wx-person" v-if="mine[tab]&&tab!=='收藏'" @click="open('我的空间')">
                 <square-avatar v-if="user" :uid="user.id" :at="user.avatar_updated_at" :name="user.username" eager></square-avatar>
-                <ico v-else n="UserRound"></ico>{{user?.username||'登录 / 注册'}}<span>工作台与投稿</span><ico n="ChevronRight"></ico></button>
+                <ico v-else n="UserRound"></ico>{{user?.username||'登录 / 注册'}}<span>我的空间</span><ico n="ChevronRight"></ico></button>
               <div class="mine-tabs mobile" v-if="mine[tab]" role="group" aria-label="我的空间">
                 <button
                   v-for="(icon,name) in mine"
@@ -648,6 +705,10 @@
                   {{name}}
                 </button>
               </div>
+              <p v-if="tab==='收藏'&&savedIds.length&&(savedSearch.trim()||chips.length||blocking||results.length!==savedIds.length)" class="saved-match" role="status">
+                {{countLabel}}<span v-if="blocking">已按屏蔽设置筛选</span>
+              </p>
+              <button v-if="tab==='收藏'&&otherSaved.some(c=>savedIds.includes(c.id))" class="wx-hidden" @click="studio('favorites')">另有已下架、分级或屏蔽的作品，前往收藏管理 <ico n="ChevronRight"></ico></button>
               <div class="feed-strip" v-if="tab==='探索'&&!writer&&!genre&&!query">
                 <button v-for="(label,k) in catalogFeeds" :class="{on:feed===k&&(k||sort==='综合排序')}" @click="pickFeed(k)">
                   <ico v-if="k===''" n="Shuffle"></ico>
@@ -686,16 +747,17 @@
               <p v-else-if="(!ready||(loadingCatalog&&!catalogReady))&&!remoteSpec&&!results.length">正在加载作品…</p>
               <p v-else-if="remoteSpec&&remote.error&&!results.length" class="wx-remote-note">{{remote.error}}<button @click="remoteRetry">重试</button></p>
               <p v-else-if="remoteSpec&&!results.length&&!remote.done&&!remote.paused" class="wx-remote-note">正在加载作品…</p>
-              <div class="empty" v-else-if="!results.length">
+              <div class="empty" v-else-if="!results.length&&(tab!=='收藏'||savedIds.length)">
                 <h3>
-                  {{remote.paused?'前面几页没有符合条件的作品':zone==='unreviewed'?'无收益区还没有作品':writer&&!chips.some(([k])=>k!=='writer')?'暂无可显示的角色卡':chips.length?'没有符合条件的作品':tab==='收藏'?'还没有收藏的作品':tab==='足迹'?'还没有浏览记录':tab==='关注'?'关注作者后，在这里看作品更新':'暂时没有作品'}}
+                  {{remote.paused?'前面几页没有符合条件的作品':zone==='unreviewed'?'无收益区还没有作品':writer&&!chips.some(([k])=>k!=='writer')?'暂无可显示的角色卡':chips.length?'没有符合条件的作品':tab==='收藏'?(savedSearch.trim()?'没有匹配的收藏':'当前分区没有可显示的收藏'):tab==='足迹'?'还没有浏览记录':tab==='关注'?'关注作者后，在这里看作品更新':'暂时没有作品'}}
                 </h3>
                 <button v-if="remoteSpec&&remote.paused" @click="remoteMore">继续往后找</button>
                 <button v-else-if="writer&&!chips.some(([k])=>k!=='writer')" @click="route('探索',{})">去看看别的作品</button>
+                <button v-else-if="tab==='收藏'&&savedSearch.trim()" @click="clearSavedSearch">清空搜索</button>
                 <button v-else-if="chips.length" @click="clear()">清除筛选</button>
                 <button v-else @click="route('探索',{})">浏览全部作品</button>
               </div>
-              <div v-else class="shelf" :class="{water:workLayout==='water',list:workLayout==='row'}">
+              <div v-else-if="results.length" class="shelf" :class="{water:workLayout==='water',list:workLayout==='row'}">
                 <div v-for="(col,index) in columns" :key="index" class="column">
                   <square-work v-for="c in col" :key="c.id" :card="c" :images="p.images" :summary="p.summary"
                     v-rec="c" :layout="workLayout"
@@ -742,6 +804,7 @@
           @dismiss="dismissGuestLogin" @login="dismissGuestLogin();studio('login')"></square-login-hint>
         <dialog
           ref="panel"
+          :data-covered="spaceForm && !detailOpen ? '' : null"
           :data-card-id="detailOpen ? item?.id : null"
           @click.self="dismiss"
           @cancel="cancelOverlay"
@@ -791,22 +854,45 @@
                   <square-avatar v-if="user" :uid="user.id" :at="user.avatar_updated_at" :name="user.username" eager></square-avatar>
                   <ico v-else n="UserRound"></ico>
                   <div><b>{{user?.username||(admin?'管理账号':'访客')}}<i v-if="roleName" class="wx-role" :class="role">{{roleName}}</i></b><small>{{user?'下载次数 '+user.download_credits:admin?'已进入管理员模式':'登录后可同步收藏和关注'}}</small></div>
-                  <button class="primary" @click="studio(user?'settings':'login')">{{user?'设置':'登录'}}</button>
+                  <button v-if="role==='author'" class="hub-profile" @click="hubEntry('my-page')">我的主页<ico n="ChevronRight"></ico></button>
+                  <button v-if="!user" class="primary" @click="studio('login')">登录</button>
                   <button v-if="!user" @click="studio('register')">注册</button>
                 </div>
-                <button v-if="role==='player'&&!canViewEarnings" class="wx-become" @click="studio('upload')"><ico n="CloudUpload"></ico><span><b>投稿第一张卡</b><small>发布以后你就是作者，有自己的作者主页，别人可以关注、打赏你</small></span><ico n="ChevronRight"></ico></button>
-                <button v-if="user&&myWorksError" class="wx-become" @click="loadMyWorks"><ico n="RefreshCw"></ico><span>身份加载失败，点击重试</span></button>
-                <div class="hub-links">
-                  <button v-for="[k,icon,label] in hubEntries" :key="k" :aria-haspopup="k==='logout'?'dialog':null" @click="hubEntry(k)">
-                    <ico :n="icon"></ico>{{label}}
-                    <b v-if="k==='messages'&&inbox.unread" class="wx-dot">{{inbox.unread}}</b>
-                    <b v-if="k==='reviews'&&reviewTotal" class="wx-dot">待审 {{reviewTotal}}</b>
+                <div class="hub-browse" role="group" aria-label="个人浏览">
+                  <button v-for="(icon,name) in mine" :key="name" :aria-current="tab===name?'page':null" @click="hubEntry(name)">
+                    <ico :n="icon"></ico>{{headings[name]}}
+                  </button>
+                  <button v-if="user" @click="hubEntry('messages')">
+                    <ico n="Bell"></ico>消息通知<b v-if="inbox.unread" class="wx-dot">{{inbox.unread}}</b>
                   </button>
                 </div>
-                <button class="xr-guide" @click="startGuide('welcome')"><ico n="Compass"></ico><span><b>跟小R逛一圈</b><small>12 步，想从哪儿看都行</small></span><ico n="ChevronRight"></ico></button>
-                <div class="xr-guide-list" role="group" aria-label="从某一章开始">
-                  <button v-for="g in guideList" :key="g.id" @click="startGuide(g.id)" :title="'从「'+g.label+'」开始'"><ico n="Play"></ico>{{g.label}}</button>
-                </div>
+                <button v-if="user&&myWorksError" class="wx-become" @click="loadMyWorks"><ico n="RefreshCw"></ico><span>身份加载失败，点击重试</span></button>
+                <section v-for="group in spaceGroups" :key="group.key" :aria-label="group.title" class="hub-group" :class="{'hub-creator':group.key==='overview'}">
+                  <button v-if="group.key==='overview'" class="hub-desk" @click="studio('overview')">
+                    <ico n="LayoutDashboard"></ico><b>创作中心</b><span>进入<ico n="ArrowRight"></ico></span>
+                  </button>
+                  <h4 v-else>{{group.title}}</h4>
+                  <div v-if="group.actions.length" class="hub-links">
+                    <button v-for="[k,icon,label] in group.actions" :key="k" @click="hubEntry(k)">
+                      <ico :n="icon"></ico>{{label}}
+                      <b v-if="k==='reviews'&&reviewTotal" class="wx-dot">{{reviewTotal}}</b>
+                    </button>
+                  </div>
+                </section>
+                <details class="hub-more">
+                  <summary>广场工具与帮助<ico n="ChevronDown"></ico></summary>
+                  <div class="hub-links">
+                    <button @click="studio('tags')"><ico n="Tags"></ico>标签库</button>
+                    <button @click="studio('templates')"><ico n="PanelsTopLeft"></ico>UI 模板</button>
+                    <button @click="hubEntry('announcement')"><ico n="Megaphone"></ico>广场公告</button>
+                    <button @click="hubEntry('rules')"><ico n="BookOpenCheck"></ico>推荐规则</button>
+                  </div>
+                  <button class="xr-guide" @click="startGuide('welcome')"><ico n="Compass"></ico><span><b>跟小R逛一圈</b><small>12 步，想从哪儿看都行</small></span><ico n="ChevronRight"></ico></button>
+                  <div class="xr-guide-list" role="group" aria-label="从某一章开始">
+                    <button v-for="g in guideList" :key="g.id" @click="startGuide(g.id)" :title="'从「'+g.label+'」开始'"><ico n="Play"></ico>{{g.label}}</button>
+                  </div>
+                </details>
+                <button v-if="user" class="hub-logout" aria-haspopup="dialog" @click="hubEntry('logout')"><ico n="LogOut"></ico>退出账号</button>
                 <button v-if="lab&&previewExample" class="hub-example" @click="readGroup(previewExample,[previewExample],'本地体验')"><ico n="Play"></ico>体验互动开场与导入<ico n="ChevronRight"></ico></button>
                 <p v-if="lab" class="note">本机测试环境 · 登录、投稿与评论只保存到本地</p>
             </div>
@@ -831,13 +917,17 @@
             </div>
             <div v-if="modal==='消息'" class="wx-inbox">
               <p class="wx-inbox-sub">审核、关注与互动消息</p>
-              <p v-if="!inbox.items.length" class="wx-inbox-empty">{{inbox.busy?'正在加载…':'暂时没有新消息'}}</p>
-              <ul v-else>
+              <button v-if="inbox.failed" type="button" class="wx-inbox-more" @click="refreshInbox">
+                <ico n="RefreshCw"></ico>消息加载失败，点击重试
+              </button>
+              <p v-if="!inbox.items.length&&!inbox.failed" class="wx-inbox-empty">{{inbox.busy?'正在加载…':'暂时没有新消息'}}</p>
+              <ul v-if="inbox.items.length">
                 <li v-for="item in inbox.items" :key="item.id" :class="{unread:item.unread,still:!messageGo(item)}">
                   <button type="button" @click="openMessage(item)" :disabled="!messageGo(item)">
                     <i v-if="item.type==='card_hold'" class="sys"><ico n="CircleAlert"></ico></i>
                     <i v-else-if="item.type==='card_approval_note'" class="sys"><ico n="MessageSquareText"></ico></i>
-                    <i v-else>{{Array.from(item.actor?.username||'?')[0]}}</i>
+                    <square-avatar v-else :uid="item.actor?.id" :at="item.actor?.avatar_updated_at"
+                      :name="item.actor?.username||'?'"></square-avatar>
                     <span class="wx-inbox-body">
                       <template v-if="item.type==='card_hold'"><b>「{{item.target_name}}」已下架</b><small class="note">{{item.moderation_reason}}</small></template>
                       <template v-else-if="item.type==='card_approval_note'"><b>「{{item.target_name}}」已通过审核</b><small class="note">{{item.approval_note}}</small></template>
@@ -848,7 +938,6 @@
                   </button>
                 </li>
               </ul>
-              <button class="wx-inbox-more" @click="studio('messages')">在工作台查看全部消息<ico n="ChevronRight"></ico></button>
             </div>
             <div class="hub-panel xr-lost-panel" v-if="modal==='作品未收录'"><p><b>本机预览未收录这张卡</b>在正式站打开同一个链接即可查看。</p><button class="primary" @click="panel.close();go('广场')">回广场逛逛</button></div>
             <template v-if="modal==='显示设置'">
@@ -1059,6 +1148,18 @@
             </form>
           </div>
           <transition name="wx-fadeout"><div class="toast" v-if="message&&panel?.open" role="status">{{message}}</div></transition>
+        </dialog>
+        <dialog ref="spaceDialog" class="hub-layer" :aria-label="spaceForm?.title" @cancel.prevent="closeSpaceForm()">
+          <template v-if="spaceForm">
+            <div class="hub-loading" v-if="!spaceForm.ready" role="status">
+              <span>{{spaceForm.failed ? spaceForm.title+'加载失败' : '正在打开'+spaceForm.title+'…'}}</span>
+              <button v-if="spaceForm.failed" @click="retrySpaceForm">重试</button>
+              <button @click="closeSpaceForm()">取消</button>
+            </div>
+            <iframe v-if="!spaceForm.failed" ref="spaceFrame" :src="spaceForm.src" :title="spaceForm.title"
+              :data-space-action="spaceForm.name" :data-tag-position="JSON.stringify(spaceForm.tagPosition)"
+              :class="{ready:spaceForm.ready}" @space-action="handleSpaceForm"></iframe>
+          </template>
         </dialog>
         <dialog ref="logout" class="wx-r18" aria-labelledby="logout-title" aria-describedby="logout-info"
                 @cancel.prevent="cancelLogout" @click.self="cancelLogout">

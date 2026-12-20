@@ -27,7 +27,7 @@ function page(path, previous = null, request = async () => ({}), storage = new M
   };
   location.assign = address => history.pushState(null, "", address);
   const ctx = vm.createContext({
-    URL, URLSearchParams, AbortController, history, location, innerWidth: 390, setInterval() {}, setTimeout() {},
+    URL, URLSearchParams, AbortController, history, location, innerWidth: 390, setInterval() {}, setTimeout() {}, clearTimeout() {},
     localStorage: {
       getItem: k => storage.get("local:" + k) ?? null, setItem: (k,v) => storage.set("local:" + k,v),
       removeItem: k => storage.delete("local:" + k),
@@ -76,7 +76,7 @@ function page(path, previous = null, request = async () => ({}), storage = new M
     catalogPage: sections.computed.catalogPage }))
     Object.defineProperty(app, key, { get });
   const mounted = root.mounted.call(app);
-  return { app, api, location, entries, history, mounted, ctx, sync: root.watch.browseAddress.bind(app) };
+  return { app, api, location, entries, history, mounted, ctx, computed: root.computed, sync: root.watch.browseAddress.bind(app) };
 }
 
 test("成绩册进入作品不多塞首页，直接打开分享链接仍然能回广场", async () => {
@@ -450,7 +450,7 @@ test("收藏进入工作台前记录位置与临时条件，公开地址只带�
   app.filters.min = 6;
   app.sort = "评论最多";
   app.rememberView = () => app.reading.views.set("收藏", { id: "rain", y: 2728, page: 4 });
-  app.studio("tags");
+  app.studio("mine");
   assert.equal(entries[0].state.anchor.y, 2728);
   assert.equal(entries[0].state.view.filters.min, 6);
   assert.equal(entries[0].state.view.sort, "评论最多");
@@ -552,4 +552,190 @@ test("不同栏目可以同时重试，同栏只重取一次，最新上架恢�
   assert.equal(shared.first_approved_at, "2026-10-12");
   assert.equal(app.retryingShelves.size, 0);
   assert.equal(app.failedShelves.length, 0);
+});
+
+function attachForm(app) {
+  app.$refs.spaceDialog = {
+    open: false, showModal() { this.open = true; }, close() { this.open = false; },
+  };
+  app.$refs.spaceFrame = { contentWindow: { postMessage() {} } };
+  return detail => app.handleSpaceForm({ currentTarget: app.$refs.spaceFrame, detail });
+}
+
+test("个人表单与标签库保持列表和菜单挂载，浏览器返回只关一层，前进能再打开", async () => {
+  for (const open of ["login", "register", "settings", "blocks", "tags", "upload", "earnings", "template-upload"]) {
+    const { app, history, location, mounted } = page("/?v=5#saved");
+    await mounted;
+    const signal = attachForm(app);
+    app.open("我的空间");
+    app.panel.scrollTop = 115;
+    app.studio(open);
+    assert.equal(app.$refs.spaceDialog.open, true, open);
+    assert.equal(history.state.spaceForm, open);
+    assert.equal(location.pathname + location.search + location.hash, "/?v=5#saved");
+    assert.equal(new URL(app.spaceForm.src).searchParams.get("open"), open);
+    app.handleSpaceForm({ currentTarget: {}, detail: "ready" });
+    assert.equal(app.spaceForm.ready, false);
+    signal("ready");
+    assert.equal(app.spaceForm.ready, true);
+    signal("close");
+    assert.equal(app.$refs.spaceDialog.open, false);
+    assert.equal(app.panel.open, true);
+    assert.equal(app.panel.scrollTop, 115);
+    assert.equal(history.state.spaceForm, undefined);
+    history.go(1);
+    assert.equal(app.spaceForm.name, open);
+    history.back();
+    assert.equal(app.spaceForm, null);
+    assert.equal(app.modal, "我的空间");
+    assert.equal(app.tab, "收藏");
+  }
+});
+
+test("从表单跨多级历史前进和后退也恢复底页，登录后前进不重复打开登录", async () => {
+  const { app, history, location, mounted } = page("/?v=5#home");
+  await mounted;
+  attachForm(app);
+  app.route("探索", { filters: { tags: ["雨"] } });
+  app.studio("login");
+  history.go(-2);
+  assert.equal(location.hash, "#home");
+  assert.equal(app.tab, "广场");
+  history.go(2);
+  assert.equal(app.tab, "探索");
+  assert.equal(app.filters.tags[0], "雨");
+  assert.equal(app.spaceForm.name, "login");
+  history.back();
+  app.user = { id: 8 };
+  history.go(1);
+  assert.equal(app.spaceForm, null);
+  assert.equal(app.tab, "探索");
+});
+
+test("我的空间标签库到探索使用站内路由，返回恢复标签位置和底层菜单，前进再回探索", async () => {
+  const { app, history, location, mounted } = page("/?v=5#saved");
+  await mounted;
+  const signal = attachForm(app);
+  app.open("我的空间");
+  app.panel.scrollTop = 123;
+  app.studio("tags");
+  signal("ready");
+  signal({ tag: "春&秋", position: { tag: "春&秋", top: 843, count: 250 } });
+  assert.equal(app.tab, "探索");
+  assert.equal(location.pathname, "/");
+  assert.equal(app.filters.tags[0], "春&秋");
+  assert.equal(app.spaceForm, null);
+  history.back();
+  await Promise.resolve();
+  assert.equal(app.tab, "收藏");
+  assert.equal(app.panel.open, true);
+  assert.equal(app.panel.scrollTop, 123);
+  assert.equal(app.spaceForm.tagPosition.top, 843);
+  history.go(1);
+  assert.equal(app.spaceForm, null);
+  assert.equal(app.tab, "探索");
+  assert.equal(app.filters.tags[0], "春&秋");
+  history.back();
+  signal("close");
+  assert.equal(app.tab, "收藏");
+  assert.equal(app.modal, "我的空间");
+});
+
+test("进入作品和创作中心是整页，返回原列表不弹菜单", async () => {
+  for (const open of ["overview", "mine", "templates"]) {
+    const from = page("/?v=5#saved");
+    await from.mounted;
+    const { app } = from;
+    attachForm(app);
+    app.open("我的空间");
+    app.studio(open);
+    const state = from.entries[0].state;
+    assert.equal(state.spaceReturn, undefined);
+    assert.equal(from.location.searchParams.get("back"), "/?v=5#saved");
+    const back = page("/?v=5#saved", state);
+    await back.mounted;
+    assert.equal(back.app.panel.open, false);
+  }
+});
+
+test("屏蔽规则变更刷新后菜单只恢复一次，账号中途变更后投稿成功消息也只消费一次", async () => {
+  const w = page("/?v=5#saved");
+  await w.mounted;
+  const signal = attachForm(w.app);
+  w.app.open("我的空间");
+  w.app.panel.scrollTop = 115;
+  w.app.studio("blocks");
+  let reloads = 0;
+  w.location.reload = () => reloads++;
+  w.ctx.SquareDiscovery.rules = () => ({ params: new URLSearchParams("block=1") });
+  signal("close");
+  assert.equal(reloads, 1);
+  const logged = page("/?v=5#saved", w.history.state);
+  await logged.mounted;
+  assert.equal(logged.app.panel.scrollTop, 115);
+  assert.equal(logged.history.state.spaceReturn, undefined);
+  const post = attachForm(logged.app);
+  logged.app.studio("upload");
+  logged.location.reload = () => reloads++;
+  logged.api.ensureAccount({ url: logged.app.spaceForm.src, key: "user_token", newValue: "mock" });
+  assert.equal(reloads, 1);
+  post("mine");
+  assert.equal(reloads, 2);
+  const after = page("/?v=5#saved", logged.history.state);
+  await after.mounted;
+  assert.match(after.app.message, /投稿已提交/);
+  assert.doesNotMatch(after.app.message, /我的作品/);
+  assert.equal(after.history.state.spaceSubmission, undefined);
+  assert.equal(after.app.panel.open, false);
+});
+
+test("我的空间不向不同登录身份恢复菜单；二级弹窗返回保留菜单进度", async () => {
+  const first = page("/?v=5#home");
+  await first.mounted;
+  const { app } = first;
+  app.user = { id: 8 };
+  app.open("我的空间");
+  app.panel.scrollTop = 102;
+  app.open("显示设置");
+  app.panelBack();
+  await Promise.resolve();
+  assert.equal(app.modal, "我的空间");
+  assert.equal(app.panel.scrollTop, 102);
+  const guest = page("/?v=5#home", { ...app.pageState(), spaceReturn: app.spacePosition() });
+  await guest.mounted;
+  assert.equal(guest.app.panel.open, false);
+  assert.equal(guest.history.state.spaceReturn, undefined);
+});
+
+test("收藏内按标题、作者、标签组合查找，保持收藏顺序，不匹配简介，不把搜索词写进分享地址", async () => {
+  const { app, computed, mounted, history, location } = page("/?v=5#saved");
+  await mounted;
+  app.savedIds = ["b", "c", "a"];
+  app.byId = new Map([
+    ["a", { id: "a", name: "海上日记", user: "陈", labels: ["航行"], hay: "", has_update: true }],
+    ["b", { id: "b", name: "月亮号", user: "ADA", labels: ["航行"], hay: "海上日记" }],
+    ["c", { id: "c", name: "星空", user: "陈", labels: [], hay: "" }],
+    ["d", { id: "d", name: "海上日记", user: "陈", labels: ["航行"], hay: "", has_update: true }],
+  ]);
+  const matches = () => Array.from(computed.scope.call(app), c => c.id);
+  assert.deepEqual(matches(), ["b", "c", "a"]);
+  assert.equal(computed.savedUpdates.call(app), 1);
+  app.savedSearch = "ada 航行";
+  assert.deepEqual(matches(), ["b"]);
+  app.savedSearch = "海上日记";
+  assert.deepEqual(matches(), ["a"]);
+  app.route("探索", {});
+  assert.equal(app.savedSearch, "");
+  assert.equal("savedSearch" in app.view(), false);
+  history.back();
+  assert.equal(app.savedSearch, "海上日记");
+  assert.equal(location.hash, "#saved");
+  assert.equal(location.search, "?v=5");
+  assert.equal(app.term, "");
+  app.clearSavedSearch();
+  assert.deepEqual(matches(), ["b", "c", "a"]);
+  assert.equal(history.state.view.savedSearch, "");
+  const reload = page("/?v=5#saved", history.state);
+  await reload.mounted;
+  assert.equal(reload.app.savedSearch, "");
 });

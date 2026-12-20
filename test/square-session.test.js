@@ -100,18 +100,18 @@ function logoutPage(options) {
 test("我的空间只允许已登录的用户退出，访客保留登录和注册，取消不发请求", async () => {
   const html = readFileSync(join(__dirname, "../public/index.html"), "utf8");
   assert.match(html, /v-if="!user" @click="studio\('register'\)">注册/);
-  assert.match(html, /<div class="hub-links">\s*<button [^>]*in hubEntries"[^>]*@click="hubEntry\(k\)"/);
+  assert.match(html, /v-if="user" class="hub-logout" aria-haspopup="dialog" @click="hubEntry\('logout'\)".*退出账号/);
+  assert.match(html, /v-if="role==='author'" class="hub-profile".*hubEntry\('my-page'\)/);
+  assert.match(html, /v-for="group in spaceGroups"[\s\S]*?in group.actions"[^>]*@click="hubEntry\(k\)"/);
+  for (const target of ["tags", "templates", "announcement", "rules"])
+    assert.ok(html.split('<details class="hub-more">')[1].split("</details>")[0].includes("'" + target + "'"));
   for (const token of ["", "first"]) {
     const { app, local, sent, here, ctx } = logoutPage({ token });
     await new Promise(setImmediate);
     app.role = token ? "player" : "guest";
-    const entries = vm.runInContext("noticeMixin.computed.hubEntries", ctx).call(app);
-    if (token) {
-      assert.deepEqual(Array.from(entries.at(-1)), ["logout", "LogOut", "退出账号"]);
-      assert.equal(entries.at(-2)[0], "overview");
-    } else {
-      assert.ok(!entries.some(([k]) => k === "logout"));
-    }
+    const groups = vm.runInContext("noticeMixin.computed.spaceGroups", ctx).call(app);
+    assert.equal(groups.some(g => g.key === "overview"), !!token);
+    assert.equal(groups.some(g => g.actions.some(([k]) => k === "settings")), !!token);
     app.admin = true;
     app.hubEntry("logout");
     assert.equal(app.$refs.logout.open, !!token);
@@ -844,4 +844,73 @@ test("相关推荐排除审核员和作者在其他列表读到的非公开作�
     ({ id, review_status, labels: ["日常"], g: "现代" }));
   const list = similar({ id: 999, labels: ["日常"], g: "现代" }, pool);
   assert.deepEqual(Array.from(list, row => (row.card || row).id), [0, 4]);
+});
+
+test("消息面板直接展示全部返回记录，失败保留上次结果并在原地重试，不把未读误清零", async () => {
+  const { app, api } = setup();
+  const calls = [];
+  app.open = name => { app.modal = name; app.panel = { open: true }; };
+  app.inbox.items = [{ id: 1 }];
+  app.inbox.unread = 1;
+  api.api = async path => { calls.push(path); throw Error("offline"); };
+  await app.openInbox();
+  assert.equal(app.inbox.failed, true);
+  assert.equal(app.inbox.items[0].id, 1);
+  assert.equal(app.inbox.unread, 1);
+  api.api = async path => {
+    calls.push(path);
+    return { items: [{ id: 2 }, { id: 1 }], unread: 1 };
+  };
+  await app.refreshInbox();
+  assert.equal(app.inbox.failed, false);
+  assert.equal(app.inbox.items.length, 2);
+  assert.equal(app.inbox.unread, 0);
+  assert.deepEqual(calls, ["/api/notifications", "/api/notifications", "/api/notifications/read"]);
+  assert.equal(app.modal, "消息");
+});
+
+test("消息轮询和打开窗口共用请求，提前关闭或后台轮询不会标为已读", async () => {
+  const { app, api } = setup();
+  let resolve;
+  const paths = [];
+  app.open = name => { app.modal = name; app.panel = { open: true }; };
+  api.api = path => { paths.push(path); return new Promise(done => { resolve = done; }); };
+  const polling = app.loadInbox();
+  const showing = app.openInbox();
+  app.panel.open = false;
+  resolve({ items: [{ id: 1 }], unread: 1 });
+  await Promise.all([polling, showing]);
+  assert.equal(app.inbox.unread, 1);
+  assert.equal(app.inbox.busy, false);
+  assert.deepEqual(paths, ["/api/notifications"]);
+});
+
+test("两个标签页打开同名表单，外部登录状态切换仍立即生效", () => {
+  const { api, here } = setup();
+  let reloads = 0;
+  here.reload = () => reloads++;
+  api.trackForm(here.origin + "/studio.html?open=upload&dialog=a");
+  api.ensureAccount({ key: "user_token", newValue: "changed", url: here.origin + "/studio.html?open=upload&dialog=b" });
+  assert.equal(reloads, 1);
+});
+
+test("收藏加载失败保留已有列表，重试成功后恢复，连点不重复请求", async () => {
+  const { app, api } = setup();
+  app.remoteSaved = ["a"];
+  app.loadMyWorks = () => {};
+  api.api = async () => { throw Error("offline"); };
+  await app.syncAccount();
+  assert.equal(app.savedError, true);
+  assert.deepEqual(app.remoteSaved, ["a"]);
+  let requests = 0;
+  api.api = async path => {
+    if (path === "/api/user/me") { requests++; return { user: app.user }; }
+    if (path.includes("favorites")) return { page: 1, pageSize: 12, total: 0, items: [] };
+    return [];
+  };
+  await Promise.all([app.retrySaved(), app.retrySaved()]);
+  assert.equal(requests, 1);
+  assert.equal(app.savedError, false);
+  assert.equal(app.savedRetrying, false);
+  assert.equal(app.remoteSaved.length, 0);
 });

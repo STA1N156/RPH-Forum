@@ -62,6 +62,10 @@ const SquareAPI = (() => {
     return true;
   }
   let reloading = false;
+  // 改名和换头像可能在同一次保存里进行。此时停止沿用旧身份，
+  // 等本页表单结束再刷新；其他标签页换号仍立即处理。
+  let formURL = "", pendingChange = false;
+  function trackForm(url) { formURL = url; }
   function ensureAccount(event) {
     if (reloading) return false;
     // 旧工作台仍可能只写 user_token。用原生变更通知兼容它，忽略重复通知。
@@ -70,7 +74,11 @@ const SquareAPI = (() => {
       (event.key === null && pageToken)
     );
     const current = stored(changeKey);
-    if (!changed && (!current || current === pageChange)) return true;
+    if (!pendingChange && !changed && (!current || current === pageChange)) return true;
+    if (formURL && (!event || event.url === formURL)) {
+      pendingChange = true;
+      return false;
+    }
     reloading = true;
     location.reload();
     return false;
@@ -441,7 +449,7 @@ const SquareAPI = (() => {
     token,
     partitionKey, readPartitions, bindViewer,
     logout,
-    ensureAccount,
+    ensureAccount, trackForm,
     href,
     isolated,
     catalog,
@@ -452,6 +460,12 @@ const SquareAPI = (() => {
     previewId,
   };
 })();
+const spaceForms = Object.freeze({
+  settings: "个人设置", blocks: "屏蔽设置", earnings: "创作收益", tags: "标签库",
+  upload: "投稿角色卡", "template-upload": "发布 UI 模板", login: "登录", register: "注册",
+});
+const spaceBlocksChanged = () =>
+  String(SquareDiscovery.rules().params) !== String(SquareAPI.rules.params);
 const guestHintKey = "wanxiang-guest-hint-v1";
 function guestHintSeen() {
   try { return sessionStorage.getItem(guestHintKey) === "1"; } catch { return false; }
@@ -464,9 +478,12 @@ const hubMixin = {
     guestHintDismissed: guestHintSeen(),
     lab: false,
     otherSaved: [],
+    savedError: false,
+    savedRetrying: false,
     remoteSaved: [],
     remoteFollows: [],
     busySync: false,
+    spaceForm: null,
   }),
   computed: {
     offerGuestLogin() {
@@ -493,7 +510,129 @@ const hubMixin = {
       this.guestHintDismissed = true;
       try { sessionStorage.setItem(guestHintKey, "1"); } catch {}
     },
+    spacePosition() {
+      return {
+        account: this.user?.id ?? null,
+        scrollTop: this.panel.scrollTop || 0,
+        more: !!this.panel.querySelector?.(".hub-more")?.open,
+      };
+    },
+    openSpaceAt(position) {
+      this.open("我的空间", { returning: true });
+      if (!position) return;
+      Vue.nextTick(() => {
+        if (this.modal !== "我的空间") return;
+        const more = this.panel.querySelector?.(".hub-more");
+        if (more) more.open = position.more;
+        this.panel.scrollTop = position.scrollTop;
+      });
+    },
+    restoreSpace() {
+      if (!history.state?.spaceReturn) return;
+      // 一次性消费，刷新、切换账号或再次后退时不复活已关掉的菜单。
+      const { spaceReturn, ...page } = history.state;
+      history.replaceState(page, "");
+      if (this.panel?.open || spaceReturn.account !== (this.user?.id ?? null)) return;
+      this.openSpaceAt(spaceReturn);
+    },
+    // 表单复用工作台的同源控件。外层列表、详情、菜单均保持挂载。
+    openSpaceForm(name, forward = false) {
+      if (!Object.prototype.hasOwnProperty.call(spaceForms, name) || !this.$refs?.spaceDialog) return false;
+      if (this.spaceForm) return true;
+      if (!forward) {
+        if (this.detailOpen) this.rememberDetail();
+        else this.rememberView();
+        // 标记紧邻的底页。跨多条历史时仍要恢复真正的目标页。
+        const page = this.detailOpen ? history.state : this.pageState();
+        const spaceBase = Date.now().toString(36) + Math.random().toString(36).slice(2);
+        history.replaceState({ ...page, spaceBase }, "");
+        const spaceMenu = this.modal === "我的空间" ? this.spacePosition() : null;
+        history.pushState({ ...history.state, spaceForm: name, spaceMenu }, "");
+      }
+      const { spaceBase, spaceMenu, spaceTags } = history.state;
+      if (forward && spaceMenu && !this.panel.open && spaceMenu.account === (this.user?.id ?? null))
+        this.openSpaceAt(spaceMenu);
+      // 不同标签页操作相同时，storage 事件也要能分清来源。
+      const src = new URL("/studio.html?open=" + name + "&dialog=" + spaceBase, location.origin).href;
+      SquareAPI.trackForm(src);
+      this.spaceForm = { name, src, base: spaceBase, title: spaceForms[name], tagPosition: spaceTags, ready: false, failed: false };
+      this.$refs.spaceDialog.showModal();
+      this.retrySpaceForm();
+      return true;
+    },
+    retrySpaceForm() {
+      const form = this.spaceForm;
+      form.failed = false;
+      clearTimeout(this.spaceTimeout);
+      this.spaceTimeout = setTimeout(() => {
+        if (this.spaceForm === form && !form.ready) form.failed = true;
+      }, 20000);
+    },
+    sendSpaceTheme() {
+      this.$refs.spaceFrame?.contentWindow?.postMessage(
+        { type: "RPHUB_THEME", theme: this.p.light ? "light" : "dark" }, location.origin);
+    },
+    handleSpaceForm(event) {
+      if (!this.spaceForm || event.currentTarget !== this.$refs.spaceFrame) return;
+      if (event.detail === "ready") {
+        clearTimeout(this.spaceTimeout);
+        this.spaceForm.ready = true;
+        this.sendSpaceTheme();
+      } else if (this.spaceForm.name === "tags" && typeof event.detail?.tag === "string" && event.detail.tag.trim()) {
+        // 选中标签保留这一层历史，返回可以接着浏览同一页标签。
+        const { tag, position } = event.detail;
+        history.replaceState({ ...history.state, spaceTags: position }, "");
+        if (this.dismissSpaceForm()) this.pick(tag);
+      } else if (["close", "saved", "mine", "mytemplates", "templates"].includes(event.detail)) {
+        this.closeSpaceForm(event.detail);
+      }
+    },
+    closeSpaceForm(result = "close") {
+      if (!this.spaceForm || this.spaceForm.result) return;
+      this.spaceForm.result = result;
+      if (history.state?.spaceForm) history.back();
+      else this.dismissSpaceForm();
+    },
+    dismissSpaceForm() {
+      const { result } = this.spaceForm;
+      clearTimeout(this.spaceTimeout);
+      this.$refs.spaceDialog.close();
+      this.spaceForm = null;
+      SquareAPI.trackForm("");
+      const submitted = ["mine", "mytemplates", "templates"].includes(result);
+      // 游客投稿中途登录会刷新账号。让成功消息在刷新之后也只显示一次。
+      if (submitted) history.replaceState({ ...history.state, spaceSubmission: result }, "");
+      if (!SquareAPI.ensureAccount()) return;
+      if (spaceBlocksChanged()) {
+        if (this.modal === "我的空间")
+          history.replaceState({ ...history.state, spaceReturn: this.spacePosition() }, "");
+        return location.reload();
+      }
+      if (result === "saved") this.refreshSpaceProfile();
+      if (submitted) {
+        this.loadMyWorks();
+        this.showSpaceSubmission();
+      }
+      return true;
+    },
+    showSpaceSubmission() {
+      if (!history.state?.spaceSubmission) return;
+      const { spaceSubmission, ...page } = history.state;
+      history.replaceState(page, "");
+      const message = this.user ? "投稿已提交，可在「我的作品」查看" : "投稿已提交";
+      this.notify(spaceSubmission === "mine" ? message : "UI 模板已提交");
+    },
+    async refreshSpaceProfile() {
+      const data = await SquareAPI.api("/api/user/me").catch(() => null);
+      if (!data?.user || data.user.id !== this.user?.id) return;
+      this.user = data.user;
+      for (const card of this.byId.values()) {
+        if (card.uploader_user_id === this.user.id) card.uploader_avatar_at = this.user.avatar_updated_at;
+      }
+      if (this.ownPage) this.loadWriter();
+    },
     studio(open, id, section) {
+      if (!id && !section && this.openSpaceForm(open)) return;
       const target = SquareAPI.href(open, id, section);
       if (open === "reviews" || section === "review") {
         const enter = () => {
@@ -523,8 +662,7 @@ const hubMixin = {
       }
       if (this.detailOpen) this.rememberDetail();
       else {
-        // 普通工作台入口也会离开广场。保留当前列表的私有筛选和滚动位置，
-        // 浏览器从缓存恢复时不再把「我的空间」盖回列表上。
+        // 创作中心、作品列表等整页入口直接回到广场原列表。
         if (this.panel?.open) this.panel.close();
         this.rememberView();
         history.replaceState(this.pageState(), "");
@@ -542,6 +680,12 @@ const hubMixin = {
       this.admin = !!session?.user?.id;
       this.adminChecked = true;
       if (this.moderator && this.ready) this.loadReviewCount();
+    },
+    async retrySaved() {
+      if (this.savedRetrying) return;
+      this.savedRetrying = true;
+      try { await this.syncAccount(); }
+      finally { this.savedRetrying = false; }
     },
     async syncAccount() {
       if (!SquareAPI.token()) {
@@ -589,7 +733,9 @@ const hubMixin = {
         if (added.length) this.adopt(added);
         this.remoteSaved = page.savedIds;
         this.remoteFollows = page.followedIds;
+        this.savedError = false;
       } catch (e) {
+        this.savedError = true;
         this.notify(e.message);
       }
     },
@@ -751,15 +897,14 @@ const hubMixin = {
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && SquareAPI.ensureAccount()) refreshAdmin();
     });
-    const blocksChanged = () =>
-      String(SquareDiscovery.rules().params) !== String(SquareAPI.rules.params);
     window.addEventListener("pageshow", (e) => {
       if (e.persisted && SquareAPI.ensureAccount()) {
-        if (blocksChanged()) location.reload();
+        if (!this.spaceForm && spaceBlocksChanged()) location.reload();
         else {
           refreshAdmin();
           this.restorePartitions?.();
           this.syncAccount();
+          this.restoreSpace();
         }
       }
     });
@@ -767,13 +912,14 @@ const hubMixin = {
       if (e.storageArea && e.storageArea !== window.localStorage) return;
       if (e.key === "user_token" || e.key === "plaza-account-change-v1" || e.key === null)
         SquareAPI.ensureAccount(e);
-      if (SquareDiscovery.keys.includes(e.key) && blocksChanged())
+      if (SquareDiscovery.keys.includes(e.key) && (!this.spaceForm || e.url !== this.spaceForm.src) && spaceBlocksChanged())
         location.reload();
       if (e.key && e.key === SquareAPI.partitionKey() && SquareAPI.ensureAccount())
         this.restorePartitions?.();
     });
     window.addEventListener("forum-theme-change", (e) => {
       this.p.light = e.detail === "light";
+      if (this.spaceForm?.ready) this.sendSpaceTheme();
     });
     try {
       if (

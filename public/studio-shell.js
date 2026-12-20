@@ -46,6 +46,33 @@ const StudioShell = (() => {
   }
   const params = new URLSearchParams(location.search);
   const intent = params.get("open") || "overview";
+  // 跨域父页拿不到 frameElement。普通工作台和 RP-Hub 的外层 iframe
+  // 都没有广场为本次操作写入的标记，单靠地址参数不能进入弹窗模式。
+  const frame = globalThis.window?.frameElement;
+  const embedded = frame?.dataset?.spaceAction === intent &&
+    ["settings", "blocks", "earnings", "upload", "template-upload", "login", "register", "tags"].includes(intent);
+  if (embedded && document.documentElement?.dataset)
+    document.documentElement.dataset.spaceForm = intent;
+  let formReady = false, formDone = false;
+  function notifyForm(detail) {
+    if (!embedded || formDone || frame.dataset.spaceAction !== intent) return;
+    if (detail === "ready") {
+      if (formReady) return;
+      formReady = true;
+    } else {
+      formDone = true;
+    }
+    frame.dispatchEvent(new CustomEvent("space-action", { detail }));
+  }
+  function finishEmbedded(detail = "close") {
+    // 成功回调和 Vue 的关窗监听可能在同一帧触发，只发送一次最终结果。
+    entryAction = "";
+    if (vm.isLoggedIn && !studio.loginStored) {
+      studio.storageWarning = true;
+      return;
+    }
+    notifyForm(detail);
+  }
   const section = params.get("section");
   const id = params.get("id");
   const itemKinds = ["card", "template", "author"];
@@ -61,8 +88,15 @@ const StudioShell = (() => {
   const validId = (value) => /^[a-z0-9_-]{1,96}$/i.test(value || "");
   let vm;
   let retry = null;
-  let enteredForAuth = false;
   const authEntry = ["login", "register", "forgot"].includes(intent);
+  // 只处理从地址栏打开的那一次操作，工作台内再次打开同名弹窗时留在当前页。
+  let entryAction = "";
+  const entryPanels = {
+    settings: "showUserSettingsModal", earnings: "showNewApiModal",
+    tags: "showTagLibrary", messages: "showNotifications", email: "showEmailBindModal",
+    upload: "showUploadModal", "template-upload": "showUploadModal",
+    announcement: "showAnnouncementModal",
+  };
   const fromReviewButton = (() => {
     if (intent !== "reviews" && !(intent === "card" && section === "review")) return false;
     try {
@@ -131,13 +165,32 @@ const StudioShell = (() => {
       history.replaceState({ ...history.state, studioSource: localBack }, "");
     }
   }
-  rememberSquareEntry();
+  if (!embedded) rememberSquareEntry();
   function replacePage(target) {
+    if (embedded) return;
     const source = history.state?.studioSource;
     const state = source && !history.state?.rphFrom ? { studioSource: source } : {};
     const position = savedTagPosition();
     if (position) state.studioTags = { from: target, position };
     history.replaceState(Object.keys(state).length ? state : null, "", target);
+  }
+  function fromSquare() {
+    return history.length > 1 && !history.state?.rphFrom && history.state?.studioSource === localBack;
+  }
+  function finishEntry({ signedIn = false, stay = false } = {}) {
+    if (!entryAction || vm.showUserAuthModal || vm.showEmailBindModal) return;
+    if (embedded) return finishEmbedded();
+    entryAction = "";
+    if (path() !== "/" || history.state?.rphFrom) return;
+    // 登录若没能持久化，切换文档会立即丢失刚登录的身份。
+    const canLeave = !stay && (!vm.isLoggedIn || studio.loginStored);
+    const returnToSquare = canLeave && fromSquare();
+    // 旧登录链接显式指定的作品地址仍有效，但没有来源记录时不能直接后退。
+    const backHash = signedIn && new URL(localBack, location.origin).hash;
+    if (canLeave && !returnToSquare && backHash && backHash !== "#home") return studio.leave();
+    // 即使下一步就要离开，前进或刷新也不应重开已关掉的弹窗。
+    replacePage(address(studio.page));
+    if (returnToSquare) studio.leave();
   }
   // 前进后仍能再次退回同一次浏览。只有手动关掉标签库才清除这一条记录。
   function savedTagPosition() {
@@ -193,6 +246,8 @@ const StudioShell = (() => {
   };
   const studio = Vue.reactive({
     page: "overview",
+    embedded,
+    storageWarning: false,
     ready: false,
     drawer: false,
     passwordVisible: false,
@@ -269,23 +324,20 @@ const StudioShell = (() => {
       else return vm.openReviewInbox(name);
     },
     tools: [
-      ["upload", "上传角色卡", "FileUp", "阅读须知、作者认证与投稿"],
+      ["upload", "投稿角色卡", "FileUp", "阅读须知、作者认证与投稿"],
       [
         "template-upload",
-        "上传 UI 模板",
+        "发布 UI 模板",
         "PanelsTopLeft",
         "提交模板文件与预览",
       ],
       ["mine", "我的作品", "LibraryBig", "查看进度、编辑或管理可见性"],
-      ["favorites", "我的收藏", "Bookmark", "查看已收藏作品和版本更新"],
+      ["earnings", "创作收益", "Wallet", "热度收益、打赏与提现"],
     ],
     more: [
-      ["settings", "个人设置", "UserRoundCog", "头像、用户名与评论邮件提醒"],
-      ["blocks", "屏蔽设置", "EyeOff", "标签、作品标题和作者"],
       ["messages", "消息通知", "Bell", "审核、关注和评论动态"],
-      ["earnings", "创作收益", "Wallet", "热度收益、打赏与提现"],
-      ["announcement", "广场公告", "Megaphone", "查看近期变化与通知"],
-      ["rules", "推荐规则", "BookOpen", "了解作品如何获得推荐"],
+      ["favorites", "我的收藏", "Bookmark", "查看已收藏作品和版本更新"],
+      ["blocks", "屏蔽设置", "EyeOff", "标签、作品标题和作者"],
     ],
     async submit() {
       if (studio.sending) return;
@@ -303,6 +355,10 @@ const StudioShell = (() => {
         new URLSearchParams(location.search).get("section") === "templates";
     },
     openTag(tag) {
+      if (embedded) {
+        if (intent === "tags") notifyForm({ tag, position: vm.tagPosition?.(tag) });
+        return;
+      }
       // 标签库来自全站，不能把它套在模板、待审或个人作品列表上。
       // 无收益区的标签来自单独的分区，只在本人的列表内筛选。
       if (vm.contentSection === "unreviewed") {
@@ -319,11 +375,13 @@ const StudioShell = (() => {
       toExplore("", [tag], false, true);
     },
     showCards() {
+      if (embedded) return;
       if (vm.currentTab === "all" && vm.contentSection === "uitemplates")
         return toExplore();
       vm.contentSection = "all";
     },
     searchWorks(query, tag) {
+      if (embedded) return true;
       if (vm.currentTab === "all" && vm.contentSection === "all") {
         toExplore(query, [tag]);
         return true;
@@ -333,13 +391,13 @@ const StudioShell = (() => {
       return false;
     },
     leave() {
+      if (embedded) return notifyForm("close");
       if (fromReviewButton && history.length > 1 && !history.state?.rphFrom &&
           (path() === "/" || (section === "review" && path() === "/card/" + id))) {
         history.back();
         return;
       }
-      if (history.length > 1 && !history.state?.rphFrom && history.state?.studioSource === localBack)
-        return history.back();
+      if (fromSquare()) return history.back();
       // A dedicated return action must not send Back straight to a dismissed dialog.
       if (studio.fromAuthorTemplates() && !params.has("back") && /^\d+$/.test(id))
         return location.replace("/author/" + id);
@@ -347,6 +405,8 @@ const StudioShell = (() => {
       else location.assign(localBack);
     },
     go(name) {
+      if (embedded && name !== intent) return;
+      if (name !== "messages") followMessage();
       studio.drawer = false;
       vm.showUserMenu = false;
       vm.showNotifications = false;
@@ -397,10 +457,9 @@ const StudioShell = (() => {
         "reviews",
         "templates",
         "mytemplates",
-        "catalog",
       ];
       if (pages.includes(name)) {
-        const fromDesk = studio.overview;
+        entryAction = "";
         studio.page = name;
         vm.searchQuery = "";
         vm.selectedTag = "";
@@ -411,24 +470,13 @@ const StudioShell = (() => {
         vm.contentSection = ["templates", "mytemplates"].includes(name)
           ? "uitemplates"
           : "all";
-        // The desk and catalog use the same underlying tab, so switching
-        // between the two does not trigger the native tab watcher.
-        if (fromDesk && name === "catalog") vm.loadCatalog();
         if (path() === "/") replacePage(address(name));
         window.scrollTo({ top: 0, behavior: "instant" });
         return;
       }
       const actions = {
-        upload: () => {
-          vm.contentSection = "all";
-          vm.handleUploadClick();
-        },
-        "template-upload": () => {
-          studio.page = "templates";
-          vm.currentTab = "all";
-          vm.contentSection = "uitemplates";
-          vm.handleUploadClick();
-        },
+        upload: () => vm.handleUploadClick(null, "all"),
+        "template-upload": () => vm.handleUploadClick(null, "uitemplates"),
         favorites: () => vm.openFavorites(),
         settings: () => vm.openUserSettingsModal(),
         email: () => vm.openEmailChange(),
@@ -491,7 +539,7 @@ const StudioShell = (() => {
     reviewReadAt[kind] = Date.now();
   }
   async function requestReviewCount(kind) {
-    if (!vm?.canModerate) return;
+    if (embedded || !vm?.canModerate) return;
     cancelReviewCount(kind);
     const controller = new AbortController();
     reviewRequests.set(kind, controller);
@@ -535,6 +583,18 @@ const StudioShell = (() => {
   }
   function bind(instance) {
     vm = instance;
+    // 只监听本次入口。关闭子层（如设置里的换绑邮箱）不影响外层。
+    const field = entryPanels[intent];
+    if (field) vm.$watch(() => vm[field], (open, wasOpen) => {
+      if (open || !wasOpen || !entryAction) return;
+      // 标签库跳探索会暂时关闭，位置已经写进历史，回到本页时还要恢复。
+      if (intent === "tags" && savedTagPosition()) return;
+      finishEntry();
+    });
+    const nativeDialog = { blocks: vm.blockDialog, rules: vm.rulesDialog }[intent];
+    nativeDialog?.addEventListener?.("close", () => {
+      if (!nativeDialog.open) finishEntry();
+    });
     globalThis.addEventListener?.("pageshow", (event) => {
       if (!event.persisted) return;
       const saved = savedTagPosition();
@@ -598,19 +658,15 @@ const StudioShell = (() => {
     vm.$watch(
       () => [vm.showUserAuthModal, vm.showEmailBindModal, vm.isLoggedIn],
       ([auth, bind, logged]) => {
+        if (auth && entryAction === "blocks") retry = "blocks";
         if (auth || bind) return;
         const target = retry;
-        const fromLogin = enteredForAuth;
         retry = null;
-        enteredForAuth = false;
-        if (!logged) return;
-        // 只处理用户刚完成的登录。恢复已有会话不跳转，原本要打开的面板优先。
+        if (!logged) return finishEntry();
+        // 先完成原来的操作。投稿须知跳登录的续办由原投稿流程负责。
+        if (target === "blocks") return Vue.nextTick(() => vm.openBlockSettings("mail"));
         if (target) return Vue.nextTick(() => studio.go(target));
-        if (!fromLogin) return;
-        const back = new URL(localBack, location.origin);
-        if (studio.loginStored && back.hash && back.hash !== "#home") return studio.leave();
-        // 从首页登录后留在工作台，用户名和收益等操作立即可见。
-        studio.go("overview");
+        if (authEntry) finishEntry({ signedIn: true });
       },
     );
     vm.$watch(
@@ -711,6 +767,7 @@ const StudioShell = (() => {
         return;
       }
       if (event.key !== "Escape") return;
+      if (studio.storageWarning) return studio.leave();
       if (vm.showEmailBindModal) {
         if (vm.emailChangeMode) vm.showEmailBindModal = false;
         return;
@@ -774,6 +831,17 @@ const StudioShell = (() => {
     });
   }
   async function start() {
+    if (!embedded) return openEntry();
+    try {
+      await openEntry();
+      await Vue.nextTick();
+      notifyForm("ready");
+    } catch (error) {
+      console.error("打开广场弹窗失败", error);
+      notifyForm("close");
+    }
+  }
+  async function openEntry() {
     // 旧工作台赛事链接只做一次替换，避免后退时再次进入转跳页。
     if (intent === "cup") {
       const track = params.get("track");
@@ -788,12 +856,18 @@ const StudioShell = (() => {
           if (!open) {
             done();
             if (vm.isLoggedIn) start();
+            else if (embedded || fromSquare()) studio.leave();
+            else studio.go("overview");
           }
         },
       );
       return;
     }
-    const savedTags = savedTagPosition();
+    if (authEntry || entryPanels[intent] || protectedViews.includes(intent) || ["blocks", "rules"].includes(intent))
+      entryAction = intent;
+    const savedTags = embedded
+      ? intent === "tags" && frame.dataset.tagPosition && JSON.parse(frame.dataset.tagPosition)
+      : savedTagPosition();
     if (savedTags) {
       // 从工作台的其他页面打开标签库时，先还原底层页面，别重新弹出原入口的表单。
       if (["mine", "mytemplates", "templates", "reviews"].includes(intent)) studio.go(intent);
@@ -803,12 +877,12 @@ const StudioShell = (() => {
       return;
     }
     if (authEntry) {
-      enteredForAuth = !vm.isLoggedIn;
-      studio.go(enteredForAuth ? intent : "overview");
+      if (vm.isLoggedIn) finishEntry();
+      else studio.go(intent);
       return;
     }
     if (!itemKinds.includes(intent)) {
-      if (!params.has("review")) {
+      if (embedded || !params.has("review")) {
         if (intent === "catalog") return toExplore(params.get("q"), params.getAll("tag"), true);
         studio.go(intent);
         if (intent === "search" && params.has("q"))
@@ -855,5 +929,12 @@ const StudioShell = (() => {
       button?.focus({ preventScroll: true });
     }
   }
-  return { studio, icon, bind, start, path, url, beginReviewList, requestReviewCount, clearTagPosition };
+  function followMessage() {
+    if (entryAction === "messages") finishEntry({ stay: true });
+  }
+  function closeFavorites() {
+    if (entryAction === "favorites") finishEntry();
+  }
+  return { studio, icon, bind, start, path, url, beginReviewList, requestReviewCount, clearTagPosition,
+    followMessage, closeFavorites, finishEmbedded };
 })();
