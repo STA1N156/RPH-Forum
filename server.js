@@ -5568,19 +5568,26 @@ function writePreviewImageToDiskLater(cacheKey, body) {
 
 // 待审新版的封面：只给审核员和作者，不进公开缓存，也不动公开封面的缓存记录。
 async function sendRevisionThumbnail(req, res, cardId, revision, width) {
-    const safeAvatarUrl = sanitizeAvatarUrl(revision.avatar_url, cardId);
-    let body;
-    let contentType = 'image/webp';
-    if (!safeAvatarUrl || !sharp) {
-        body = Buffer.from(buildPlaceholderSvg(revision.name, cardId, width, Math.round(width * 4 / 3), Math.round(width * 0.4)));
-        contentType = 'image/svg+xml';
-    } else {
-        const asset = await resolveAvatarAsset(safeAvatarUrl);
-        body = await sharp(asset.buffer).resize(width, null).webp({ quality: 80 }).toBuffer();
-    }
-    res.set('Content-Type', contentType);
     res.set('Cache-Control', 'private, no-store');
-    return res.send(body);
+    const source = sanitizeAvatarUrl(revision.avatar_url, cardId);
+    // 队列和作者预览只处理随卡提交的图片，不让请求等待外站或重试。
+    let thumbnail;
+    if (sharp && source.startsWith('data:')) {
+        try {
+            const asset = parseDataUrlAsset(source);
+            thumbnail = await sharp(asset.buffer).resize(width, null).webp({ quality: 80 }).toBuffer();
+        } catch {
+            // 损坏的图片只影响这一张封面，不能落入公开版的缓存和回退流程。
+            markPerf(req, 'revision-thumbnail-invalid');
+        }
+    }
+    if (thumbnail) {
+        res.set('Content-Type', 'image/webp');
+        return sendCardMedia(req, res, thumbnail);
+    }
+    const svg = buildPlaceholderSvg(revision.name, cardId, width, Math.round(width * 4 / 3), Math.round(width * 0.4));
+    res.set('Content-Type', 'image/svg+xml');
+    return sendCardMedia(req, res, Buffer.from(svg));
 }
 
 app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, async (req, res) => {
@@ -5591,7 +5598,7 @@ app.get('/api/cards/:id/thumbnail', optionalUserAuth, requireVisibleCardAsset, a
         if (req.query.revision) {
             const owner = db.prepare('SELECT id, uploader_user_id FROM character_cards WHERE id = ?').get(cardId);
             const revision = visibleRevision(req, owner);
-            if (revision) return sendRevisionThumbnail(req, res, cardId, revision, width);
+            if (revision) return await sendRevisionThumbnail(req, res, cardId, revision, width);
         }
         const memoryKey = width === 800 ? cardId : `${cardId}@w${width}`;
         markPerf(req, 'thumbnail-start', { cardId, width });

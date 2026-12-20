@@ -43,9 +43,13 @@ async function startForum(t) {
         await delay(50);
     }
     db = new Database(path.join(dir, 'forum.db'), { fileMustExist: true });
-    async function request(method, endpoint, actor, data, expected = 200) {
+    async function request(method, endpoint, actor, data, expected = 200, raw = false) {
         const headers = { Origin: base, 'Content-Type': 'application/json', ...actor?.headers };
         const res = await fetch(base + endpoint, { method, headers, body: data === undefined ? undefined : JSON.stringify(data) });
+        if (raw) {
+            assert.equal(res.status, expected);
+            return res;
+        }
         const body = res.headers.get('content-type')?.includes('application/json') ? await res.json() : Buffer.from(await res.arrayBuffer());
         assert.equal(res.status, expected, method + ' ' + endpoint + ': ' + res.status + ' ' + (body.error || ''));
         return body;
@@ -235,4 +239,34 @@ test('下架复核只编辑公开版本，不把先前被退回的稿件带入�
     assert.equal(stored().name, '远岸');
     assert.equal((await request('GET', card, player)).description, '补写说明');
     assert.equal(revisionRow().name, '被退回的稿子');
+});
+
+test('待审封面仅处理内嵌图片，坏图与外链回退不影响进程、公开封面或权限', async t => {
+    const { request, author, reviewer, player, card } = await startForum(t);
+    const url = card + '/thumbnail?w=240&revision=1';
+    const published = await request('GET', card + '/thumbnail?w=240', player);
+    assert.equal(published.toString('ascii', 8, 12), 'WEBP');
+    let version;
+    for (const avatar_url of ['data:image/png;base64,AAAA', 'data:image/png;base64,', 'https://example.invalid/cover.png', cover]) {
+        const [draft] = await request('PUT', card, author, { name: '新版远岸', avatar_url, card_version: version });
+        version = draft.card_version;
+        for (const who of [reviewer, author]) {
+            const res = await request('GET', url, who, undefined, 200, true);
+            assert.equal(res.headers.get('cache-control'), 'private, no-store');
+            const image = Buffer.from(await res.arrayBuffer());
+            if (avatar_url === cover) {
+                assert.match(res.headers.get('content-type'), /^image\/webp/);
+                assert.equal(image.toString('ascii', 8, 12), 'WEBP');
+            } else {
+                assert.match(res.headers.get('content-type'), /^image\/svg\+xml/);
+                assert.match(image.toString(), /<svg [^>]*width="240" height="320"/);
+                assert.match(image.toString(), />新<\/text>/);
+            }
+        }
+        assert.deepEqual(await request('GET', url, player), published);
+        assert.deepEqual(await request('GET', card + '/thumbnail?w=240'), published);
+        await request('GET', '/health');
+        assert.ok((await request('GET', '/api/cards?mine=1&zone=reviewed&limit=10', reviewer)).some(row => row.id === 'coast'));
+        assert.ok((await request('GET', '/api/cards?limit=10')).some(row => row.id === 'coast'));
+    }
 });
