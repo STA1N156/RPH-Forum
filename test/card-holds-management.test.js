@@ -65,7 +65,9 @@ test('下架管理列出下架、退回和原无审核区的卡，审核员能�
     };
     const all = await list();
     assert.deepEqual({ ...all.counts }, { total: 5, needs_changes: 1, revised: 1, rejected: 2, zone: 1 });
-    assert.deepEqual(all.rows.map(r => r.id).sort(), ['held', 'returned', 'revised', 'zone', 'zone-returned']);
+    // 原无审核区的卡退回时间最新，也排在最后；要处理的下架卡排在最前。
+    db.prepare("UPDATE character_cards SET reviewed_at = ? WHERE id = 'zone'").run(new Date(Date.now() + 60000).toISOString());
+    assert.deepEqual((await list()).rows.map(r => r.id), ['revised', 'held', 'returned', 'zone-returned', 'zone']);
     const zone = await list('zone');
     assert.deepEqual(zone.rows.map(r => [r.id, r.zone_closed, r.review_status]), [['zone', 1, 'rejected']]);
     assert.deepEqual((await list('rejected')).rows.map(r => [r.id, r.rejection_reason, r.zone_closed]).sort(),

@@ -6222,6 +6222,7 @@ app.put('/api/cards/:id/visibility', authenticateUser, (req, res) => {
 // 四类互不重叠：有下架状态的按下架算；其余退回的卡看退回原因是不是关闭无审核区时系统写的那句，
 // 和作者那边显示「系统下架」是同一条规则，所以这些卡后来重新提交又被审核员退回时算作已退回。
 // 先从下架表和已退回的索引里挑出卡，再去目录表取详情，不扫整张目录表（简介很长时会很慢）。
+// 「全部」按要处理的先后排：已修改待复核、待修改、已退回，原无审核区一次下架了上百张，放在最后；同类按时间从新到旧。
 const HELD_OR_RETURNED_CARDS = `WITH picked(id) AS (
         SELECT card_id FROM card_visibility WHERE moderation_state IS NOT NULL
         UNION SELECT id FROM character_card_catalog WHERE review_status = 'rejected')`;
@@ -6252,7 +6253,9 @@ app.get('/api/moderation/card-holds', requireModeration, (req, res) => {
             cc.rejection_reason, cc.reviewed_at, ${CARD_HOLD_FILTERS.zone} AS zone_closed,
             u.username AS uploader_name, ${CARD_VISIBILITY_FIELDS}
         ${from} LEFT JOIN users u ON u.id = cc.uploader_user_id WHERE ${CARD_HOLD_FILTERS[state]}
-        ORDER BY COALESCE(v.revised_at, v.moderated_at, cc.reviewed_at, cc.updated_at) DESC, cc.id LIMIT ? OFFSET ?`)
+        ORDER BY CASE WHEN v.moderation_state = 'revised' THEN 0 WHEN v.moderation_state IS NOT NULL THEN 1
+                WHEN ${ZONE_CLOSED_REASON} THEN 3 ELSE 2 END,
+            COALESCE(v.revised_at, v.moderated_at, cc.reviewed_at, cc.updated_at) DESC, cc.id LIMIT ? OFFSET ?`)
         .all(limit, (page - 1) * limit);
     res.set('Cache-Control', 'private, no-store').json({ rows, total, page, limit, counts });
 });
