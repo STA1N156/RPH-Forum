@@ -2680,3 +2680,8 @@ html[data-space-form] .studio .modal-panel {
 .studio .card-holds .hold-cards .hold-reason {
   margin: 0;
 }
+.studio .card-holds .hold-filter-count {
+  margin-left: 5px;
+  font-size: 11px;
+  opacity: 0.7;
+}

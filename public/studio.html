@@ -393,7 +393,7 @@
                           <template v-if="canModerate">
                             <button @click="studio.go('reviews')">审核队列</button>
                             <button @click="openReviewInbox('rejections')">驳回记录</button>
-                            <button @click="openReviewInbox('card-holds')">下架复核</button>
+                            <button @click="openReviewInbox('card-holds')">下架管理</button>
                             <button @click="openReviewInbox('preview-timeouts')">开场白超时</button>
                             <button @click="openQuotaInbox">补档申请审核</button>
                           </template>
@@ -493,7 +493,7 @@
             <header v-if="currentTab==='mine' || currentTab==='all'&&contentSection==='uitemplates'" class="st-section-head">
               <div>
                 <h1>{{isReviewQueue?'审核队列':viewingOwnCards?(contentSection==='uitemplates'?'我的 UI 模板':contentSection==='unreviewed'?'无收益区':'我的角色卡'):'UI 模板'}}</h1>
-                <p v-if="isReviewQueue">点卡面看详情，在卡面或详情里都能直接通过、留言通过或退回。补档、下架复核和超时记录在下方分页查看。</p>
+                <p v-if="isReviewQueue">点卡面看详情，在卡面或详情里都能直接通过、留言通过或退回。补档、下架管理和超时记录在下方分页查看。</p>
                 <p v-if="isReviewQueue" v-show="studio.modTab === 'queue'" class="mod-today" role="status">
                   <st-icon name="ListChecks"></st-icon>
                   <span v-if="loading && reviewListRetried">队列暂时没加载出来，正在自动重试…</span>

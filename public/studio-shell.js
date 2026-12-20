@@ -314,7 +314,7 @@ const StudioShell = (() => {
     modTabs: [
       ["queue", "待审作品", "ClipboardCheck"],
       ["archives", "补档申请", "FilePlus2"],
-      ["card-holds", "下架复核", "CirclePause"],
+      ["card-holds", "下架管理", "CirclePause"],
       ["rejections", "今日退回", "History"],
       ["preview-timeouts", "开场白超时", "Timer"],
     ],

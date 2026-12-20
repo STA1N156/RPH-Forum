@@ -6218,21 +6218,43 @@ app.put('/api/cards/:id/visibility', authenticateUser, (req, res) => {
     res.set('Cache-Control', 'no-store').json({ success: true, card: result.card });
 });
 
+// 下架管理：被审核员下架的卡、被退回的卡和关闭无审核区时系统下架的卡，审核员都能在这里查看和删除。
+// 四类互不重叠：有下架状态的按下架算；其余退回的卡看退回原因是不是关闭无审核区时系统写的那句，
+// 和作者那边显示「系统下架」是同一条规则，所以这些卡后来重新提交又被审核员退回时算作已退回。
+// 先从下架表和已退回的索引里挑出卡，再去目录表取详情，不扫整张目录表（简介很长时会很慢）。
+const HELD_OR_RETURNED_CARDS = `WITH picked(id) AS (
+        SELECT card_id FROM card_visibility WHERE moderation_state IS NOT NULL
+        UNION SELECT id FROM character_card_catalog WHERE review_status = 'rejected')`;
+const ZONE_CLOSED_REASON = "COALESCE(cc.rejection_reason, '') LIKE '无审核区已关闭%'";
+const CARD_HOLD_FILTERS = {
+    '': '1',
+    needs_changes: "v.moderation_state = 'needs_changes'",
+    revised: "v.moderation_state = 'revised'",
+    rejected: `v.moderation_state IS NULL AND NOT ${ZONE_CLOSED_REASON}`,
+    zone: `v.moderation_state IS NULL AND ${ZONE_CLOSED_REASON}`
+};
 app.get('/api/moderation/card-holds', requireModeration, (req, res) => {
     const { state = '' } = req.query;
-    if (!['', 'needs_changes', 'revised'].includes(state)) return res.status(400).json({ error: '下架状态无效' });
+    if (!Object.hasOwn(CARD_HOLD_FILTERS, state)) return res.status(400).json({ error: '下架状态无效' });
     const page = Math.max(1, Math.min(1000000, parseInt(req.query.page, 10) || 1));
     const limit = Math.max(1, Math.min(100, parseInt(req.query.limit, 10) || 20));
-    const where = state ? 'v.moderation_state = ?' : 'v.moderation_state IS NOT NULL';
-    const params = state ? [state] : [];
-    const total = db.prepare(`SELECT COUNT(*) FROM card_visibility v WHERE ${where}`).pluck().get(...params);
-    const rows = db.prepare(`SELECT cc.id, cc.name, cc.review_status, cc.uploader_user_id, cc.updated_at,
+    const from = `FROM picked p JOIN character_card_catalog cc ON cc.id = p.id
+        LEFT JOIN card_visibility v ON v.card_id = cc.id`;
+    const counts = db.prepare(`${HELD_OR_RETURNED_CARDS} SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(${CARD_HOLD_FILTERS.needs_changes}), 0) AS needs_changes,
+            COALESCE(SUM(${CARD_HOLD_FILTERS.revised}), 0) AS revised,
+            COALESCE(SUM(${CARD_HOLD_FILTERS.rejected}), 0) AS rejected,
+            COALESCE(SUM(${CARD_HOLD_FILTERS.zone}), 0) AS zone
+        ${from}`).get();
+    const total = state ? counts[state] : counts.total;
+    const rows = db.prepare(`${HELD_OR_RETURNED_CARDS} SELECT cc.id, cc.name, cc.review_status, cc.uploader_user_id, cc.updated_at,
+            cc.rejection_reason, cc.reviewed_at, ${CARD_HOLD_FILTERS.zone} AS zone_closed,
             u.username AS uploader_name, ${CARD_VISIBILITY_FIELDS}
-        FROM card_visibility v JOIN character_card_catalog cc ON cc.id = v.card_id
-        LEFT JOIN users u ON u.id = cc.uploader_user_id WHERE ${where}
-        ORDER BY COALESCE(v.revised_at, v.moderated_at) DESC, cc.id LIMIT ? OFFSET ?`)
-        .all(...params, limit, (page - 1) * limit);
-    res.set('Cache-Control', 'private, no-store').json({ rows, total, page, limit });
+        ${from} LEFT JOIN users u ON u.id = cc.uploader_user_id WHERE ${CARD_HOLD_FILTERS[state]}
+        ORDER BY COALESCE(v.revised_at, v.moderated_at, cc.reviewed_at, cc.updated_at) DESC, cc.id LIMIT ? OFFSET ?`)
+        .all(limit, (page - 1) * limit);
+    res.set('Cache-Control', 'private, no-store').json({ rows, total, page, limit, counts });
 });
 
 app.put('/api/moderation/cards/:id/hold', requireModeration, (req, res) => {

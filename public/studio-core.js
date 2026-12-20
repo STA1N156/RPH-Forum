@@ -593,7 +593,15 @@ const CardHolds = {
     emits: ['open-card', 'delete-card'],
     setup(props) {
         const panel = ref(null), report = ref(null), busy = ref(false), error = ref('');
-        const filters = { '': '全部', needs_changes: '待修改', revised: '已修改' };
+        const filters = { '': '全部', needs_changes: '待修改', revised: '已修改', rejected: '已退回', zone: '原无审核区' };
+        // 每张卡是哪一类：被下架的看下架状态；退回的分审核员退回和关闭无审核区时的系统下架。
+        const kindOf = row => row.moderation_state ? 'hold' : (row.zone_closed ? 'zone' : 'rejected');
+        const badge = row => ({ hold: holdLabel(row), zone: '系统下架', rejected: '已退回' })[kindOf(row)];
+        const badgeClass = row => row.moderation_state === 'revised' ? 'bg-amber-500' : (kindOf(row) === 'zone' ? 'bg-gray-500' : 'bg-red-500');
+        const reasonOf = row => (kindOf(row) === 'hold' ? row.moderation_reason : row.rejection_reason) || '没有记录原因';
+        const dateLine = row => kindOf(row) === 'hold'
+            ? '下架于 ' + props.formatDate(row.moderated_at) + (row.revised_at ? ' · 修改于 ' + props.formatDate(row.revised_at) : '')
+            : (kindOf(row) === 'zone' ? '无审核区关闭时下架' : '退回于 ' + props.formatDate(row.reviewed_at || row.updated_at));
         const state = ref(''), page = ref(1);
         let request;
         async function load(next = 1, filter = state.value) {
@@ -628,20 +636,20 @@ const CardHolds = {
             request?.abort();
             report.value = null;
         };
-        return { panel, report, busy, error, state, page, filters, load, refresh, holdLabel };
+        return { panel, report, busy, error, state, page, filters, load, refresh, holdLabel, kindOf, badge, badgeClass, reasonOf, dateLine };
     },
     template: `
         <details ref="panel" class="rejection-history card-holds" open>
             <summary @click.prevent>
                 <svg class="rejection-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9v6m6-6v6"/></svg>
-                <strong>下架复核</strong>
+                <strong>下架管理</strong>
                 <span v-if="report" class="rejection-count">{{ state ? filters[state] + ' ' : '' }}{{ report.total }} 张</span>
                 <svg class="rejection-chevron" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 8 5 5 5-5"/></svg>
             </summary>
             <div class="rejection-toolbar">
                 <div class="rejection-days" role="group" aria-label="下架状态">
                     <button v-for="(label, key) in filters" :key="key" type="button"
-                        :aria-pressed="state === key" @click="load(1, key)">{{ label }}</button>
+                        :aria-pressed="state === key" @click="load(1, key)">{{ label }}<small v-if="report?.counts" class="hold-filter-count">{{ key ? report.counts[key] : report.counts.total }}</small></button>
                 </div>
                 <button type="button" :disabled="busy" @click="refresh">刷新</button>
                 <template v-if="report && report.total > report.limit">
@@ -652,24 +660,25 @@ const CardHolds = {
             </div>
             <p v-if="busy" class="rejection-message" role="status">正在读取下架记录…</p>
             <p v-else-if="error" class="rejection-message" role="alert">{{ error }} <button type="button" @click="refresh">重试</button></p>
-            <p v-else-if="report && !report.total" class="rejection-message" role="status">暂无{{ state ? filters[state] + '的' : '下架' }}作品。</p>
+            <p v-else-if="report && !report.total" class="rejection-message" role="status">暂无{{ state ? filters[state] + '的' : '下架或退回的' }}作品。</p>
             <!-- 和待审作品一样按卡面排：点卡面看详情，卡面底部直接删除。 -->
             <div v-else-if="report" class="forum-card-list character-card-list mod-list hold-cards" data-byline-shelf="card-holds">
                 <div v-for="row in report.rows" :key="row.id" class="catalog-cell">
                     <div tabindex="0" :aria-label="row.name || '未命名角色卡'" @click="$emit('open-card', row.id)" @keydown.enter.self.prevent="$emit('open-card', row.id)"
                          class="content-card group relative flex bg-white rounded-3xl border border-gray-100 shadow-sm hover:shadow-lg hover:shadow-primary-500/5 transition-all duration-300 cursor-pointer hover:border-primary-100 min-h-[12rem] sm:min-h-[16rem]">
                         <div class="absolute top-2.5 left-2.5 z-10">
-                            <span class="card-badge inline-flex items-center text-white" :class="row.moderation_state === 'revised' ? 'bg-amber-500' : 'bg-red-500'">{{ holdLabel(row) }}</span>
+                            <span class="card-badge inline-flex items-center text-white" :class="badgeClass(row)">{{ badge(row) }}</span>
                         </div>
                         <div class="card-cover relative flex-shrink-0">
-                            <img alt="" v-lazy-card-image="coverBinding(row, 480)" :data-card-id="row.id" decoding="async" class="absolute inset-0 w-full h-full object-cover transition-opacity duration-300">
+                            <img alt="" v-lazy-card-image="coverBinding(row, 480)" :data-card-id="row.id" decoding="async" class="absolute inset-0 w-full h-full object-cover transition-opacity duration-300"
+                                 @load="$event.target.style.opacity = 1">
                         </div>
                         <div class="card-body flex-1 flex flex-col min-w-0">
                             <div class="flex flex-col gap-2">
                                 <h3 class="font-bold text-lg sm:text-xl text-gray-900 group-hover:text-primary-600 transition-colors line-clamp-2 leading-tight break-words">{{ row.name || '未命名角色卡' }}</h3>
-                                <p class="mod-wait">{{ row.uploader_name || '未知作者' }} · 下架于 {{ formatDate(row.moderated_at) }}<template v-if="row.revised_at"> · 修改于 {{ formatDate(row.revised_at) }}</template></p>
+                                <p class="mod-wait">{{ row.uploader_name || '未知作者' }} · {{ dateLine(row) }}</p>
                                 <p v-if="row.author_hidden" class="mod-wait">作者已隐藏</p>
-                                <p class="hold-reason text-xs sm:text-sm text-gray-500 leading-relaxed break-words line-clamp-3">{{ row.moderation_reason }}</p>
+                                <p class="hold-reason text-xs sm:text-sm text-gray-500 leading-relaxed break-words line-clamp-3">{{ reasonOf(row) }}</p>
                             </div>
                             <div class="mod-actions" @click.stop>
                                 <button type="button" class="mod-ghost" @click="$emit('open-card', row.id)"><st-icon name="Eye"></st-icon>{{ row.moderation_state === 'revised' ? '看修改并复核' : '查看' }}</button>
