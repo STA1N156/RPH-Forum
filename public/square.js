@@ -616,9 +616,15 @@ const app = createApp({
       if (this.remoteSpec) return this.remotePages;
       return Math.max(1, Math.ceil(this.results.length / this.batch));
     },
+    workLayout() {
+      return this.p.mode === "列表" ? "row" : this.p.mode === "瀑布" ? "water" : "poster";
+    },
+    shelfSort() {
+      return this.remoteSpec?.sort || this.feed;
+    },
     columns() {
       const n =
-        this.p.mode !== "瀑布"
+        this.workLayout !== "water"
           ? 1
           : this.width <= 700
             ? this.p.phone
@@ -635,7 +641,7 @@ const app = createApp({
           cols[i].push(c);
           levels[i] +=
             (this.p.images ? Math.min(1.9, 1 / c.ratio) : 0) +
-            (this.p.summary ? 0.74 : 0.47);
+            (this.p.summary || !this.p.images ? (c.list_copy?.intro && !c._r18 ? 1.04 : 0.84) : 0.47);
         });
       return cols;
     },
@@ -1452,6 +1458,80 @@ else app.directive("rec", {});
 app.component("square-reader", SquareReader);
 app.component("square-discussion", SquareDiscussion);
 app.component("square-frame", window.SquareFrame);
+// 访客提示不接管焦点。鼠标或键盘操作时保留，离开后再计时。
+app.component("square-login-hint", {
+  props: ["anchor"],
+  emits: ["dismiss", "login"],
+  methods: {
+    pause() { clearTimeout(this.timer); },
+    schedule() {
+      this.pause();
+      this.timer = setTimeout(() => {
+        if (!this.$el.matches(":focus-within, :hover")) this.$emit("dismiss");
+      }, 12000);
+    },
+    align() {
+      const rect = this.anchor?.getBoundingClientRect();
+      if (rect?.height) this.$el.style.setProperty("--guest-y", (rect.top + rect.height / 2) + "px");
+    },
+  },
+  mounted() {
+    this.align();
+    this.schedule();
+    if (this.anchor && typeof ResizeObserver !== "undefined") {
+      this.observer = new ResizeObserver(this.align);
+      this.observer.observe(this.anchor);
+    }
+    window.addEventListener("resize", this.align);
+  },
+  beforeUnmount() {
+    this.pause();
+    this.observer?.disconnect();
+    window.removeEventListener("resize", this.align);
+  },
+  template: `<div class="wx-login-hint" role="group" aria-label="游客登录提示"
+    @mouseenter="pause" @mouseleave="schedule" @focusin="pause" @focusout="schedule"
+    @keydown.esc.stop="$emit('dismiss')">
+    <button type="button" class="wx-login-action" @click="$emit('login')">
+      <span>当前为游客模式</span>
+      <strong>登录查看更多作品<ico n="ArrowRight"/></strong>
+    </button>
+    <button type="button" aria-label="关闭登录提示" @click="$emit('dismiss')"><ico n="X"/></button>
+  </div>`,
+});
+
+// 各栏共用一套标签和卡面文案。备注与简介共用进卡入口，沿用所在栏的顺序与返回位置。
+app.component("square-tags", {
+  props: ["card"],
+  emits: ["channel", "tag"],
+  template: `<div v-if="!card._r18 && (card.labels.length || card.hints?.length)" class="labels">
+    <span v-for="hint in card.hints?.slice(0,3)" :key="hint" title="从作品文案提取的关键词">{{hint}}</span>
+    <button v-for="tag in card.labels.slice(0,3)" :key="tag" type="button"
+      @click.stop="$emit(tag===card.g?'channel':'tag',tag)">{{tag}}</button>
+  </div>`,
+});
+app.component("square-note", {
+  props: ["card", "release", "change"],
+  emits: ["detail"],
+  computed: {
+    caption() {
+      const c = this.card;
+      if (c._r18) return { intro: c.text };
+      const copy = c.list_copy;
+      const change = this.release && (this.change === undefined ? c.releaseUpdate : this.change);
+      const note = change?.text || (copy?.has_note ? copy.excerpt : "");
+      const intro = copy?.has_note ? copy.intro : c.text;
+      return { note, version: change && (change.version || "更新"), intro: intro === note ? "" : intro };
+    },
+  },
+  template: `<button v-if="caption.note || caption.intro" type="button" class="wx-caption"
+      @click.stop="$emit('detail',card)" :aria-label="'打开《'+card.name+'》作品详情'">
+    <span v-if="caption.note" class="from-author">
+      <strong v-if="caption.version">{{caption.version}}</strong><ico v-else n="PenLine"/>{{caption.note}}
+    </span>
+    <span v-if="caption.intro" class="wx-intro">{{caption.intro}}</span>
+  </button>`,
+});
 app.component("square-stats", {
   props: ["card"],
   computed: {
@@ -1466,6 +1546,91 @@ app.component("square-stats", {
         <ico :n="icon"/>{{format(n)}}
       </span>
     </span>`,
+});
+
+// 同一张卡可以同时出现在多个栏位。布局、更新说明和推荐理由由入口决定，不写回作品。
+app.component("square-avatar", {
+  props: { uid: [Number, String], at: String, name: String, eager: Boolean },
+  data: () => ({ failed: "" }),
+  computed: {
+    src() {
+      const id = Number(this.uid);
+      return this.at && Number.isSafeInteger(id) && id > 0
+        ? "/api/users/" + id + "/avatar?v=" + encodeURIComponent(this.at)
+        : "";
+    },
+  },
+  template: `<i class="wx-avatar" aria-hidden="true">
+    <img v-if="src && failed!==src" :key="src" :src="src" alt="" decoding="async"
+      :loading="eager?'eager':'lazy'" :fetchpriority="eager?'auto':'low'" @error="failed=$event.target.getAttribute('src')">
+    <template v-else>{{Array.from(name||'我')[0]}}</template>
+  </i>`,
+});
+
+app.component("square-counts", {
+  props: ["card"],
+  methods: { format: formatCardMetric },
+  template: `<span v-if="!card._r18 && (card.worldbook_entry_count || card.ui_template_variable_count)" class="wx-scale" aria-hidden="true">
+    <b v-if="card.worldbook_entry_count">{{format(card.worldbook_entry_count)}}<small>世界书</small></b>
+    <b v-if="card.ui_template_variable_count">{{format(card.ui_template_variable_count)}}<small>变量</small></b>
+  </span>`,
+});
+app.component("square-work", {
+  props: {
+    card: { type: Object, required: true },
+    layout: { type: String, default: "poster" },
+    images: Boolean,
+    summary: Boolean,
+    eager: Boolean,
+    thumb: { type: Number, default: 480 },
+    date: String,
+    reason: [String, Array],
+    release: Boolean,
+    change: Object,
+    saved: { type: Boolean, default: null },
+  },
+  emits: ["detail", "save", "channel", "tag", "author"],
+  computed: {
+    reasonText() {
+      if (this.card._r18) return "";
+      if (!Array.isArray(this.reason)) return this.reason;
+      const visible = this.summary || !this.images ? cardTopics(this.card).slice(0, 3) : [];
+      return this.reason.filter(t => !visible.includes(t)).join(" · ");
+    },
+  },
+  template: `<article class="wx-work" :data-id="card.id" :class="['wx-work--'+layout,{'no-art':!images}]">
+    <slot v-if="images && $slots.art" name="art"/>
+    <button v-else-if="images" class="wx-art" type="button" @click="$emit('detail',card)" :aria-label="card.name"
+      :aria-description="card.featured&&!card._r18?'精选':null">
+      <img v-cover="$cover(card,thumb)" alt="" decoding="async" :loading="eager?'eager':'lazy'"
+        :fetchpriority="eager?'high':'auto'" :style="{aspectRatio:layout==='water'?card.ratio:null}">
+      <span v-if="card.featured&&!card._r18" class="wx-featured on-cover">精选</span>
+      <square-counts :card="card"/>
+    </button>
+    <div class="wx-work-copy">
+      <div class="wx-work-heading">
+        <button type="button" class="wx-work-name" @click="$emit('detail',card)" :title="card.name">
+          <span v-if="!images&&card.featured&&!card._r18" class="wx-featured">精选</span><small v-if="card.has_update" class="wx-fresh">有更新</small>{{card.name}}
+        </button>
+        <button v-if="saved!==null" type="button" class="wx-work-save" :class="{saved}" :aria-pressed="saved"
+          :aria-label="saved?'取消收藏':'收藏'" :title="saved?'取消收藏':'加入收藏'" @click="$emit('save',card)">
+          <ico n="Bookmark"/>
+        </button>
+      </div>
+      <div class="wx-work-by">
+        <button type="button" :title="card.user" @click="$emit('author',card)">
+          <square-avatar :uid="card.uploader_user_id" :at="card.uploader_avatar_at" :name="card.user" :style="{background:card.color}"/>
+          <span>{{card.user}}</span>
+        </button>
+        <time v-if="date||card.date" :datetime="release?card.latest_rank_at:undefined">{{date||card.date}}{{release?' 更新':''}}</time>
+      </div>
+      <small v-if="reasonText" class="wx-work-reason">{{reasonText}}</small>
+      <square-tags v-if="summary||!images" :card="card" @channel="$emit('channel',$event)" @tag="$emit('tag',$event)"/>
+      <square-note v-if="summary||!images" :card="card" :release="release" :change="change" @detail="$emit('detail',card)"/>
+      <square-stats :card="card"/>
+    </div>
+    <slot v-if="$slots.actions" name="actions"/>
+  </article>`,
 });
 app.component("ico", {
   props: ["n"],

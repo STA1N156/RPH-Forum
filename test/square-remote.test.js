@@ -326,3 +326,52 @@ test("an R18 work stays covered until the viewer confirms, then gets its own cov
   R18.lock(plain);
   assert.equal(plain.cover, "/b.webp");
 });
+
+test("reply navigation yields to manual scrolling or a replacement reader", async () => {
+  const actions = [];
+  let scheduled;
+  const ctx = { setTimeout(fn) { scheduled = fn; } };
+  ctx.window = ctx;
+  load("square-notice.js", ctx);
+  const methods = vm.runInContext("noticeMixin.methods", vm.createContext(ctx));
+  const item = { id: "test-item" };
+  const view = {
+    byId: new Map([[item.id, item]]), modal: "消息", panel: { open: true, close() {} },
+    ensureCards() {}, $nextTick() {}, readGroup() {}, item, detailOpen: true, $refs: {},
+  };
+  for (const scenario of ["open", "detached", "replaced"]) {
+    view.$refs.reader = { select(name) { actions.push(name); } };
+    await methods.openCardById.call(view, item.id, true);
+    if (scenario === "detached") view.$refs.reader.detached = true;
+    if (scenario === "replaced") view.$refs.reader = { ...view.$refs.reader };
+    scheduled();
+  }
+  assert.deepEqual(actions, ["评论"]);
+});
+
+test("探索最近更新的第二页也取更新说明，切换排序时隔离，返回时恢复", async () => {
+  const {app, calls} = rankingList();
+  Object.assign(app, {tab:"探索", feed:"releases", view() { return view({feed:this.feed}); }});
+  app.remoteReset();
+  assert.equal(calls[0].p.get("excerpt"), "expanded");
+  const items = Array.from({length:48}, (_,i)=>card({id:"first"+i}));
+  calls[0].resolve({items, total:49});
+  await app.remoteBusy;
+  const loading = app.remoteLoad(49);
+  const update = { text:"第二页的更新" };
+  assert.equal(calls[1].p.get("offset"), "48");
+  assert.equal(calls[1].p.get("excerpt"), "expanded");
+  calls[1].resolve({items:[card({id:"last",list_copy:{update}})], total:49});
+  await loading;
+  assert.equal(app.remote.updates.get("last"), update);
+  app.feed = "newest";
+  app.remoteReset();
+  assert.equal(calls[2].p.has("excerpt"),false);
+  calls[2].resolve({items:[card({id:"last"})], total:1});
+  await app.remoteBusy;
+  assert.equal(app.remote.updates.size,0);
+  app.feed = "releases";
+  app.remoteReset();
+  assert.equal(app.remote.updates.get("last"), update);
+  assert.equal(calls.length,3);
+});

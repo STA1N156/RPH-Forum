@@ -138,47 +138,6 @@
 #app :is(.rank-link svg:first-child, .rank-list .board-entry:first-child em) {
   color: var(--ac);
 }
-#app .tile-art,
-#app .cover {
-  border-radius: 14px;
-}
-#app :is(.tile-art, .cover, .release-open) img {
-  border-radius: inherit;
-}
-@media (hover: hover) and (min-width: 821px) {
-  #app .tile-art,
-  #app article .picture,
-  #app article .save,
-  #app .release-open img {
-    transition:
-      transform var(--mid) var(--ease),
-      box-shadow var(--mid) var(--ease);
-  }
-  #app .front-link:hover .tile-art,
-  #app article:hover :is(.picture, .save),
-  #app .release-open:hover img {
-    transform: translateY(-3px);
-  }
-  #app .front-link:hover .tile-art,
-  #app article:hover .cover,
-  #app .release-open:hover img {
-    box-shadow: var(--lift);
-  }
-  #app article:hover .save:active {
-    transform: translateY(-3px) scale(0.94);
-  }
-  #app .front-link:hover img,
-  #app .cover:hover img {
-    transform: scale(1.035);
-  }
-}
-#app .front-link img,
-#app .cover img {
-  transition:
-    transform 0.6s var(--ease),
-    opacity 0.45s ease;
-}
-
 /* 首次进入时的轻微上浮，只播一次。 */
 html:not(.wx-settled) #app .landing > .hero,
 html:not(.wx-settled) #app .plaza > :is(.jumpbar, .rail, .end-home) {
@@ -192,66 +151,6 @@ html:not(.wx-settled) #app .plaza > .rail:nth-of-type(3) {
 }
 html:not(.wx-settled) #app .plaza > :is(.rail:nth-of-type(4), .end-home) {
   animation-delay: 0.18s;
-}
-
-/* ---------- 封面上的世界书与变量 ----------
-   不用图标块：底部一层渐暗，数字在前、名称在后，像规格读数。 */
-.wx-scale {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 2;
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  padding: 26px 11px 9px;
-  background: linear-gradient(180deg, transparent, #00000094 55%, #000000d0);
-  color: #fff;
-  pointer-events: none;
-  white-space: nowrap;
-  overflow: hidden;
-  font-variant-numeric: tabular-nums;
-  transition: opacity var(--mid, 0.26s);
-}
-#app .wx-scale b {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  font-size: 13px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-  line-height: 1;
-}
-#app .wx-scale b + b {
-  padding-left: 12px;
-  border-left: 1px solid #ffffff38;
-}
-.wx-scale small {
-  font-size: 10.5px;
-  font-weight: 500;
-  color: #ffffffc4;
-  letter-spacing: 0.04em;
-}
-@media (hover: hover) and (min-width: 821px) {
-  #app .shelf:not(.list) .cover:hover .wx-scale {
-    opacity: 0;
-  }
-}
-@media (max-width: 620px) {
-  .wx-scale {
-    gap: 9px;
-    padding: 22px 9px 8px;
-  }
-  #app .wx-scale b {
-    font-size: 12px;
-  }
-  #app .wx-scale b + b {
-    padding-left: 9px;
-  }
-  .wx-scale small {
-    font-size: 10px;
-  }
 }
 
 /* 详情里的规模读数：大数字、名称、在广场里的位置 */
@@ -327,31 +226,7 @@ html:not(.wx-settled) #app .plaza > :is(.rail:nth-of-type(4), .end-home) {
   }
 }
 
-/* 相似推荐：三列，名字下面写相似的原因 */
-#app .rd-similar > div {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px 14px;
-}
-#app .rd-similar small {
-  color: var(--ac);
-  opacity: 0.86;
-}
-#app .rd-similar img {
-  aspect-ratio: 4 / 5;
-  transition:
-    transform var(--mid) var(--ease),
-    box-shadow var(--mid) var(--ease);
-}
-@media (hover: hover) {
-  #app .rd-similar button:hover img {
-    transform: translateY(-2px);
-    box-shadow: var(--lift);
-  }
-}
 @media (max-width: 820px) {
-  #app .rd-similar > div {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .rd-scale {
     gap: 8px;
   }
@@ -424,11 +299,11 @@ html:not(.wx-settled) #app .plaza > :is(.rail:nth-of-type(4), .end-home) {
 }
 .wx-fade-ready
   #app
-  :is(.tile-art, .cover, .release-open, .board-entry, .rd-more, .rd-thumbs, .hit)
+  :is(.wx-art, .board-entry, .rd-thumbs, .hit)
   img:not(.wx-in) {
   opacity: 0;
 }
-#app :is(.tile-art, .cover):has(img:not(.wx-in))::before {
+#app .wx-art:has(img:not(.wx-in))::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -502,61 +377,9 @@ html:not(.wx-settled) #app .plaza > :is(.rail:nth-of-type(4), .end-home) {
     transform 0.34s var(--ease),
     width 0.34s var(--ease);
 }
-#app .rd-art .rd-print {
-  transition: transform 0.6s var(--ease);
-}
-#app .rd-art:hover .rd-print {
-  transform: scale(1.015);
-}
-
-/* 简介里的开场白入口 */
-.rd-cta {
-  width: 100%;
-  display: flex;
-  justify-content: flex-start;
-  gap: 14px;
-  margin: 22px 0 4px;
-  padding: 14px 16px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--tone, var(--ac)) 13%, var(--field));
-  text-align: left;
-  transition:
-    background var(--mid),
-    transform var(--fast);
-}
-.rd-cta:hover {
-  background: color-mix(in srgb, var(--tone, var(--ac)) 20%, var(--field));
-}
-.rd-cta > svg:first-child {
-  width: 38px;
-  height: 38px;
-  padding: 10px;
-  border-radius: 50%;
-  background: var(--primary);
-  color: #fff;
-  fill: #fff;
-  flex: none;
-}
-.rd-cta span {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.rd-cta b {
-  font-size: 1.02em;
-  color: var(--fg);
-}
-.rd-cta small {
-  font-size: 0.86em;
-}
-.rd-cta > svg:last-child {
-  margin-left: auto;
-  width: 18px;
-  color: var(--muted);
-  transition: transform var(--mid) var(--ease);
-}
-.rd-cta:hover > svg:last-child {
-  transform: translateX(3px);
+/* 鼠标移到封面时只提示可以放大，缩略图和大图始终按同样的尺寸显示。 */
+@media (hover: hover) and (min-width: 821px) {
+  #app .rd-art:hover .rd-full { background: #090b1dc9; }
 }
 
 /* 底栏：左边收藏，右边只有一个主操作 */
@@ -745,18 +568,6 @@ html[data-morph="prev"]::view-transition-new(wx-panel) {
     width: 46px;
     background: var(--primary);
   }
-  /* 整张卡都能点；手机上作者名不再单独响应，避免误触 */
-  #app .arrival {
-    position: relative;
-  }
-  #app .arrival .front-link::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-  }
-  #app .arrival .line-meta button {
-    pointer-events: none;
-  }
   #app .rd-bottom:has(.wx-import) {
     font-size: inherit;
     gap: 8px;
@@ -783,19 +594,8 @@ html[data-morph="prev"]::view-transition-new(wx-panel) {
     overscroll-behavior-x: contain;
   }
   #app .arrival {
-    flex: 0 0 38%;
+    flex: 0 0 min(45%, 208px);
     scroll-snap-align: start;
-  }
-  #app .landing .arrival .tile-art {
-    aspect-ratio: 0.8;
-  }
-  #app .arrival .front-link > b {
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-height: 1.42;
-    min-height: 2.84em;
   }
   #app .arrival-more {
     flex: 0 0 26%;
@@ -893,7 +693,7 @@ html[data-morph="prev"]::view-transition-new(wx-panel) {
   ::view-transition-new(*) {
     animation: none !important;
   }
-  #app :is(.tile-art, .cover)::before {
+  #app .wx-art::before {
     animation: none !important;
   }
 }

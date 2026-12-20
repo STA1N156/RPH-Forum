@@ -228,7 +228,7 @@ function prepareCatalog(data) {
           ),
       );
     const copy = sentences.join("");
-    if (copy.length >= 8 && !/^(?:ui)?修复/i.test(copy)) return copy;
+    if (copy.length && !/^(?:ui)?修复/i.test(copy)) return copy;
     const facts = [];
     if (card.worldbook_entry_count)
       facts.push("世界书 " + card.worldbook_entry_count + " 条");
@@ -241,6 +241,10 @@ function prepareCatalog(data) {
     return facts.join(" · ") || copy;
   }
 
+  const vocabulary = [
+    "开放世界", "角色扮演", "世界书", "沙盒", "多结局", "生存",
+    "废土", "建造", "纯爱", "都市", "慢热", "工具",
+  ];
   return data.map((c, i) => {
     const user = c.uploader_username || "匿名";
     const g = c.discovery_genre || "其他";
@@ -263,26 +267,9 @@ function prepareCatalog(data) {
           ),
       ),
     ];
-    if (!labels.length) {
-      const vocabulary = [
-        "开放世界",
-        "角色扮演",
-        "世界书",
-        "沙盒",
-        "多结局",
-        "生存",
-        "废土",
-        "建造",
-        "纯爱",
-        "都市",
-        "慢热",
-        "工具",
-      ];
-      labels.push(
-        ...vocabulary.filter((t) => c.name.includes(t) || rawText.includes(t)),
-      );
-    }
-    const hay = [user, c.name, g, rawText, ...tags].join(" ").toLowerCase();
+    // 从标题或文案推断的题材仅用于阅读提示和相似推荐，服务端按标签查不到它们。
+    const hints = labels.length ? [] : vocabulary.filter(t => c.name.includes(t) || rawText.includes(t));
+    const hay = [user, c.name, g, rawText, c.list_copy?.intro, ...tags].join(" ").toLowerCase();
     const pick = picks.indexOf(c.id);
     const date = new Date(c.updated_at || c.created_at);
     // Uncurated works stay available, including in search and the original feeds.
@@ -294,10 +281,11 @@ function prepareCatalog(data) {
       user,
       g,
       labels,
+      hints,
       rawText,
       hay,
       order,
-      text: excerpt(rawText, c),
+      text: c.list_copy?.has_note ? rawText : excerpt(rawText, c),
       date: Number.isFinite(date.getTime()) ? dateFormat.format(date) : "",
       cover: c.sample?"/samples/" + c.id + ".webp":"/api/cards/"+encodeURIComponent(c.id)+"/thumbnail?w=480",
       ratio:c.ratio||0.72,
@@ -307,6 +295,10 @@ function prepareCatalog(data) {
 }
 
 // Works that share themes with a card, for the bottom of its detail page.
+function cardTopics(card) {
+  return card.labels?.length ? card.labels : card.hints || [];
+}
+
 // Rarer shared tags count for more than common ones; the same setting, a UI
 // of its own and a comparable world book add a little. The author's other
 // works are left to the author page, so they are not repeated here.
@@ -315,9 +307,9 @@ function similarWorks(card, cards, limit = 6) {
   cards = cards.filter(c => !c.review_status || c.review_status === "approved");
   const seen = new Map();
   for (const c of cards)
-    for (const t of new Set(c.labels || [])) seen.set(t, (seen.get(t) || 0) + 1);
+    for (const t of new Set(cardTopics(c))) seen.set(t, (seen.get(t) || 0) + 1);
   const total = Math.max(cards.length, 1);
-  const mine = new Set(card.labels || []);
+  const mine = new Set(cardTopics(card));
   const size = (c) => Math.log10(1 + (c.worldbook_entry_count || 0));
   const pool = cards.filter(
     (c) =>
@@ -326,7 +318,7 @@ function similarWorks(card, cards, limit = 6) {
   );
   const ranked = pool
     .map((c) => {
-      const shared = [...new Set(c.labels || [])]
+      const shared = [...new Set(cardTopics(c))]
         .filter((t) => mine.has(t))
         .map((t) => [t, Math.log(1 + total / (seen.get(t) || 1))])
         .sort((x, y) => y[1] - x[1]);

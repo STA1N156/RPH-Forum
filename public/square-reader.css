@@ -87,8 +87,7 @@ dialog.rd-window {
   font-style: normal;
 }
 .rd-author b,
-.creator-banner h2,
-.rd-more small {
+.creator-banner h2 {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -97,7 +96,6 @@ dialog.rd-window {
   font-size: 1.09em;
 }
 .rd-author:hover,
-.rd-more button:hover,
 .rd-more h3 button,
 .rd-keywords button:hover,
 .rd-load,
@@ -162,7 +160,7 @@ dialog.rd-window {
   bottom: 0;
 }
 .rd-art,
-.rd-wash,
+.rd-poster,
 .rd-print {
   width: 100%;
   height: 100%;
@@ -175,16 +173,10 @@ dialog.rd-window {
 .rd-art:focus-visible {
   outline-offset: -4px;
 }
-.rd-print {
-  position: relative;
-}
-.rd-wash {
-  position: absolute;
-  inset: 0;
-  object-fit: cover;
-  filter: blur(20px) brightness(0.5);
-  transform: scale(1.15);
-}
+.rd-print { position: relative; }
+/* 从列表进入时复用已加载的缩略图，等大图就绪后交接。 */
+.rd-poster { position: absolute; inset: 0; }
+.rd-poster + .rd-print { opacity: 0; }
 .rd-full,
 .rd-count {
   position: absolute;
@@ -406,48 +398,10 @@ dialog.rd-window {
 }
 .rd-more > div {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px 14px;
 }
-.rd-more > div button {
-  text-align: left;
-  display: block;
-  min-width: 0;
-  align-self: start;
-  font-size: 0.94em;
-}
-.rd-more > div img {
-  aspect-ratio: 4/5;
-  width: 100%;
-  object-fit: cover;
-  object-position: 50% 20%;
-  border-radius: 9px;
-  margin-bottom: 8px;
-}
-.rd-more span {
-  display: block;
-  min-width: 0;
-}
-.rd-more b {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.rd-more small {
-  display: block;
-  margin-top: 4px;
-}
-.rd-more .solo button {
-  grid-column: 1/-1;
-  display: flex;
-  gap: 14px;
-  justify-content: start;
-}
-.rd-more .solo img {
-  width: 62px;
-  margin: 0;
-}
+.rd-more > .solo { grid-template-columns: minmax(0, 1fr); }
 .rd-comment {
   align-items: start;
   gap: 12px;
@@ -774,14 +728,8 @@ dialog.rd-window {
   .rd-bottom .rd-save {
     min-width: 110px;
   }
-  .rd-more > div {
+  .rd-more > div:not(.solo) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .rd-more > div img {
-    aspect-ratio: 1/1.05;
-  }
-  .rd-more .solo img {
-    aspect-ratio: 4/5;
   }
   .creator-banner {
     padding: 18px 13px;
@@ -946,8 +894,8 @@ dialog.rd-window {
     backdrop-filter: blur(10px);
   }
   .rd-visual { width: var(--rail); bottom: 0; }
-  .rd-art .rd-print { object-fit: cover; object-position: 50% 24%; }
-  .rd-wash, .rd-count, .rd-thumbs { display: none; }
+  .rd-art :is(.rd-poster,.rd-print) { object-fit: cover; object-position: 50% 24%; }
+  .rd-count, .rd-thumbs { display: none; }
   .rd-full { top: 14px; right: 15px; border-radius: 12px; width: 39px; height: 39px; }
   .rd-cover-facts {
     position: absolute;
@@ -996,7 +944,8 @@ dialog.rd-window {
     padding: 12px 14px;
   }
   .rd-byline .rd-author { margin-right: auto; }
-  .rd-author img { width: 43px; height: 43px; border-radius: 50%; object-fit: cover; flex: none; }
+  .rd-byline .rd-author .wx-avatar { width: 43px; height: 43px; }
+  .rd-follower-wait { width: 6em; }
   .rd-by-name small { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; }
   .rd-byline .rd-edit { margin-left: 0; }
   .rd-byline .rd-follow { height: 36px; padding: 0 16px; }
@@ -1081,17 +1030,13 @@ dialog.rd-window {
     height: var(--photo);
     background: #0e0f16;
   }
-  .rd:not(.plain) .rd-hero .rd-wash {
-    display: none;
-  }
-  .rd:not(.plain) .rd-hero .rd-print {
+  .rd:not(.plain) .rd-hero :is(.rd-poster,.rd-print) {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
     object-position: 50% 16%;
-    animation: rd-settle 0.6s var(--ease, ease) both;
   }
   .rd:not(.plain) .rd-hero .rd-visual::after {
     content: "";
@@ -1150,22 +1095,6 @@ dialog.rd-window {
     top: calc(var(--photo) * 0.38 - 22px);
   }
 }
-@keyframes rd-settle {
-  from {
-    transform: scale(1.06);
-    opacity: 0.6;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .rd .rd-hero .rd-print {
-    animation: none;
-  }
-}
-
 /* 自己的作品：顶栏的「编辑作品」，和新版的审核状态。 */
 .rd-edit {
   display: inline-flex;
@@ -1246,11 +1175,6 @@ dialog.rd-window {
   }
   .rd-flow {
     overflow-x: hidden;
-  }
-  #app .rd-hero .rd-art .rd-print {
-    animation: none;
-    transition: none;
-    transform: none;
   }
   .rd-summary.clamped {
     position: relative;
@@ -1334,3 +1258,58 @@ dialog.rd-confirm {
   .rd-moderation strong { flex: 1 0 100%; }
   .rd-moderation button { flex: 1 0 auto; padding: 0 6px; min-height: 40px; }
 }
+
+.rd-letter-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ac);
+}
+.rd-letter-title svg { width: 15px; height: 15px; flex: none; }
+.rd-letter p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+  margin: 0;
+}
+
+.rd-wait {
+  padding: 12px 0;
+  min-height: clamp(200px, 42vh, 390px);
+}
+.rd-wait i {
+  display: block;
+  height: 12px;
+  width: 94%;
+  border-radius: 5px;
+  background: var(--field);
+  margin-bottom: 14px;
+}
+.rd-wait i:first-child { width: 22%; margin-bottom: 23px; }
+.rd-wait i:last-child { width: 68%; }
+.rd-letter {
+  margin: 0 0 21px;
+  padding: 0 0 17px;
+  border-bottom: 1px solid var(--line);
+}
+.rd-letter-title { margin-bottom: 7px; }
+.rd-letter-title button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  min-height: 32px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.rd-letter-title button:is(:hover,:focus-visible) { color: var(--ac); }
+.rd-letter p { font-size: .97em; color: var(--dim); }
+.rd-note-short {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.rd-note-short strong { margin-right: .5em; color: var(--fg); font-variant-numeric: tabular-nums; }

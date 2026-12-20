@@ -593,7 +593,7 @@ test('the favorites board paginates by the public favorite count including uploa
     assert.deepEqual((await genre.json()).map(row => row.id), ['heat-leader']);
 });
 
-test('favorite cards expose the same tag and cover metadata as the catalog only while approved', async t => {
+test('favorites include browse copy, heat and comments only for visible, approved cards', async t => {
     const { db, base, password } = await startForum(t);
     const { lastInsertRowid: member } = db.prepare(
         "INSERT INTO users(username, password_hash, email, email_verified) SELECT 'reader', password_hash, '123456789@qq.com', 1 FROM admin_users LIMIT 1"
@@ -601,43 +601,72 @@ test('favorite cards expose the same tag and cover metadata as the catalog only 
     const add = db.prepare(`INSERT INTO character_cards
         (id, name, review_status, reviewed_at, creator_notes, worldbook_entry_count, ui_template_count, ui_template_variable_count, uploader_user_id)
         VALUES (?, ?, ?, CURRENT_TIMESTAMP, '#西幻#剧情 一段备注，详见 https://example.org/map#route', 41, 1, 9, ?)`);
-    for (const [id, status] of [['public-work', 'approved'], ['returned-work', 'rejected']]) {
+    for (const [id, status] of [['public-work', 'approved'], ['returned-work', 'rejected'], ['hidden-work', 'approved']]) {
         add.run(id, id, status, member);
-        db.prepare("UPDATE character_cards SET is_featured=1, audience='female', has_ui_templates=1 WHERE id=?").run(id);
+        db.prepare(`UPDATE character_cards SET is_featured=1, audience='female', has_ui_templates=1,
+            description='藏书馆开放至午夜。', views_count=11, downloads_count=4 WHERE id=?`).run(id);
+        db.prepare("INSERT INTO character_comments (id, card_id, content) VALUES (?, ?, '留言')").run('comment-' + id, id);
+        db.prepare("INSERT INTO card_comment_heat (id, amount) VALUES (?, 3)").run(id);
         db.prepare('INSERT INTO card_favorites (user_id, card_id) VALUES (?, ?)').run(member, id);
     }
+    db.prepare("INSERT INTO card_visibility (card_id, author_hidden) VALUES ('hidden-work', 1)").run();
+    db.prepare(`INSERT INTO card_revisions (card_id, author_id, creator_notes, submitted_at)
+        VALUES ('public-work', ?, '待审备注不应进入收藏', CURRENT_TIMESTAMP)`).run(member);
     const login = await fetch(base + '/api/user/login', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: 'reader', password })
     });
     assert.equal(login.status, 200);
-    const r = await fetch(base + '/api/user/favorites', {
-        headers: { authorization: 'Bearer ' + (await login.json()).token }
+    const headers = { authorization: 'Bearer ' + (await login.json()).token };
+    const listAvatar = async () => {
+        const list = await fetch(base + '/api/cards?view=list&sort=newest&limit=6');
+        assert.equal(list.status, 200);
+        return (await list.json()).find(c => c.id === 'public-work').uploader_avatar_at;
+    };
+    assert.equal(await listAvatar(), null);
+    const upload = await fetch(base + '/api/user/avatar', {
+        method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2c0AAAAASUVORK5CYII=' })
     });
+    assert.equal(upload.status, 200);
+    const stamp = (await upload.json()).avatar_updated_at;
+    assert.ok(stamp);
+    assert.equal(await listAvatar(), stamp);
+    const r = await fetch(base + '/api/user/favorites', { headers });
     assert.equal(r.status, 200);
     const { items, total } = await r.json();
-    assert.equal(total, 2);
+    assert.equal(total, 3);
     const work = items.find(item => item.id === 'public-work');
-    const unavailable = items.find(item => item.id === 'returned-work');
+    assert.equal(work.uploader_avatar_at, stamp);
+    const picture = await fetch(base + '/api/users/' + member + '/avatar?v=' + encodeURIComponent(stamp));
+    assert.equal(picture.status, 200);
+    assert.match(picture.headers.get('content-type'), /^image\/png/);
+    assert.equal((await fetch(base + '/api/user/avatar', { method:'DELETE', headers })).status, 200);
+    assert.equal(await listAvatar(), null);
     assert.equal(work.uploader_user_id, member);
-    assert.equal(unavailable.uploader_user_id, null);
     assert.equal(work.is_featured, 1);
-    assert.equal(unavailable.is_featured, null);
     assert.equal(work.audience, 'female');
-    assert.equal(unavailable.audience, null);
     assert.equal(work.favorite_count, 1);
     assert.equal(work.has_ui_templates, 1);
-    assert.equal(unavailable.has_ui_templates, null);
     assert.deepEqual(work.tags, ['西幻', '剧情']);
+    assert.deepEqual(work.list_copy, { tags: work.tags, excerpt: '一段备注', has_note: true, intro: '藏书馆开放至午夜。' });
+    assert.equal(work.comment_count, 1);
+    assert.equal(work.heat_score, 27);
     assert.equal(work.discovery_genre, '西幻');
     assert.equal(work.worldbook_entry_count, 41);
     assert.equal(work.ui_template_count, 1);
     assert.equal(work.ui_template_variable_count, 9);
-    assert.equal('creator_notes' in work, false);
-    assert.equal(unavailable.name, null);
-    assert.deepEqual(unavailable.tags, []);
-    for (const field of ['discovery_genre', 'worldbook_entry_count', 'ui_template_count', 'ui_template_variable_count']) {
-        assert.equal(unavailable[field], null);
+    for (const item of items) {
+        for (const field of ['creator_notes', 'description', 'downloads_count', 'data']) assert.ok(!(field in item), field);
+    }
+    for (const id of ['returned-work', 'hidden-work']) {
+        const unavailable = items.find(item => item.id === id);
+        assert.deepEqual(unavailable.tags, []);
+        for (const field of ['name', 'uploader_user_id', 'uploader_avatar_at', 'is_featured', 'audience', 'has_ui_templates',
+            'discovery_genre', 'worldbook_entry_count', 'ui_template_count', 'ui_template_variable_count']) {
+            assert.equal(unavailable[field], null, field);
+        }
+        for (const field of ['list_copy', 'comment_count', 'heat_score']) assert.ok(!(field in unavailable), field);
     }
 });
 
@@ -649,7 +678,8 @@ test('compact browse rows preserve full-detail text, cache isolation and visibil
     const description = '完整作品介绍。'.repeat(200);
     const insert = db.prepare(`INSERT INTO character_cards(id, name, review_status, uploader_user_id, creator_notes, description, reviewed_at)
         VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`);
-    insert.run('edition', '藏书馆', 'approved', author, '#西幻#沙盒\n欢迎探索。第二句！这句在详情。', description);
+    const published = '欢迎探索。第二句！这句在详情。\nV1.10：修复地图。';
+    insert.run('edition', '藏书馆V1.10', 'approved', author, '#西幻#沙盒\n' + published, description);
     insert.run('rated', '限定作品', 'approved', author, notes, description);
     insert.run('pending', '待审作品', 'pending', author, '', '');
     const tag = db.prepare('INSERT INTO character_card_tags(card_id, tag, tag_key) VALUES (?, ?, ?)');
@@ -669,19 +699,22 @@ test('compact browse rows preserve full-detail text, cache isolation and visibil
     const { tags, list_copy, is_r18, ...summary } = list[0];
     const { description: body, creator_notes: authorNotes, ...unchanged } = full[0];
     assert.deepEqual(summary, unchanged);
-    assert.deepEqual(list_copy, { tags: ['西幻', '沙盒'], excerpt: '欢迎探索。第二句！' });
+    assert.deepEqual(list_copy, { tags: ['西幻', '沙盒'], excerpt: '欢迎探索。第二句！', intro: description.slice(0,139) + '…', has_note: true });
     assert.deepEqual(tags, ['西幻', '沙盒']);
     assert.equal(is_r18, false);
     const details = await fetch(base + '/api/cards/edition').then(r => r.json());
+    assert.deepEqual(details.list_copy, list_copy);
     assert.equal(details.is_r18, false);
     assert.equal(details.description, body);
     assert.equal(details.creator_notes, authorNotes);
     db.prepare(`UPDATE character_cards SET created_at = '2026-01-01', latest_rank_at = '2026-01-02',
         updated_at = '2026-01-02' WHERE id = 'edition'`).run();
     const releasesUrl = base + '/api/cards?zone=reviewed&sort=releases&view=list';
-    for (const [suffix, expected] of [['', '欢迎探索。第二句！'], ['&excerpt=expanded', '欢迎探索。第二句！这句在详情。'], ['', '欢迎探索。第二句！']]) {
+    for (const suffix of ['', '&excerpt=expanded', '']) {
         const [release] = await fetch(releasesUrl + suffix).then(r => r.json());
-        assert.equal(release.list_copy.excerpt, expected);
+        assert.deepEqual(release.list_copy, suffix ? {
+            ...list_copy, excerpt: published.replace('\n', ' '), update: { version: 'V1.10', text: '修复地图。' }
+        } : list_copy);
         assert.equal('creator_notes' in release, false);
     }
     assert.equal((await fetch(base + '/api/cards/rated')).status, 404);
@@ -704,6 +737,23 @@ test('compact browse rows preserve full-detail text, cache isolation and visibil
     assert.deepEqual((await get({ view: 'list', exclude_r18: '1' }, headers)).map(card => card.id), ['edition']);
     assert.ok((await get({ view: 'list', sort: 'latest', mine: '1' }, headers)).some(card => card.id === 'pending'));
     assert.deepEqual(await get({ view: 'list', ids_only: '1' }), ['edition']);
+
+    db.prepare(`INSERT INTO card_revisions (card_id, author_id, creator_notes, submitted_at)
+        VALUES ('edition', ?, '待审稿备注', CURRENT_TIMESTAMP)`).run(author);
+    // 列表同时返回摘要和备注，仍只用公开版本，点击直接交给现有详情接口。
+    for (const viewer of [undefined, headers]) {
+        const [row] = await get({ view:'list', q:'藏书馆' }, viewer);
+        assert.deepEqual(row.list_copy, list_copy);
+        assert.equal(Object.hasOwn(row, 'description'), false);
+        assert.equal(Object.hasOwn(row, 'creator_notes'), false);
+        const direct = await fetch(base + '/api/cards/edition', { headers: viewer }).then(r => r.json());
+        assert.equal(direct.creator_notes, viewer ? '待审稿备注' : authorNotes);
+        assert.deepEqual(direct.list_copy, list_copy);
+    }
+    const pending = await fetch(base + '/api/cards/pending', { headers }).then(r => r.json());
+    assert.equal(pending.review_status, 'pending');
+    assert.ok(!('list_copy' in pending));
+    assert.equal(db.prepare("SELECT views_count FROM character_cards WHERE id = 'edition'").pluck().get(), 0);
 });
 
 test('plaza review roles, public tag library and reading history use the original visibility rules', async t => {

@@ -233,3 +233,48 @@ test("审核员和有历史收益的用户没有在架作品也能直接查看�
   await app.loadMyWorks();
   assert.equal(app.hubEntries.filter(([k]) => k === "earnings").length, 1);
 });
+
+test("只有确认身份后的游客才提示登录，详情、公告、侧栏抽屉和登录态优先", () => {
+  const { app, api } = setup({ viewer: 0 });
+  app.tab = "探索";
+  assert.equal(app.offerGuestLogin, false);
+  app.adminChecked = true;
+  assert.equal(app.offerGuestLogin, true);
+  for (const [key, value] of Object.entries({
+    ready: false, user: { id: 2 }, admin: true, modal: "作品详情",
+    noticeShown: true, drawer: true, suggest: true,
+  })) {
+    const saved = app[key];
+    app[key] = value;
+    assert.equal(app.offerGuestLogin, false, key);
+    app[key] = saved;
+  }
+  api.token = () => true;
+  assert.equal(app.offerGuestLogin, false, "登录态尚在同步时不闪出提示");
+  api.token = () => false;
+  app.tab = "广场";
+  app.home = true;
+  assert.equal(app.offerGuestLogin, true);
+  app.resumeOffer = true;
+  assert.equal(app.offerGuestLogin, false);
+  app.resumeOffer = false;
+  app.dismissGuestLogin();
+  assert.equal(app.offerGuestLogin, false, "即使浏览器禁用存储，本页也只提醒一次");
+});
+
+test("游客关闭提示仅对本标签页生效，登录按钮沿用原有工作台入口", () => {
+  const entries = new Map();
+  const ctx = vm.createContext({
+    Vue, URLSearchParams, location: { pathname: "/", hash: "" },
+    SquareDiscovery: { rules: () => ({ params: new URLSearchParams() }) },
+    addEventListener() {},
+    sessionStorage: { getItem: k => entries.get(k), setItem: (k, v) => entries.set(k, v) },
+  });
+  ctx.window = ctx.parent = ctx;
+  const hub = vm.runInContext(read("square-hub.js") + "\nhubMixin", ctx);
+  const guest = hub.data();
+  assert.equal(guest.guestHintDismissed, false);
+  hub.methods.dismissGuestLogin.call(guest);
+  assert.equal(hub.data().guestHintDismissed, true);
+  assert.match(index, /<square-login-hint[^>]*@login="dismissGuestLogin\(\);studio\('login'\)"/);
+});

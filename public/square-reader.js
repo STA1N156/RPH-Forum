@@ -67,8 +67,14 @@ function fetchDetail(id) {
 }
 // 同一组作者操作。电脑放在标签下，手机留在原顶栏。
 const readerByline = `<button class="rd-author" :disabled="!card.uploader_user_id&&!data?.uploader_user_id" title="进入作者主页" @click="$emit('author',card.uploader_user_id?card:{...card,uploader_user_id:data?.uploader_user_id})">
-        <img v-if="desktop&&prefs.images&&authorAvatar" :src="authorAvatar" alt="" @error="avatarFailed=true">
-        <i v-else :style="{background:card.color}">{{Array.from(card.user)[0]}}</i><span class="rd-by-name"><b>{{card.user}}</b><small v-if="desktop&&Number.isInteger(followerCount)">{{followerCount}} 位关注者</small></span><ico n="ChevronRight"/>
+        <square-avatar :uid="card.uploader_user_id||data?.uploader_user_id" :name="card.user"
+          :at="data?.uploader_avatar_at===undefined?card.uploader_avatar_at:data.uploader_avatar_at" :style="{background:card.color}" eager/>
+        <span class="rd-by-name">
+          <b>{{card.user}}</b>
+          <small v-if="desktop&&Number.isInteger(followerCount)">{{followerCount}} 位关注者</small>
+          <small v-else-if="desktop&&pending" aria-hidden="true" class="rd-follower-wait">&nbsp;</small>
+        </span>
+        <ico n="ChevronRight"/>
       </button>
       <button v-if="(card.uploader_user_id||data?.uploader_user_id)&&!(user&&user.id===(card.uploader_user_id||data?.uploader_user_id))" class="rd-follow" :title="user?'关注作者':'本机关注'" :class="{chosen:following}" @click="$emit('follow',card.uploader_user_id||data?.uploader_user_id)">
         <ico :n="following?'Check':'Plus'"/>{{following?'已关注':'关注'}}
@@ -109,7 +115,6 @@ const SquareReader = {
   ],
   data: () => ({
     desktop: window.innerWidth > 820,
-    avatarFailed: false,
     view: "简介",
     expanded: false,
     zoom: false,
@@ -129,6 +134,8 @@ const SquareReader = {
     heatForm: {},
     sending: false,
     summaryOpen: false,
+    notesOpen: false,
+    coverLoaded: false,
     settingOpen: false,
     host: SquareAPI.host,
   }),
@@ -204,11 +211,6 @@ const SquareReader = {
     saved() {
       return this.prefs.saved.includes(this.card.id);
     },
-    authorAvatar() {
-      const id = this.card.uploader_user_id || this.data?.uploader_user_id;
-      const at = this.data?.uploader_avatar_at;
-      return id && at && !this.avatarFailed ? "/api/users/" + id + "/avatar?v=" + encodeURIComponent(at) : "";
-    },
     followerCount() {
       return this.card.currentFollowerCount ?? this.data?.uploader_follower_count;
     },
@@ -259,13 +261,20 @@ const SquareReader = {
       if (c.first_approved_at) return this.date(c.first_approved_at) + " 上架";
       return this.date(c.created_at) + " 创建";
     },
+    // 列表文案是备注摘录，不能当成尚未收到的作品简介。
     summary() {
-      return (
-        this.data?.description ||
-        this.card.releaseExcerpt ||
-        this.card.rawText ||
-        this.card.text
-      );
+      return this.data?.description || "";
+    },
+    authorNote() {
+      if (!this.data?.creator_notes || this.card._r18) return null;
+      const note = CardListCopy.authorNotes(this.data.creator_notes, this.data.name || this.card.name);
+      const comparable = text => text.replace(/\s+/g, "");
+      if (!note.text || comparable(note.text) === comparable(this.summary)) return null;
+      return note;
+    },
+    longNote() {
+      const text = this.authorNote?.text || "";
+      return text.length > 72 || text.split("\n").length > 2;
     },
   },
   watch: {
@@ -299,6 +308,7 @@ const SquareReader = {
     if (saved) {
       this.expanded = !!saved.expanded;
       this.summaryOpen = !!saved.summaryOpen;
+      this.notesOpen = !!saved.notesOpen;
       this.settingOpen = !!saved.settingOpen;
       this.view = saved.view || "简介";
     }
@@ -307,9 +317,17 @@ const SquareReader = {
       pausedReaders.delete(saved.token);
       Object.assign(this, paused.state);
     }
-    if (!this.data) {
-      this.pending = true;
-      this.delay = setTimeout(() => this.load(), 240);
+    // 点击后直接开始读，在同一次封面过渡期间并行加载。
+    if (!this.data) this.load();
+    const surface = this.$refs.poster;
+    if (surface) {
+      const source = window.SquareMotion?.cover?.(this.card.id);
+      // 复用用户刚点到的像素，不把临时授权地址带到下一张卡，也不再发一次缩略图请求。
+      if (source?.complete && source.naturalWidth && !source.hasAttribute("data-cover-error") && !this.card._r18) {
+        surface.width = source.naturalWidth;
+        surface.height = source.naturalHeight;
+        surface.getContext("2d")?.drawImage(source, 0, 0);
+      }
     }
     // 开场白一打开就显示；模板和评论滑近了再载入（离屏幕还有一屏多就开始）。
     this.used = { ...this.used, 开场白: true, [this.view]: true };
@@ -319,7 +337,6 @@ const SquareReader = {
     });
   },
   beforeUnmount() {
-    clearTimeout(this.delay);
     clearTimeout(this.jumpTimer);
     clearTimeout(this.doneTimer);
     this.detailRequest?.release();
@@ -410,6 +427,7 @@ const SquareReader = {
         view: this.view,
         expanded: this.expanded,
         summaryOpen: this.summaryOpen,
+        notesOpen: this.notesOpen,
         settingOpen: this.settingOpen,
         top: this.$refs.scroll.scrollTop,
       };
@@ -698,8 +716,8 @@ const SquareReader = {
       <div class="rd-hero">
         <div class="rd-visual" v-if="prefs.images">
           <button class="rd-art" ref="art" aria-label="放大封面" title="放大封面" @click="expandImage">
-            <img v-cover="$cover(card)" class="rd-wash" alt="">
-            <img v-cover="$cover(card)" class="rd-print" :alt="card.name" @load="tint">
+            <canvas v-if="!coverLoaded" ref="poster" aria-hidden="true" class="rd-poster"></canvas>
+            <img v-cover="$cover(card)" class="rd-print" :alt="card.name" @load="coverLoaded=true;tint($event)">
             <span class="rd-full"><ico n="Maximize2"/></span>
           </button>
           <span v-if="desktop&&(card.worldbook_entry_count||card.ui_template_variable_count)" class="rd-cover-facts">
@@ -751,10 +769,26 @@ const SquareReader = {
           <button v-if="data.pending_revision.status==='rejected'" @click="$emit('studio','card',card.id,'edit')">去修改</button>
         </p>
         <section class="rd-sec rd-intro" data-sec="简介" aria-label="简介">
-          <square-frame v-if="introBlocks" :intro="introBlocks" @escape="$emit('dismiss')"></square-frame>
-          <template v-else>
-            <div class="rd-prose rd-summary" :class="{clamped:longSummary&&!summaryOpen}" v-html="summaryHtml"></div>
-            <button v-if="longSummary" class="rd-unfold" @click="summaryOpen=!summaryOpen" :aria-expanded="summaryOpen">{{summaryOpen?'收起简介':'展开全部简介'}}<ico :n="summaryOpen?'ChevronUp':'ChevronDown'"/></button>
+          <div v-if="!data && !failed" class="rd-wait" role="status" aria-label="正在读取作品介绍"><i></i><i></i><i></i></div>
+          <template v-if="data">
+            <div v-if="authorNote" class="rd-letter">
+              <div class="rd-letter-title">
+                <ico n="PenLine"/>作者备注
+                <button v-if="longNote" :aria-expanded="notesOpen" @click="notesOpen=!notesOpen">
+                  {{notesOpen?'收起':'展开全部'}}<ico :n="notesOpen?'ChevronUp':'ChevronDown'"/>
+                </button>
+              </div>
+              <p v-if="notesOpen || !longNote">{{authorNote.text}}</p>
+              <p v-else class="rd-note-short"><strong v-if="authorNote.update">{{authorNote.update.version || '更新'}}</strong>{{authorNote.update?.text || authorNote.text}}</p>
+            </div>
+            <div v-if="summary" class="rd-description">
+              <square-frame v-if="introBlocks" :intro="introBlocks" @escape="$emit('dismiss')"></square-frame>
+              <template v-else>
+                <div class="rd-prose rd-summary" :class="{clamped:longSummary&&!summaryOpen}" v-html="summaryHtml"></div>
+                <button v-if="longSummary" class="rd-unfold" @click="summaryOpen=!summaryOpen" :aria-expanded="summaryOpen">{{summaryOpen?'收起简介':'展开全部简介'}}<ico :n="summaryOpen?'ChevronUp':'ChevronDown'"/></button>
+              </template>
+            </div>
+            <p v-else-if="!authorNote" class="rd-status">暂无作品简介</p>
           </template>
         </section>
         <section v-if="hasOpening" class="rd-sec rd-open-sec" data-sec="开场白" aria-label="开场白">
@@ -798,10 +832,10 @@ const SquareReader = {
         <section v-if="similar.length" class="rd-sec rd-more rd-similar">
           <h3>相似推荐</h3>
           <div :class="{solo:similar.length===1}">
-            <button v-for="x in similar" :key="x.card.id" :data-id="x.card.id" @click="$emit('more',x.card,similar.map(s=>s.card),'相似推荐')" :title="x.card.name">
-              <img v-if="prefs.images" v-cover="$cover(x.card,240)" loading="lazy" decoding="async" alt="">
-              <span><b>{{x.card.name}}</b><small><span v-if="x.card.featured" class="wx-featured">精选</span>{{x.why.join(' · ')}}</small></span>
-            </button>
+            <square-work v-for="x in similar" :key="x.card.id" :card="x.card" :reason="x.why"
+              :images="prefs.images" :summary="prefs.summary" :thumb="240" :layout="similar.length===1?'row':'poster'"
+              @author="$emit('author',$event)" @tag="$emit('tag',$event)" @channel="$emit('channel',$event)"
+              @detail="$emit('more',x.card,similar.map(s=>s.card),'相似推荐')"></square-work>
           </div>
         </section>
       </div>

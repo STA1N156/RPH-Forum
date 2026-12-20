@@ -322,8 +322,12 @@ const noticeMixin = (() => {
         if (this.panel?.open) this.panel.close();
         await this.$nextTick();
         await this.readGroup(c, [c], "消息");
-        if (comments) setTimeout(() => {
-          if (this.detailOpen && this.item?.id === id) this.$refs.reader?.select?.("评论");
+        if (!comments) return;
+        const reader = this.$refs.reader;
+        // 只定位这一次打开的卡。用户已接手滚动时，不再拉回评论。
+        setTimeout(() => {
+          if (this.detailOpen && this.item?.id === id && reader === this.$refs.reader && !reader?.detached)
+            reader?.select?.("评论");
         }, 420);
       },
       // 公告每分钟看一次，消息每分钟刷一次未读数。页面在后台时不查。

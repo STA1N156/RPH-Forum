@@ -30,6 +30,7 @@ const remoteMixin = (() => {
   const blankFeed = () => ({
     key: "",
     items: [],
+    updates: new Map(),
     total: 0,
     dropped: 0,
     offset: 0,
@@ -182,6 +183,7 @@ const remoteMixin = (() => {
         v.feed ||
         (q || tags.length || v.writer || unreviewed ? "newest" : "random");
     p.set("sort", sort);
+    if (sort === "releases") p.set("excerpt", "expanded");
     if (sort === "random") {
       p.set("seed", String(env.seed));
       for (const [k, value] of Object.entries(env.snapshot || {}))
@@ -349,13 +351,6 @@ const remoteMixin = (() => {
       writerLoadFailed() {
         return this.writerError || (this.ownPage && this.myWorksError);
       },
-      // 作者主页的头像：上传过就用图，否则用名字的第一个字。
-      writerAvatar() {
-        const info = this.writerInfo;
-        return info?.avatar_updated_at && info.id === this.writer?.id
-          ? "/api/users/" + info.id + "/avatar?v=" + encodeURIComponent(info.avatar_updated_at)
-          : "";
-      },
       // 打赏记录：自己的主页看全部最近 50 次（含金额），别人的主页看公开的最近 30 次。
       writerTips() {
         if (this.ownPage && this.ownTips) return this.ownTips;
@@ -453,6 +448,15 @@ const remoteMixin = (() => {
             if (!fresh.some((x) => x.id === raw.id)) fresh.push(raw);
             continue;
           }
+          // 作品可能已从其他列表进入卡池。null 表示作者已删头像，旧响应没带字段时保留现值。
+          if (raw.uploader_avatar_at !== undefined) c.uploader_avatar_at = raw.uploader_avatar_at;
+          // 旧收藏或分享链接可能只带标签。保留卡对象和阅读位置，补上缺失的摘要。
+          if (raw.list_copy?.excerpt && !c.list_copy?.excerpt) {
+            const [row] = prepareCatalog([raw]);
+            copyShortSummary(c, row);
+            c.labels = row.labels;
+            c.hints = row.hints;
+          }
           // 首页面板或旧列表可能持有旧收藏数。名次和显示数要取自同一份榜单。
           if (fromRanking && Number.isInteger(raw.favorite_count)) c.favorite_count = raw.favorite_count;
           // 同一张卡可能先从首页或收藏加入，后续列表带回的精选状态也要生效。
@@ -492,16 +496,24 @@ const remoteMixin = (() => {
           const old = known.get(c.id);
           if (!old) {
             if (!this.r18ok) SquareR18.lock(c);
+            if (c.feedRanks?.releases && !("releaseUpdate" in c)) mergeShelfCopy(c, c, "releases");
             fresh.push(c);
             continue;
           }
           if (old.feedRanks && c.feedRanks) {
-            Object.assign(old.feedRanks, c.feedRanks);
+            for (const key of Object.keys(c.feedRanks)) mergeShelfCopy(old, c, key, this.r18ok);
+            // 同一作品的更新说明也可能变动，即使返回首页时排位没有变。
+            old.feedRanks = { ...old.feedRanks, ...c.feedRanks };
             if (c.feedRanks.newest) old.first_approved_at = c.first_approved_at;
             continue;
           }
           SquareR18.unlock(old);
           const rankedCount = this.pagedRanking && this.remote.items.includes(old) ? old.favorite_count : null;
+          // 已从探索或其他分区拿到短简介时，保留它，避免用更新栏的长摘要替换。
+          if (c.feedRanks?.releases) {
+            mergeShelfCopy(old, c, "releases");
+            if (!c.sample && !old.list_copy?.update) copyShortSummary(c, old);
+          }
           Object.assign(old, c);
           if (Number.isInteger(rankedCount)) old.favorite_count = rankedCount;
           if (!this.r18ok) SquareR18.lock(old);
@@ -606,6 +618,12 @@ const remoteMixin = (() => {
               r.total = page.total;
               r.offset += page.items.length;
               const seen = new Set(r.items.map((c) => c.id));
+              // 更新文案只属于本次分页结果，不能替换其它列表共用的短简介。
+              if (spec.sort === "releases") {
+                for (const row of page.items) {
+                  if (row.list_copy?.update) r.updates.set(row.id, row.list_copy.update);
+                }
+              }
               const adopted = this.adopt(page.items, this.pagedRanking);
               const kept = adopted.filter((c) => this.remoteSpec.keep(c) && !seen.has(c.id));
               r.dropped += adopted.length - kept.length;

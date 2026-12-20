@@ -16,6 +16,7 @@
     <script defer fetchpriority="high" src="/square-discovery.js?v=8"></script>
     <script defer fetchpriority="high" data-preload-newest src="/square-hub.js?v=20261219.1"></script>
     <script defer src="/lucide-plaza.js"></script>
+    <script defer src="/card-list-copy.js"></script>
     <script defer src="/square-catalog.js?v=7"></script>
     <script defer src="/square-reading.js?v=8"></script>
     <script defer src="/square-sections.js?v=11"></script>
@@ -93,8 +94,10 @@
               </button>
             </section>
           </nav>
-          <button class="wx-account" @click="open('我的空间')" :aria-label="user?user.username+' · 我的空间':admin?'管理员 · 我的空间':'登录与工作台'" :title="mini&&width>820?null:user?.username||(admin?'管理员':'登录与工作台')">
-              <i><b v-if="user" aria-hidden="true">{{Array.from(user.username||'我')[0]}}</b><ico v-else :n="admin?'ShieldCheck':'UserRound'"></ico></i><span>{{user?.username||(admin?'管理员':'登录 / 注册')}}<small>{{user?(roleName?roleName+' · 我的空间':'我的空间'):admin?'审核与管理':'访问工作台'}}</small></span>
+          <button class="wx-account" @click="open('我的空间')" ref="guestAccount" :aria-label="user?user.username+' · 我的空间':admin?'管理员 · 我的空间':'登录与工作台'" :title="mini&&width>820?null:user?.username||(admin?'管理员':'登录与工作台')">
+              <square-avatar v-if="user" :uid="user.id" :at="user.avatar_updated_at" :name="user.username" eager></square-avatar>
+              <i v-else><ico :n="admin?'ShieldCheck':'UserRound'"></ico></i>
+              <span>{{user?.username||(admin?'管理员':'登录 / 注册')}}<small>{{user?(roleName?roleName+' · 我的空间':'我的空间'):admin?'审核与管理':'访问工作台'}}</small></span>
               <ico n="ChevronRight"></ico>
           </button>
           <footer>
@@ -311,44 +314,17 @@
                   <p v-if="pendingShelves.includes(k)" class="wx-rec-note" role="status">正在加载…</p>
                   <p v-else-if="failedShelves.includes(k)&&!ordered[k].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf(k)" :disabled="retryingShelves.has(k)">{{retryingShelves.has(k)?'正在重试…':'重试'}}</button></p>
                   <p v-else-if="!ordered[k].length" class="wx-rec-note">当前分区暂无作品</p>
-                  <div v-if="k==='newest'" class="arrival-grid" :style="{'--slots':newCount}">
-                    <div v-for="(c,i) in highlights[k]" :key="c.id" class="arrival" :data-id="c.id">
-                      <button class="front-link" @click="readGroup(c,highlights[k],k)" :title="c.name">
-                        <span v-if="c.featured" class="wx-featured" :class="{'on-cover':p.images}">精选</span>
-                        <span v-if="p.images" class="tile-art"><img decoding="async" :loading="width<=700&&i>=3?'lazy':'eager'" :fetchpriority="width<=700&&i>=3?'low':'high'" v-cover="$cover(c,width<=700?352:480)" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
-                        <b>{{c.name}}</b>
-                      </button>
-                      <div class="line-meta">
-                        <button @click="author(c)">{{c.user}}</button>
-                        <time :datetime="c.first_approved_at||c.created_at">{{shelfDate(c,k)}}</time>
-                      </div>
-                      <square-stats :card="c"></square-stats>
-                    </div>
+                  <div v-if="k==='newest'" class="arrival-grid">
+                    <square-work v-for="(c,i) in highlights[k]" :key="c.id" :card="c" :images="p.images" :summary="p.summary"
+                      class="arrival" :thumb="width<=700?352:480" :eager="width>700||i<3" :date="shelfDate(c,k)"
+                      @detail="readGroup(c,highlights[k],k)" @author="author" @channel="channel" @tag="pick"></square-work>
                     <button class="arrival-more mobile" @click="browse(k)"><ico n="ArrowRight"></ico>查看全部</button>
                   </div>
                   <div v-else class="release-grid">
-                    <div v-for="c in highlights[k]" :key="c.id" class="release" :data-id="c.id">
-                      <button class="release-open" :title="c.name" @click="readGroup(c,highlights[k],k)">
-                        <img v-if="p.images" loading="lazy" decoding="async" v-cover="$cover(c,240)" alt="" />
-                        <span class="row-text">
-                          <b><span v-if="c.featured" class="wx-featured">精选</span>{{c.name}}</b>
-                          <span v-if="p.summary" class="row-preview">{{c.text}}</span>
-                          <span class="line-meta">
-                            <span>{{c.user}}</span>
-                            <time :datetime="c.latest_rank_at">{{shelfDate(c,k)}} 更新</time>
-                          </span>
-                          <square-stats :card="c"></square-stats>
-                        </span>
-                      </button>
-                      <button
-                        class="mark"
-                        @click="save(c)"
-                        :class="{saved:savedIds.includes(c.id)}"
-                        :aria-label="savedIds.includes(c.id)?'取消收藏':'收藏'"
-                      >
-                        <ico n="Bookmark"></ico>
-                      </button>
-                    </div>
+                    <square-work v-for="c in highlights[k]" :key="c.id" :card="c" :images="p.images" :summary="p.summary"
+                      class="release" layout="row" :thumb="240" :date="shelfDate(c,k)" release
+                      :saved="savedIds.includes(c.id)" @save="save"
+                      @detail="readGroup(c,highlights[k],k)" @author="author" @channel="channel" @tag="pick"></square-work>
                   </div>
                 </section>
                 <section class="rail" id="popular" aria-label="热门榜单">
@@ -415,19 +391,10 @@
                   </div>
                   <p v-if="recHome.error&&!recHome.items.length" class="wx-rec-note">{{recHome.error}}<button @click="loadRecHome">重试</button></p>
                   <p v-else-if="!recHome.items.length" class="wx-rec-note">{{recHome.busy?'正在按推荐规则挑选…':'当前分区暂无可推荐的作品'}}</p>
-                  <div v-else class="arrival-grid wx-rec-grid" :class="{busy:recHome.busy}" style="--slots:6">
-                    <div v-for="c in recHome.items" :key="c.id" v-rec="c" class="arrival" :data-id="c.id">
-                      <button class="front-link" @click="readGroup(c,recHome.items,'随机推荐')" :title="c.name">
-                        <span v-if="c.featured" class="wx-featured" :class="{'on-cover':p.images}">精选</span>
-                        <span v-if="p.images" class="tile-art"><img decoding="async" v-cover="$cover(c,width<=700?352:480)" alt="" loading="lazy" /><small v-if="c.recommendation_reason" class="wx-reason">{{c.recommendation_reason}}</small></span>
-                        <b>{{c.name}}</b>
-                      </button>
-                      <div class="line-meta">
-                        <button @click="author(c)">{{c.user}}</button>
-                        <span v-if="!p.images&&c.recommendation_reason" class="wx-reason-text">{{c.recommendation_reason}}</span>
-                      </div>
-                      <square-stats :card="c"></square-stats>
-                    </div>
+                  <div v-else class="arrival-grid wx-rec-grid" :class="{busy:recHome.busy}">
+                    <square-work v-for="c in recHome.items" :key="c.id" :card="c" :images="p.images" :summary="p.summary"
+                      class="arrival" v-rec="c" :thumb="width<=700?352:480" :reason="c.recommendation_reason"
+                      @detail="readGroup(c,recHome.items,'随机推荐')" @author="author" @channel="channel" @tag="pick"></square-work>
                     <button class="arrival-more mobile" @click="browse('')"><ico n="ArrowRight"></ico>查看全部</button>
                   </div>
                   <button class="wx-rec-rules" @click="openRules"><ico n="BookOpenCheck"></ico>每 12 张怎么选：推荐规则</button>
@@ -452,20 +419,9 @@
                   <p v-else-if="failedShelves.includes('featured')&&!ordered['featured'].length" class="wx-rec-note wx-shelf-fail">这一栏暂时没取到<button @click="retryShelf('featured')" :disabled="retryingShelves.has('featured')">{{retryingShelves.has('featured')?'正在重试…':'重试'}}</button></p>
                   <p v-else-if="!ordered.featured.length" class="wx-rec-note">当前分区暂无精选作品</p>
                   <div class="picks">
-                    <button
-                      v-for="c in highlights.featured"
-                      :key="c.id"
-                      class="front-link"
-                      @click="readGroup(c,highlights.featured,'featured')"
-                      :title="c.name"
-                      :data-id="c.id"
-                    >
-                      <span v-if="c.featured" class="wx-featured" :class="{'on-cover':p.images}">精选</span>
-                      <span class="tile-art" v-if="p.images"><img decoding="async" v-cover="$cover(c,width<=700?352:480)" loading="lazy" alt="" /><span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span></span>
-                      <b>{{c.name}}</b>
-                      <small>{{c.user}}</small>
-                      <square-stats :card="c"></square-stats>
-                    </button>
+                    <square-work v-for="c in highlights.featured" :key="c.id" :card="c" :images="p.images" :summary="p.summary"
+                      class="pick" :thumb="width<=700?352:480"
+                      @detail="readGroup(c,highlights.featured,'featured')" @author="author" @channel="channel" @tag="pick"></square-work>
                   </div>
                 </section>
                 <div class="end-home">
@@ -476,7 +432,7 @@
                 </div>
               </template>
             </div>
-            <square-draw v-else-if="tab==='抽卡'" :cards="partitionCards" :partition-scope="partitionScope" :images="p.images" :fetch-draw="drawFetch" :load-pool="drawPool" :viewer="user?.id" :site-tags="popularTags" @read="readGroup"></square-draw>
+            <square-draw v-else-if="tab==='抽卡'" :cards="partitionCards" :partition-scope="partitionScope" :images="p.images" :fetch-draw="drawFetch" :load-pool="drawPool" :viewer="user?.id" :site-tags="popularTags" :summary="p.summary" @channel="channel" @tag="pick" @author="author" @read="readGroup"></square-draw>
             <section class="ev" v-else-if="tab==='赛事'" aria-label="赛事">
               <div class="ev-hero" @mouseenter="heroHold=true" @mouseleave="heroHold=false">
                 <div v-for="(e,i) in events" :key="e.id" class="ev-slide" :class="{now:i===evSlide}" :aria-hidden="i!==evSlide">
@@ -569,7 +525,8 @@
             <template v-else>
               <section v-if="writer" class="wx-author" aria-label="个人主页">
                 <div class="wx-author-main">
-                  <span class="wx-author-avatar" :style="{background:results[0]?.color||'#596d8a'}"><img v-if="writerAvatar" :src="writerAvatar" alt="" /><template v-else>{{Array.from(writer.user)[0]}}</template></span>
+                  <square-avatar class="wx-author-avatar" :uid="writer.id" :at="writerInfo?.id===writer.id?writerInfo.avatar_updated_at:undefined"
+                    :name="writer.user" :style="{background:results[0]?.color||'#596d8a'}" eager></square-avatar>
                   <div class="wx-author-copy">
                     <h1>{{writer.user}}
                       <span v-if="writerInfo?.featured_count>0&&writerInfo.id===writer.id" class="wx-featured">精选作者</span>
@@ -677,7 +634,9 @@
                   </button>
                 </div>
               </div>
-              <button class="mobile wx-person" v-if="mine[tab]" @click="open('我的空间')"><ico n="UserRound"></ico>{{user?.username||'登录 / 注册'}}<span>工作台与投稿</span><ico n="ChevronRight"></ico></button>
+              <button class="mobile wx-person" v-if="mine[tab]" @click="open('我的空间')">
+                <square-avatar v-if="user" :uid="user.id" :at="user.avatar_updated_at" :name="user.username" eager></square-avatar>
+                <ico v-else n="UserRound"></ico>{{user?.username||'登录 / 注册'}}<span>工作台与投稿</span><ico n="ChevronRight"></ico></button>
               <div class="mine-tabs mobile" v-if="mine[tab]" role="group" aria-label="我的空间">
                 <button
                   v-for="(icon,name) in mine"
@@ -736,48 +695,16 @@
                 <button v-else-if="chips.length" @click="clear()">清除筛选</button>
                 <button v-else @click="route('探索',{})">浏览全部作品</button>
               </div>
-              <div v-else class="shelf" :class="{water:p.mode==='瀑布',list:p.mode==='列表',plain:!p.images,brief:!p.summary}">
+              <div v-else class="shelf" :class="{water:workLayout==='water',list:workLayout==='row'}">
                 <div v-for="(col,index) in columns" :key="index" class="column">
-                  <article v-for="c in col" :key="c.id" :data-id="c.id" v-rec="c">
-                    <div class="picture" v-if="p.images">
-                      <button class="cover" @click="detail(c)" :aria-label="c.name" :aria-description="c.featured?'精选':null">
-                        <img
-                          :loading="readingIndices.get(c.id)<5?'eager':'lazy'"
-                          :style="{aspectRatio:p.mode==='瀑布'?c.ratio:null}"
-                          decoding="async" v-cover="$cover(c,p.mode==='列表'?240:width<=700&&p.phone>=2?352:480)"
-                          alt=""
-                        />
-                        <span v-if="c.featured" class="wx-featured on-cover">精选</span>
-                        <span v-if="c.worldbook_entry_count||c.ui_template_variable_count" class="wx-scale" aria-hidden="true"><b v-if="c.worldbook_entry_count">{{fmt(c.worldbook_entry_count)}}<small>世界书</small></b><b v-if="c.ui_template_variable_count">{{c.ui_template_variable_count}}<small>变量</small></b></span>
-                        <span class="peek">{{c.text}}</span>
-                      </button>
-                    </div>
-                    <button
-                      class="save"
-                      @click="save(c)"
-                      :class="{saved:savedIds.includes(c.id)}"
-                      :aria-label="savedIds.includes(c.id)?'取消收藏':'收藏'"
-                      :title="savedIds.includes(c.id)?'取消收藏':'加入收藏'"
-                    >
-                      <ico n="Bookmark"></ico>
-                    </button>
-                    <div class="copy">
-                      <button class="name" @click="detail(c)" :title="c.name"><span v-if="!p.images&&c.featured" class="wx-featured">精选</span><small v-if="c.has_update" class="wx-fresh">有更新</small>{{c.name}}</button>
-                      <div class="by">
-                        <button @click="author(c)">
-                          <i :style="{background:c.color}">{{Array.from(c.user)[0]}}</i>
-                          <span>{{c.user}}</span>
-                        </button>
-                        <small v-if="remoteSpec?.sort==='random'&&c.recommendation_reason" class="wx-reason-text">{{c.recommendation_reason}}</small>
-                        <small v-else>{{feed?shelfDate(c,feed):c.date}}</small>
-                      </div>
-                      <button class="excerpt" v-if="p.summary||!p.images" @click="detail(c)">{{c.text}}</button>
-                      <div class="labels">
-                        <button v-for="tag in c.labels.slice(0,3)" @click="tag===c.g ? channel(tag) : pick(tag)">{{tag}}</button>
-                      </div>
-                      <square-stats :card="c"></square-stats>
-                    </div>
-                  </article>
+                  <square-work v-for="c in col" :key="c.id" :card="c" :images="p.images" :summary="p.summary"
+                    v-rec="c" :layout="workLayout"
+                    :thumb="workLayout==='row'?240:width<=700&&p.phone>=2?352:480" :eager="readingIndices.get(c.id)<5"
+                    :date="shelfDate(c,shelfSort)" :release="shelfSort==='releases'"
+                    :change="remoteSpec?.sort==='releases' ? remote.updates.get(c.id)||null : undefined"
+                    :reason="shelfSort==='random'?c.recommendation_reason:''"
+                    :saved="savedIds.includes(c.id)" @save="save"
+                    @detail="detail(c)" @author="author" @channel="channel" @tag="pick"></square-work>
                 </div>
               </div>
               </template>
@@ -811,6 +738,8 @@
             {{name}}
           </button>
         </div>
+        <square-login-hint v-if="offerGuestLogin" :anchor="$refs.guestAccount"
+          @dismiss="dismissGuestLogin" @login="dismissGuestLogin();studio('login')"></square-login-hint>
         <dialog
           ref="panel"
           :data-card-id="detailOpen ? item?.id : null"
@@ -858,7 +787,9 @@
               </button>
             </div>
             <div v-if="modal==='我的空间'" class="hub-panel">
-                <div class="hub-identity"><ico n="UserRound"></ico>
+                <div class="hub-identity">
+                  <square-avatar v-if="user" :uid="user.id" :at="user.avatar_updated_at" :name="user.username" eager></square-avatar>
+                  <ico v-else n="UserRound"></ico>
                   <div><b>{{user?.username||(admin?'管理账号':'访客')}}<i v-if="roleName" class="wx-role" :class="role">{{roleName}}</i></b><small>{{user?'下载次数 '+user.download_credits:admin?'已进入管理员模式':'登录后可同步收藏和关注'}}</small></div>
                   <button class="primary" @click="studio(user?'settings':'login')">{{user?'设置':'登录'}}</button>
                   <button v-if="!user" @click="studio('register')">注册</button>

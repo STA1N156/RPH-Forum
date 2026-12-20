@@ -211,23 +211,16 @@
   background: #fff2d4;
   color: #744808;
 }
-#app .arrival,
-#app .picks .front-link {
-  position: relative;
-}
 #app .wx-featured.on-cover {
   position: absolute;
   top: 8px;
   left: 8px;
   z-index: 2;
 }
-#app :is(small, .row-text b, .name) > .wx-featured {
+#app :is(small, .wx-work-name) > .wx-featured {
   margin-right: 6px;
   vertical-align: 1px;
   padding: 1px 5px;
-}
-#app .front-link > .wx-featured:not(.on-cover) {
-  margin-bottom: 5px;
 }
 #app :is(.wx-author-copy h1, .rd-keywords) .wx-featured {
   font-size: 12px;
@@ -236,23 +229,6 @@
 }
 
 /* ---------- 首页随机推荐 ---------- */
-#app .wx-rec .tile-art {
-  position: relative;
-}
-#app .wx-reason {
-  position: absolute;
-  left: 8px;
-  bottom: 8px;
-  padding: 2px 7px;
-  border-radius: 7px;
-  background: #121214d9;
-  color: #f2f1ee;
-  font-size: 11.5px;
-  line-height: 1.6;
-}
-#app .wx-reason-text {
-  color: var(--ac);
-}
 #app .wx-rec-grid.busy {
   opacity: 0.55;
   transition: opacity 0.2s;
@@ -284,13 +260,6 @@
 #app .wx-rec-rules:hover {
   color: var(--ac);
 }
-/* 12 张：电脑上两行六张，平板三行四张，手机横向滑动（沿用最新上架的样式）。 */
-@media (min-width: 621px) and (max-width: 900px) {
-  #app .wx-rec-grid {
-    --slots: 4 !important;
-  }
-}
-
 /* ---------- 探索页：加载状态、作者页、无收益区 ---------- */
 #app .wx-remote-note {
   display: flex;
@@ -685,11 +654,6 @@
   font-size: clamp(26px, 3vw, 34px);
   font-weight: 700;
   flex: none;
-}
-#app .wx-author-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 #app .wx-author-copy h1 {
   display: flex;

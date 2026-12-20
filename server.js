@@ -24,7 +24,7 @@ const { PNG_SIGNATURE, buildCardPng } = require('./card-png');
 const { buildIsolatedCardDetailPreviewJson, PreviewBusyError, previewDiagnostics } = require('./isolated-card-preview');
 const { CARD_DETAIL_PREVIEW_VERSION, parseCardDetailPreview,
     clonePlainObject, parseStoredCardData, stripTemplateCodeFence } = require('./card-detail-preview');
-const { read: readListCopy, readNotes: readListNotes } = require('./public/card-list-copy');
+const { read: readListCopy } = require('./public/card-list-copy');
 const { readCardPng } = require('./public/card-file');
 const { SqliteReadPool } = require('./sqlite-read-pool');
 const { computeCardDiscovery, guessGenre, catalogGenreSql } = require('./discovery-classifier');
@@ -2682,6 +2682,7 @@ app.put('/api/user/avatar', authenticateUser, (req, res) => {
             db.prepare('INSERT OR REPLACE INTO user_avatars (user_id, mime_type, data) VALUES (?, ?, ?)').run(req.user.id, avatar.mimeType, avatar.data);
             db.prepare('UPDATE users SET avatar_updated_at = ? WHERE id = ?').run(now, req.user.id);
         })();
+        clearCardListCache('avatar-updated', false);
         res.json({ success: true, avatar_updated_at: now });
     } catch (err) {
         console.error('Update avatar error:', err);
@@ -2695,6 +2696,7 @@ app.delete('/api/user/avatar', authenticateUser, (req, res) => {
             db.prepare('DELETE FROM user_avatars WHERE user_id = ?').run(req.user.id);
             db.prepare('UPDATE users SET avatar_updated_at = NULL WHERE id = ?').run(req.user.id);
         })();
+        clearCardListCache('avatar-removed', false);
         res.json({ success: true, avatar_updated_at: null });
     } catch (err) {
         console.error('Remove avatar error:', err);
@@ -3728,7 +3730,10 @@ app.get('/api/user/favorites', authenticateUser, (req, res) => {
     const total = db.prepare('SELECT COUNT(*) AS n FROM card_favorites WHERE user_id = ?').get(req.user.id).n;
     const page = Math.min(requested, Math.max(1, Math.ceil(total / pageSize)));
     const rows = db.prepare(`SELECT f.card_id AS id, cc.name, cc.updated_at, cc.uploader_user_id, u.username AS uploader_username,
-        cc.creator_notes, cc.audience, cc.is_featured, cc.worldbook_entry_count, cc.has_ui_templates, cc.ui_template_count, cc.ui_template_variable_count,
+        u.avatar_updated_at AS uploader_avatar_at,
+        cc.creator_notes, cc.description, cc.audience, cc.is_featured, cc.worldbook_entry_count, cc.has_ui_templates, cc.ui_template_count, cc.ui_template_variable_count,
+        cc.views_count, cc.downloads_count, ${cardCommentCountExpr('cc')} AS comment_count,
+        ${cardCommentHeatCountExpr('cc')} AS comment_heat_count,
         ${favoriteCountSql} AS favorite_count,
         ${catalogGenreSql} AS discovery_genre,
         strftime('%Y-%m-%dT%H:%M:%SZ', f.created_at) AS saved_at,
@@ -3740,7 +3745,12 @@ app.get('/api/user/favorites', authenticateUser, (req, res) => {
         LEFT JOIN users u ON u.id = cc.uploader_user_id
         WHERE f.user_id = ? ORDER BY f.created_at DESC, f.card_id LIMIT ? OFFSET ?`)
         .all(req.user.id, pageSize, (page - 1) * pageSize);
-    const items = rows.map(({ creator_notes, ...card }) => ({ ...card, tags: readListNotes(creator_notes).tags }));
+    const items = rows.map(row => {
+        const { creator_notes, description, downloads_count, views_count, comment_heat_count, comment_count, ...card } = row;
+        if (card.name == null) return { ...card, tags: [] };
+        const list_copy = readListCopy(row, { author: true });
+        return { ...card, tags: list_copy.tags, list_copy, comment_count, heat_score: computeCardHeatFromRow(row) };
+    });
     res.set('Cache-Control', 'private, no-store').json({ items, page, total, pageSize });
 });
 
@@ -4364,10 +4374,12 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
             if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, listCards);
             return sendReviewCount(res, totalRow);
         }
+        // 只在取卡面时关联作者，不给计数和抽卡 ID 池增加工作，也不在列表里读取头像文件。
+        if (!idsOnly) joinClause += ' LEFT JOIN users uploader ON uploader.id = cc.uploader_user_id';
         const selectColumns = idsOnly
             ? 'cc.id'
             : `cc.id, cc.name, cc.description, cc.creator_notes, ${catalogGenreSql} AS discovery_genre,
-                    cc.downloads_count, cc.uploader_user_id, (SELECT username FROM users WHERE id = cc.uploader_user_id) AS uploader_username,
+                    cc.downloads_count, cc.uploader_user_id, uploader.username AS uploader_username, uploader.avatar_updated_at AS uploader_avatar_at,
                     cc.created_at, cc.latest_rank_at, cc.updated_at, cc.views_count, cc.is_featured, cc.review_status, cc.audience,
                     cc.reviewed_at, cc.rejection_reason, cc.uploader_ip_address,
                     ${mineOnly ? CARD_VISIBILITY_FIELDS + ',' : ''}
@@ -4414,7 +4426,7 @@ app.get('/api/cards', optionalUserAuth, async function listCards(req, res) {
             if (listView) {
                 // Search and rating use the original tag grammar; display copy skips markup and credits.
                 card.tags = extractCardTags(card.creator_notes);
-                card.list_copy = readListCopy(card, { expanded: expandedExcerpt });
+                card.list_copy = readListCopy(card, { expanded: expandedExcerpt, author: true });
                 card.is_r18 = Boolean(card.is_r18);
                 delete card.description;
                 delete card.creator_notes;
@@ -5889,6 +5901,10 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, async (req, res)
             }
         }
         card.is_r18 = Boolean(access.is_r18);
+        // 分享链接直接进详情时也会把卡加入浏览列表。卡面始终取公开文案，避免混入下方的待审稿。
+        if (!access.restricted && isPublicCardStatus(card.review_status)) {
+            card.list_copy = readListCopy(card, { author: true });
+        }
         // 审核员和作者看到的是待审新版（审核台脚本也是在这里认卡），玩家看到的仍是公开的旧版。
         const revision = visibleRevision(req, card);
         if (canSeeRevision(req, card.uploader_user_id)) card.card_version = cardVersion(card, revision);

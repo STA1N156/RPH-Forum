@@ -7,9 +7,9 @@ const vm = require("node:vm");
 const read = (file) => readFileSync(join(__dirname, "../public", file), "utf8");
 const index = read("index.html");
 const Vue = vm.runInNewContext(read("vue.global.js") + "\nVue");
-const [prepare, adopt, draw, reader] = vm.runInNewContext(
-  ["square-catalog.js", "square-remote.js", "square-draw.js", "square-reader.js"].map(read).join("\n")
-    + "\n[prepareCatalog, remoteMixin.methods.adopt, SquareDraw.template, SquareReader]",
+const [prepare, adopt, reader] = vm.runInNewContext(
+  ["square-catalog.js", "square-remote.js", "square-reader.js"].map(read).join("\n")
+    + "\n[prepareCatalog, remoteMixin.methods.adopt, SquareReader]",
 );
 const card = { id: "work", name: "月影", is_featured: 1, review_status: "approved" };
 
@@ -46,16 +46,17 @@ test("精选由服务端标记决定，普通标签和榜单位置不算，无�
 });
 
 test("作品有图和无图都只显示一次精选，抽一张和多张共用同一标记", () => {
-  const shelf = badges(index, '<article v-for="c in col"', '</article>');
-  const results = badges(draw, '<section class="wx-draw-results"', '</section>');
+  assert.match(index, /<square-work v-for="c in col"/);
+  const { single, results } = require("./work-card-render.cjs");
+  const featured = nodes => nodes.filter(n => n.props?.class?.split(" ").includes("wx-featured")).map(n => n.text);
   const [work, plain] = prepare([card, { ...card, id: "plain", is_featured: 0 }]);
   for (const images of [true, false]) {
-    const ctx = { p: { images }, width: 1364, $cover: c => c.cover, readingIndices: new Map(), savedIds: [], fmt: String, remoteSpec: null, feed: "" };
-    const drawState = { $cover: ctx.$cover, clearRecord() {}, images, draws: 1, currentResult: true, cheer: "", empty: false, drawing: false };
-    assert.deepEqual(shelf({ ...ctx, col: [work] }), ["精选"]);
-    assert.deepEqual(shelf({ ...ctx, col: [plain] }), []);
-    assert.deepEqual(results({ ...drawState, result: [work] }), ["精选"]);
-    assert.deepEqual(results({ ...drawState, result: [plain, work] }), ["精选"]);
+    const ctx = { images, summary:true, $cover:c=>c.cover };
+    const drawState = { ...ctx, clearRecord() {}, draws:1, currentResult:true, cheer:"", empty:false, drawing:false };
+    assert.deepEqual(featured(single({ images, card:work })), ["精选"]);
+    assert.deepEqual(featured(single({ images, card:plain })), []);
+    assert.deepEqual(featured(results({ ...drawState, result:[work] })), ["精选"]);
+    assert.deepEqual(featured(results({ ...drawState, result:[plain, work] })), ["精选"]);
   }
 });
 

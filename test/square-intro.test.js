@@ -12,7 +12,7 @@ const ctx = vm.createContext({
   getComputedStyle: node => node.style,
 });
 ctx.window = ctx;
-for (const file of ["square-frame.js", "square-reader.js"]) {
+for (const file of ["card-list-copy.js", "square-frame.js", "square-reader.js"]) {
   vm.runInContext(readFileSync(join(__dirname, "../public", file), "utf8"), ctx, { filename: file });
 }
 const reader = vm.runInContext("SquareReader", ctx);
@@ -71,4 +71,23 @@ test("horizontal controls and scrollers retain swipes and arrow keys, plain swip
   assert.deepEqual(moved, []);
   swipe({});
   assert.deepEqual(moved, [1]);
+});
+
+test("the loading reader never renders list copy as a temporary work description", () => {
+  const page = createReader();
+  page.card.text = page.card.rawText = "V1.15 更新摘要";
+  assert.equal(reader.computed.summary.call(page), "");
+  assert.equal(reader.computed.authorNote.call(page), null);
+  page.data = { name: "你的世界V1.15", description: "<div>专属介绍</div>", creator_notes: "#世界书\nV1.15：新增世界配方\nV1.14：修复旧版" };
+  page.summary = reader.computed.summary.call(page);
+  assert.equal(page.summary, page.data.description);
+  const note = reader.computed.authorNote.call(page);
+  assert.equal(note.update.text, "新增世界配方");
+  assert.equal(note.text, "V1.15：新增世界配方\nV1.14：修复旧版");
+  page.card._r18 = true;
+  assert.equal(reader.computed.authorNote.call(page), null);
+  page.card._r18 = false;
+  page.data.creator_notes = "  这是简介。 \n #世界书";
+  page.summary = "这是简介。";
+  assert.equal(reader.computed.authorNote.call(page), null);
 });

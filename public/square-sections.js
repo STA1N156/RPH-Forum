@@ -70,17 +70,6 @@ const sectionsMixin = {
         ]),
       );
     },
-    newCount() {
-      return this.width <= 620
-        ? 6
-        : this.width < 880
-          ? 5
-          : this.width < 1200
-            ? 6
-            : this.width < 1520
-              ? 7
-              : 8;
-    },
     shelfPools() {
       const { newest, releases, featured } = this.ordered;
       // Each shelf retains its API order even if a work qualifies for two shelves.
@@ -88,7 +77,7 @@ const sectionsMixin = {
     },
     shelfSizes() {
       return {
-        newest: this.newCount,
+        newest: 6, // 一批六部，换屏或展开侧栏只重新排版。
         releases: this.width <= 730 ? 4 : 6,
         featured: this.width <= 730 ? 4 : 5,
       };
@@ -162,7 +151,7 @@ const sectionsMixin = {
     readGroup(c, rows, source = "") {
       this.sequence = rows.map((x) => x.id);
       this.origin = source;
-      this.read(c);
+      return this.read(c);
     },
     async retryShelf(k) {
       if (this.retryingShelves.has(k)) return;
@@ -177,6 +166,7 @@ const sectionsMixin = {
         for (const { card, rank } of rows) {
           const old = this.byId.get(card.id);
           if (old) {
+            mergeShelfCopy(old, card, k, this.r18ok);
             old.feedRanks = { ...(old.feedRanks || {}), [k]: rank };
             if (k === "newest") old.first_approved_at = card.first_approved_at;
           }

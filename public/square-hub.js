@@ -1,3 +1,29 @@
+// 同一部作品在各栏共用对象。普通栏提供短简介，最近更新只额外提供更新说明。
+function copyShortSummary(card, row) {
+  if (!row.list_copy) return;
+  card.list_copy = row.list_copy;
+  (card._r18 || card).text = row.text;
+  card.rawText = row.rawText;
+  card.hay = row.hay;
+}
+
+function mergeShelfCopy(card, row, key, confirmed) {
+  if (row.is_r18 && !card.is_r18) {
+    card.is_r18 = true;
+    if (confirmed === false) SquareR18.lock(card);
+  }
+  if (key !== "releases") {
+    if (card.feedRanks?.releases) copyShortSummary(card, row);
+    return;
+  }
+  const update = "releaseUpdate" in row ? row.releaseUpdate : row.list_copy?.update;
+  // 分区切换会先清空排名，分级确认会原地解锁。两个状态都随当前卡片读取。
+  Object.defineProperty(card, "releaseUpdate", {
+    configurable: true,
+    get() { return this.feedRanks?.releases && !this._r18 && update?.text ? update : null; },
+  });
+}
+
 // Use the same bearer and HTTP routes as the RPH forum. No session data enters a card frame.
 const SquareAPI = (() => {
   const lab =
@@ -255,14 +281,15 @@ const SquareAPI = (() => {
           return;
         }
         const rows = onShelf ? new Map() : map;
-        list.filter(c => publicCard(c, signedIn)).forEach((c, i) => {
+        prepareCatalog(list.filter(c => publicCard(c, signedIn))).forEach((c, i) => {
           if (!rows.has(c.id)) rows.set(c.id, { ...c, feedRanks: {} });
           const card = rows.get(c.id);
           // Only newest supplies the first publication date. It may arrive last.
           if (key === "newest") card.first_approved_at = c.first_approved_at;
+          mergeShelfCopy(card, c, key);
           card.feedRanks[key] = i + 1;
         });
-        if (onShelf) onShelf(key, prepareCatalog([...rows.values()]));
+        if (onShelf) onShelf(key, [...rows.values()]);
       };
       // 先让首屏拿到连接。上一组任一栏完成就继续，慢请求最多挡下一组 250 毫秒。
       const pending = [];
@@ -281,12 +308,12 @@ const SquareAPI = (() => {
       await Promise.all(pending);
       if (failed.length === keys.length) throw Error("作品加载失败");
     }
-    const result = prepareCatalog(
-      [...map.values()].filter(
-        // 已登录时热门榜会带上自己待审或退回的作品，广场只放公开的。
-        (c) => publicCard(c, signedIn),
-      ),
-    );
+    let result = [...map.values()];
+    if (labData && !partitions) {
+      result = prepareCatalog(result.filter(c => publicCard(c, signedIn)));
+      for (const card of result)
+        if (card.feedRanks?.releases) mergeShelfCopy(card, card, "releases");
+    }
     result.failed = failed;
     return result;
   }
@@ -297,7 +324,8 @@ const SquareAPI = (() => {
   function shelf(key, partitions = "", signal) {
     const limits = rules.params.size ? "&" + rules.params : "";
     const r18 = token() ? "" : "&exclude_r18=1";
-    const path = "/api/cards?view=list&limit=42&shelf=1" + r18 + "&sort=" + key + limits + (partitions ? "&" + partitions : "");
+    const excerpt = key === "releases" ? "&excerpt=expanded" : "";
+    const path = "/api/cards?view=list&limit=42&shelf=1" + r18 + "&sort=" + key + excerpt + limits + (partitions ? "&" + partitions : "");
     const priority = key === "newest" || key === "releases" ? "high" : "low";
     return api(path, undefined, "GET", signal, false, priority);
   }
@@ -424,10 +452,16 @@ const SquareAPI = (() => {
     previewId,
   };
 })();
+const guestHintKey = "wanxiang-guest-hint-v1";
+function guestHintSeen() {
+  try { return sessionStorage.getItem(guestHintKey) === "1"; } catch { return false; }
+}
 const hubMixin = {
   data: () => ({
     user: null,
     admin: false,
+    adminChecked: false,
+    guestHintDismissed: guestHintSeen(),
     lab: false,
     otherSaved: [],
     remoteSaved: [],
@@ -435,6 +469,12 @@ const hubMixin = {
     busySync: false,
   }),
   computed: {
+    offerGuestLogin() {
+      return this.ready && this.adminChecked && !this.guestHintDismissed &&
+        !this.user && !this.admin && !SquareAPI.token() &&
+        (this.home || this.tab === "探索") && !this.drawer && !this.suggest &&
+        !this.modal && !this.noticeShown && !(this.home && this.resumeOffer);
+    },
     savedIds() {
       return this.user ? this.remoteSaved : this.p.saved;
     },
@@ -449,6 +489,10 @@ const hubMixin = {
     },
   },
   methods: {
+    dismissGuestLogin() {
+      this.guestHintDismissed = true;
+      try { sessionStorage.setItem(guestHintKey, "1"); } catch {}
+    },
     studio(open, id, section) {
       const target = SquareAPI.href(open, id, section);
       if (open === "reviews" || section === "review") {
@@ -496,6 +540,7 @@ const hubMixin = {
       const session = await SquareAPI.adminApi("/api/auth/me").catch(() => null);
       if (this.adminRequest !== request) return;
       this.admin = !!session?.user?.id;
+      this.adminChecked = true;
       if (this.moderator && this.ready) this.loadReviewCount();
     },
     async syncAccount() {

@@ -60,13 +60,13 @@
             event.stopImmediatePropagation();
             const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? (window.innerHeight || 600) : 1;
             const dy = event.deltaY * unit;
-            if (innerScroller(event.target, dy)) return;
+            if (innerScroller(event.target, dy)) return post('rph_scroll_hold', { source: 'wheel' });
             if (event.cancelable) event.preventDefault();
             // A mouse wheel moves in big notches and is eased outside; a trackpad sends small steps.
             post('rph_scroll', { dy, source: event.deltaMode === 0 && Math.abs(event.deltaY) < 50 ? 'trackpad' : 'wheel' });
         }, { capture: true, passive: false });
 
-        let startPoint = null, lastPoint = null, axis = '', mode = '', samples = [], quietUntil = 0;
+        let startPoint = null, lastPoint = null, axis = '', mode = '', samples = [], quietUntil = 0, touchId = 0;
         window.addEventListener('touchstart', event => {
             // Only suppress a compatibility click from the drag itself. A new tap is intentional.
             quietUntil = 0;
@@ -77,7 +77,7 @@
             mode = '';
             samples = [];
             // A new touch stops a glide that is still running outside.
-            if (startPoint) post('rph_scroll_hold', {});
+            if (startPoint) post('rph_scroll_hold', { touchId: ++touchId });
         }, { capture: true, passive: true });
         window.addEventListener('touchmove', event => {
             if (!startPoint || event.touches.length !== 1 || document.fullscreenElement) return;
@@ -100,18 +100,24 @@
             if (!mode) mode = innerScroller(event.target, step || startPoint.y - y) ? 'inner' : 'page';
             if (mode === 'inner') return;
             if (event.cancelable) event.preventDefault();
+            if (!step) return;
+            // 反向拖动后，松手速度只看最后一段，不能被前一段的距离抵消。
+            if (samples.length && samples[samples.length - 1].dy * step < 0) samples.length = 0;
             samples.push({ dy: step, t: time });
             while (samples.length > 1 && time - samples[0].t > 100) samples.shift();
-            if (step) post('rph_scroll', { dy: step, source: 'touch' });
+            post('rph_scroll', { dy: step, source: 'touch', touchId });
         }, { capture: true, passive: false });
-        const release = () => {
-            if (mode === 'page' && samples.length) {
+        const release = event => {
+            if (event.type === 'touchend' && mode === 'page' && samples.length) {
                 const time = now();
-                // A finger that stopped before lifting does not fling the page.
+                // 有的 WebView 抬手前最后一段位移只在 touchend 里出现。
+                const finger = event.changedTouches && event.changedTouches[0];
+                const tail = finger ? lastPoint.y - yOf(finger) : 0;
+                const reversed = Math.abs(tail) >= 5 && tail * samples[samples.length - 1].dy < 0;
                 const recent = samples.filter(sample => time - sample.t <= 100);
-                const span = recent.length ? Math.max(32, time - recent[0].t) : 0;
+                const span = !reversed && recent.length ? Math.max(32, time - recent[0].t) : 0;
                 const velocity = span ? recent.reduce((sum, sample) => sum + sample.dy, 0) / span : 0;
-                post('rph_scroll_end', { velocity: Math.max(-4, Math.min(4, velocity)) });
+                post('rph_scroll_end', { velocity: Math.max(-4, Math.min(4, velocity)), touchId });
                 // The finger was dragging the page, not pressing a button.
                 quietUntil = time + 450;
             }
@@ -201,7 +207,7 @@
     function listen() {
         if (typeof window === 'undefined' || typeof document === 'undefined' || window.__rphScrollRelay) return;
         window.__rphScrollRelay = true;
-        let glide = 0, easeFrame = 0, easeNode = null, easeTarget = 0;
+        let glide = 0, easeFrame = 0, easeNode = null, easeTarget = 0, activeTouch = null;
         const frameOf = source => [...document.querySelectorAll('iframe')].find(frame => frame.contentWindow === source);
         const limit = node => node.scrollHeight - node.clientHeight;
         const canMove = (node, dy) => (dy > 0 ? node.scrollTop < limit(node) - 1 : node.scrollTop > 0);
@@ -215,11 +221,19 @@
             return canMove(page, dy) ? page : null;
         }
         const stop = () => {
+            activeTouch = null;
             cancelAnimationFrame(glide);
-            glide = 0;
+            cancelAnimationFrame(easeFrame);
+            glide = easeFrame = 0;
+            easeNode = null;
         };
+        // 下一次手势可能从预览外的正文开始，此时子页面收不到 touchstart。
+        for (const type of ['touchstart', 'pointerdown', 'wheel', 'keydown'])
+            window.addEventListener(type, stop, { capture: true, passive: true });
         function ease(node, dy) {
-            if (easeNode !== node || !easeFrame) {
+            // 同向滚轮累加，反向时从眼前的位置开始。
+            if (easeNode !== node || !easeFrame || (easeTarget - node.scrollTop) * dy < 0) {
+                stop();
                 easeNode = node;
                 easeTarget = node.scrollTop;
             }
@@ -244,18 +258,25 @@
             if (type !== 'rph_scroll' && type !== 'rph_scroll_end' && type !== 'rph_scroll_hold') return;
             const frame = frameOf(event.source);
             if (!frame) return;
-            stop();
-            if (type === 'rph_scroll_hold') return;
+            // 松手消息可能晚于正文里的下一次按下。只接收当前预览中这一次拖动的消息。
+            if (type === 'rph_scroll_hold') {
+                stop();
+                if (data.source !== 'wheel') activeTouch = { frame, frameId: data.frameId, touchId: data.touchId };
+                return;
+            }
+            if (type === 'rph_scroll_end' || data.source === 'touch') {
+                if (!activeTouch || activeTouch.frame !== frame ||
+                    activeTouch.frameId !== data.frameId || activeTouch.touchId !== data.touchId) return;
+            }
             if (type === 'rph_scroll') {
                 const dy = Math.max(-3000, Math.min(3000, Number(data.dy) || 0));
                 const node = dy && scrollerFor(frame, dy);
-                if (!node) return;
-                if (data.source === 'wheel') return ease(node, dy);
-                cancelAnimationFrame(easeFrame);
-                easeFrame = 0;
-                node.scrollTop += dy;
+                if (node && data.source === 'wheel') return ease(node, dy);
+                if (data.source !== 'touch') stop();
+                if (node) node.scrollTop += dy;
                 return;
             }
+            stop();
             let velocity = Math.max(-6, Math.min(6, Number(data.velocity) || 0));
             const node = Math.abs(velocity) >= 0.05 && scrollerFor(frame, velocity);
             if (!node) return;

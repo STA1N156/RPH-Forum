@@ -56,8 +56,8 @@ const SquareDraw = (() => {
 
   return {
     name: "SquareDraw",
-    props: ["cards", "images", "fetchDraw", "loadPool", "siteTags", "viewer", "partitionScope"],
-    emits: ["read"],
+    props: ["cards", "images", "summary", "fetchDraw", "loadPool", "siteTags", "viewer", "partitionScope"],
+    emits: ["read", "author", "channel", "tag"],
     data: () => ({
       drawing: false,
       eligible: null,
@@ -355,33 +355,29 @@ const SquareDraw = (() => {
             <button @click="clearRecord"><ico n="Trash2"></ico>清除记录</button>
           </div>
           <p class="wx-draw-xr" v-if="cheer" :key="'x'+draws">{{cheer}}</p>
-          <article v-if="result.length===1" class="wx-draw-solo" :class="{'wx-draw-fresh':draws,'wx-draw-text':!images}" :key="'s'+draws">
-            <button v-if="images" class="wx-draw-flip" @click="$emit('read',result[0],result)" :aria-label="'查看 '+result[0].name">
-              <span class="wx-draw-art"><img v-cover="$cover(result[0])" alt=""></span>
-              <span class="wx-draw-back" aria-hidden="true"><img src="/wanxiang.svg?v=3" alt=""></span>
-            </button>
-            <div class="wx-draw-info">
-              <small class="wx-draw-genre" v-if="result[0].g">{{result[0].g}}</small>
-              <strong>{{result[0].name}}</strong>
-              <small><span v-if="result[0].featured" class="wx-featured">精选</span>{{result[0].user}}</small>
-              <span class="wx-draw-copy">{{result[0].text}}</span>
-              <div class="wx-draw-next">
-                <button class="wx-draw-view" @click="$emit('read',result[0],result)">查看作品<ico n="ArrowRight"></ico></button>
-                <button @click="draw(1)" :disabled="empty||drawing"><ico n="RotateCw"></ico>再抽一张</button>
-              </div>
-            </div>
-          </article>
-          <div v-else class="wx-draw-grid" :class="{'wx-draw-fresh':draws,'wx-draw-text':!images}" :key="draws">
-            <button v-for="(card,i) in result" :key="card.id" :style="{'--slot':i}" @click="$emit('read',card,result)">
-              <span class="wx-draw-flip" v-if="images">
-                <span class="wx-draw-art"><img v-cover="$cover(card)" alt=""></span>
-                <span class="wx-draw-back" aria-hidden="true"><img src="/wanxiang.svg?v=3" alt=""></span>
-              </span>
-              <span class="wx-draw-info">
-                <strong>{{card.name}}</strong><small><span v-if="card.featured" class="wx-featured">精选</span>{{card.user}}</small>
-                <span v-if="!images" class="wx-draw-copy">{{card.text}}</span>
-              </span>
-            </button>
+          <div :class="{'wx-draw-grid':result.length>1,'wx-draw-fresh':draws,'wx-draw-text':!images}" :key="draws">
+            <square-work v-for="(card,i) in result" :key="card.id" :card="card" :images="images" :summary="summary"
+                class="wx-draw-card" :class="{'wx-draw-solo':result.length===1}" :style="{'--slot':i}"
+                :layout="result.length===1?'row':'poster'" @detail="$emit('read',card,result)"
+                @author="$emit('author',$event)" @channel="$emit('channel',$event)" @tag="$emit('tag',$event)">
+              <template #art>
+                <button class="wx-draw-flip" @click="$emit('read',card,result)" :aria-label="'查看 '+card.name"
+                    :aria-description="card.featured&&!card._r18?'精选':null">
+                  <span class="wx-draw-art">
+                    <img v-cover="$cover(card)" decoding="async" alt="">
+                    <span v-if="card.featured&&!card._r18" class="wx-featured on-cover">精选</span>
+                    <square-counts :card="card"></square-counts>
+                  </span>
+                  <span class="wx-draw-back" aria-hidden="true"><img src="/wanxiang.svg?v=3" alt=""></span>
+                </button>
+              </template>
+              <template v-if="result.length===1" #actions>
+                <div class="wx-draw-next">
+                  <button class="wx-draw-view" @click="$emit('read',card,result)">查看作品<ico n="ArrowRight"></ico></button>
+                  <button @click="draw(1)" :disabled="empty||drawing"><ico n="RotateCw"></ico>再抽一张</button>
+                </div>
+              </template>
+            </square-work>
           </div>
         </section>
       </section>

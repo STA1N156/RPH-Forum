@@ -168,3 +168,45 @@ test("统计失败后仍能抽卡，抽中时遇上下架会重取候选并补�
   assert.equal(page.draws, 1);
   assert.deepEqual(new Set(page.last), new Set(pool));
 });
+
+test("单抽、十连和上次结果沿用广场卡面，点备注直接沿本组阅读，作者和标签独立跳转", () => {
+  const { results, nodes } = require("./work-card-render.cjs");
+  for (const count of [1, 10]) for (const draws of [0, 1]) {
+    const result = poolOf(count).map(approved), card = result.at(-1), events = [];
+    const state = { result, draws, currentResult: !!draws, cheer: "", empty: false, drawing: false,
+      clearRecord() {}, draw: n => events.push(["draw", n]), $cover: c => c.id, $emit: (...args) => events.push(args) };
+    const last = (images, summary) => {
+      const cards = results({ ...state, images, summary }).filter(n => n.type === "article");
+      assert.deepEqual(cards.map(c => c.props["data-id"]), result.map(c => c.id));
+      return nodes(cards.at(-1));
+    };
+    const full = last(true, true);
+    const byType = type => full.find(n => n.type === type);
+    const byClass = name => full.find(n => n.props?.class === name);
+    for (const type of ["square-counts", "square-tags", "square-note", "square-stats"])
+      assert.equal(byType(type).props.card, card);
+    assert.equal(!!byClass("wx-draw-next"), count === 1);
+    byClass("wx-draw-flip").props.onClick();
+    byClass("wx-work-name").props.onClick();
+    byType("square-note").props.onDetail(card);
+    byClass("wx-work-by").children[0].props.onClick();
+    byType("square-tags").props.onChannel("都市");
+    byType("square-tags").props.onTag("日常");
+    assert.deepEqual(events, [
+      ["read", card, result], ["read", card, result], ["read", card, result],
+      ["author", card], ["channel", "都市"], ["tag", "日常"],
+    ]);
+    if (count === 1) {
+      byClass("wx-draw-view").props.onClick();
+      byClass("wx-draw-next").children[1].props.onClick();
+      assert.deepEqual(events.slice(-2), [["read", card, result], ["draw", 1]]);
+    }
+    for (const summary of [true, false]) {
+      const text = last(false, summary);
+      assert.ok(text.some(n => n.type === "square-note"));
+      assert.ok(text.some(n => n.type === "square-tags"));
+      assert.ok(!text.some(n => n.type === "img" || n.type === "square-counts"));
+    }
+    assert.ok(!last(true, false).some(n => n.type === "square-note" || n.type === "square-tags"));
+  }
+});
