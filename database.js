@@ -967,15 +967,19 @@ function initDatabase() {
             console.warn(`[Security] Required ${flagged} accounts to set a new password at next sign-in.`);
         })();
     }
+    // 12 月 21 日关闭的无审核区：每张卡原来的状态，需要时可以按这张表恢复。
+    db.exec(`CREATE TABLE IF NOT EXISTS closed_unreviewed_cards (
+        card_id TEXT PRIMARY KEY REFERENCES character_cards(id) ON DELETE CASCADE,
+        previous_rejection_reason TEXT,
+        closed_at TEXT NOT NULL,
+        previous_visibility TEXT
+    ) WITHOUT ROWID`);
+    if (!db.pragma('table_info(closed_unreviewed_cards)').some(column => column.name === 'previous_visibility')) {
+        db.exec('ALTER TABLE closed_unreviewed_cards ADD COLUMN previous_visibility TEXT');
+    }
     if (process.env.NODE_ENV === 'production'
         && !db.prepare("SELECT 1 FROM settings WHERE key = 'unreviewed_zone_closed_20261221'").get()) {
-        // 12 月 21 日起关闭无审核区（无收益专区）：区里的卡一律改为退回，作者想继续公开就编辑后走正常审核。
-        // 原来的状态记在 closed_unreviewed_cards，需要时可以按这张表恢复。只执行一次。
-        db.exec(`CREATE TABLE IF NOT EXISTS closed_unreviewed_cards (
-            card_id TEXT PRIMARY KEY REFERENCES character_cards(id) ON DELETE CASCADE,
-            previous_rejection_reason TEXT,
-            closed_at TEXT NOT NULL
-        ) WITHOUT ROWID`);
+        // 12 月 21 日起关闭无审核区（无收益专区）：区里的卡一律改为退回，作者想继续公开就编辑后走正常审核。只执行一次。
         db.transaction(() => {
             const now = new Date().toISOString();
             db.prepare(`INSERT OR IGNORE INTO closed_unreviewed_cards (card_id, previous_rejection_reason, closed_at)
@@ -1113,6 +1117,42 @@ function initDatabase() {
     db.exec(`CREATE TRIGGER IF NOT EXISTS release_pending_card_slot AFTER DELETE ON character_cards BEGIN
         DELETE FROM card_publication_slots WHERE card_id = OLD.id AND approved = 0;
     END`);
+
+    if (process.env.NODE_ENV === 'production'
+        && db.prepare("SELECT 1 FROM settings WHERE key = 'unreviewed_zone_closed_20261221'").get()
+        && !db.prepare("SELECT 1 FROM settings WHERE key = 'unreviewed_zone_followup_20261221'").get()) {
+        // 关闭无审核区的收尾，只执行一次：
+        // 1. 关闭前被审核员暂时下架（或改完等复核）的卡：退回后下架已无意义，留着会让「审核」和「下架复核」互相拒绝。
+        //    原来的下架状态记进 closed_unreviewed_cards，下架原因并进退回说明；作者自己隐藏的仍保持隐藏。
+        // 2. 这些是早就公开过的旧作品，补上一条已发布的名额记录（按原上传时间），重新送审不占本周新卡名额。
+        db.transaction(() => {
+            const held = db.prepare(`SELECT v.card_id, v.author_hidden, v.moderation_state, v.moderation_reason, v.moderated_at, v.revised_at, v.visibility_version
+                FROM card_visibility v JOIN closed_unreviewed_cards z ON z.card_id = v.card_id
+                WHERE v.moderation_state IS NOT NULL`).all();
+            const remember = db.prepare('UPDATE closed_unreviewed_cards SET previous_visibility = ? WHERE card_id = ?');
+            const note = db.prepare(`UPDATE character_cards SET rejection_reason = rejection_reason || ?
+                WHERE id = ? AND review_status = 'rejected' AND rejection_reason LIKE '无审核区已关闭%'`);
+            for (const row of held) {
+                remember.run(JSON.stringify(row), row.card_id);
+                if (row.moderation_reason) note.run(`此前下架原因：${row.moderation_reason}`, row.card_id);
+                if (row.author_hidden) {
+                    db.prepare(`UPDATE card_visibility SET moderation_state = NULL, moderation_reason = NULL, moderated_at = NULL,
+                        revised_at = NULL, visibility_version = NULL WHERE card_id = ?`).run(row.card_id);
+                } else {
+                    db.prepare('DELETE FROM card_visibility WHERE card_id = ?').run(row.card_id);
+                }
+            }
+            const slots = db.prepare(`INSERT OR IGNORE INTO card_publication_slots (card_id, user_id, reserved_at, approved)
+                SELECT c.id, c.uploader_user_id, COALESCE(CAST(strftime('%s', c.created_at) AS INTEGER), 0), 1
+                FROM character_cards c JOIN closed_unreviewed_cards z ON z.card_id = c.id
+                WHERE c.uploader_user_id IS NOT NULL`).run().changes;
+            db.prepare(`UPDATE card_publication_slots SET approved = 1
+                WHERE approved = 0 AND card_id IN (SELECT card_id FROM closed_unreviewed_cards)`).run();
+            db.prepare("INSERT INTO settings (key, value) VALUES ('unreviewed_zone_followup_20261221', ?)")
+                .run(JSON.stringify({ at: new Date().toISOString(), released_holds: held.length, slots }));
+            console.warn(`[Security] Unreviewed zone follow-up: ${held.length} holds released, ${slots} publication slots added.`);
+        })();
+    }
 
     // The column and grandfathered accounts commit together. Later restarts never
     // infer a player's role from activity that occurred after this migration.

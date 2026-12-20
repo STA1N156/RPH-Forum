@@ -585,11 +585,6 @@
                 </div>
               </section>
               <template v-if="pagedList">
-              <div v-if="ownPage&&writerInfo&&(writerInfo.unreviewed_count||zone)" class="wx-zone" role="group" aria-label="作品分区">
-                <button :aria-pressed="zone===''" @click="setZone('')">公开作品<small>{{writerInfo.card_count}}</small></button>
-                <button :aria-pressed="zone==='unreviewed'" @click="setZone('unreviewed')">无收益区<small>{{writerInfo.unreviewed_count}}</small></button>
-              </div>
-              <p v-if="zone==='unreviewed'" class="wx-zone-note">这些作品不产生收益。取消隐藏或通过复核后，作品仍保留在无收益区。</p>
               <section v-if="tab==='收藏'" class="saved-head" aria-labelledby="saved-title">
                 <div>
                   <h1 id="saved-title">我的收藏</h1>

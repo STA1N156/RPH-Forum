@@ -216,7 +216,8 @@ test("无收益区只在本人主页计入身份，公开模板仍可独立展�
   const { app } = setup({ unreviewed: 1, info: { unreviewed_count: 1 } });
   await Promise.all([app.loadMyWorks(), app.loadWriter()]);
   assert.equal(app.writerRole, "author");
-  assert.match(profile(app).text, /无收益区/);
+  // 无审核区（无收益区）已于 12 月 21 日关闭，本人主页不再显示分区开关。
+  assert.doesNotMatch(profile(app).text, /无收益区/);
 });
 
 test("审核员和有历史收益的用户没有在架作品也能直接查看收益，不误开作者权限", async () => {

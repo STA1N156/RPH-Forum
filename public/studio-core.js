@@ -2008,6 +2008,8 @@ const app = createApp({
             showEmailBindModal.value = true;
         };
 
+        // 12 月 21 日关闭无审核区时由系统统一下架，不是审核员的退回。
+        const isSystemRejection = reason => /^无审核区已关闭/.test(String(reason || ''));
         const startPasswordRenewal = ({ email, username, forced }) => {
             Object.assign(passwordRenewal, { active: true, forced, username: username || email, bindToken: '' });
             userAuthMode.value = 'forgot';
@@ -6400,7 +6402,7 @@ const app = createApp({
             announcement, showAnnouncementModal, announcementConfirmCountdown, closeAnnouncement,
             authTitle, authSubtitle, emailCodeSending, emailCodeCooldown, emailCodeMessage,
             handleUserAuth, handleUserLogout, sendAuthEmailCode,
-            passwordRenewal, openPasswordChange,
+            passwordRenewal, openPasswordChange, isSystemRejection,
             showEmailBindModal, emailChangeMode, openEmailChange, bindEmailForm, bindEmailError, bindEmailMessage, bindEmailSending, bindEmailCooldown, sendBindEmailCode, handleBindEmail,
             showNewApiModal, newApiRewardLoading, newApiSaving, newApiUnbinding, newApiRedeeming, newApiReward, newApiForm,
             openNewApiModal, rewardError, tipsError, tipsLoading, loadReceivedTips, bindNewApiUser, unbindNewApiUser, redeemNewApiQuota, formatCookieAmount,

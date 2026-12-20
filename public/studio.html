@@ -995,7 +995,7 @@
                                 <button v-if="card.pending_revision.status === 'rejected'" @click.stop="startEditCard(card)" class="resubmit-link">修改后重新送审</button>
                             </div>
                             <div v-if="card.review_status === 'rejected' && card.rejection_reason" class="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
-                                退回原因：{{ card.rejection_reason }}
+                                {{ isSystemRejection(card.rejection_reason) ? '系统下架：' : '退回原因：' }}{{ card.rejection_reason }}
                                 <button v-if="isSelf(card.uploader_user_id)" @click.stop="startEditCard(card)" class="resubmit-link">修改后重新送审</button>
                             </div>
                         </div>
@@ -1611,7 +1611,7 @@
                 </div>
                 <div class="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex flex-col gap-4">
                     <div v-if="editingCard.review_status === 'rejected' && editingCard.rejection_reason" class="mod-return-note" role="note">
-                        <strong><st-icon name="CornerUpLeft"></st-icon>审核员的退回原因</strong>
+                        <strong><st-icon name="CornerUpLeft"></st-icon>{{ isSystemRejection(editingCard.rejection_reason) ? '无审核区关闭说明' : '审核员的退回原因' }}</strong>
                         <p>{{ editingCard.rejection_reason }}</p>
                         <small>按原因改好后提交，作品会回到审核队列，审核员会看到新版本。</small>
                     </div>

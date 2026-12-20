@@ -246,6 +246,14 @@ test('正式环境第一次启动新版本时，已有账号都要重设密码�
     db.prepare(`INSERT INTO users (username, password_hash) VALUES ('before', ?)`).run(bcrypt.hashSync('x-password', 4));
     // 无审核区里的一张卡，和一张正常公开的卡。
     db.prepare(`INSERT INTO character_cards (id, name, review_status) VALUES ('zone-card', '无审核区的卡', 'unreviewed')`).run();
+    // 关闭前被审核员暂时下架的无审核区卡；另一张作者自己也隐藏了。都属于一位作者，且是早就公开过的旧卡。
+    const { lastInsertRowid: zoneAuthor } = db.prepare(`INSERT INTO users (username, password_hash) VALUES ('zone-author', ?)`).run(bcrypt.hashSync('z-password', 4));
+    for (const [id, hidden] of [['held-card', 0], ['hidden-held-card', 1]]) {
+        db.prepare(`INSERT INTO character_cards (id, name, review_status, uploader_user_id, created_at) VALUES (?, ?, 'unreviewed', ?, '2026-10-01T08:00:00.000Z')`)
+            .run(id, id, zoneAuthor);
+        db.prepare(`INSERT INTO card_visibility (card_id, author_hidden, moderation_state, moderation_reason, moderated_at, visibility_version)
+            VALUES (?, ?, 'needs_changes', '图片侵权，请替换', '2026-12-01T00:00:00.000Z', 'v-1')`).run(id, hidden);
+    }
     db.prepare(`INSERT INTO character_cards (id, name, review_status, reviewed_at) VALUES ('public-card', '公开的卡', 'approved', ?)`).run(new Date().toISOString());
     await forum.stop();
     forum = await startForum(dir, port, { NODE_ENV: 'production' });
@@ -259,6 +267,26 @@ test('正式环境第一次启动新版本时，已有账号都要重设密码�
     assert.equal(db.prepare("SELECT review_status FROM character_card_catalog WHERE id = 'zone-card'").get().review_status, 'rejected');
     assert.ok(db.prepare("SELECT 1 FROM closed_unreviewed_cards WHERE card_id = 'zone-card'").get());
     assert.equal(status('public-card').review_status, 'approved');
+    // 收尾：下架复核解开（作者自己的隐藏保留），原状态和下架原因都留着；补上已发布的名额记录，不占本周名额。
+    assert.equal(db.prepare("SELECT 1 FROM card_visibility WHERE card_id = 'held-card'").get(), undefined);
+    const hidden = db.prepare("SELECT author_hidden, moderation_state FROM card_visibility WHERE card_id = 'hidden-held-card'").get();
+    assert.deepEqual({ ...hidden }, { author_hidden: 1, moderation_state: null });
+    assert.match(status('held-card').rejection_reason, /^无审核区已关闭.*此前下架原因：图片侵权，请替换$/);
+    assert.match(db.prepare("SELECT previous_visibility FROM closed_unreviewed_cards WHERE card_id = 'held-card'").get().previous_visibility, /needs_changes/);
+    const slots = db.prepare("SELECT card_id, approved, reserved_at FROM card_publication_slots WHERE user_id = ? ORDER BY card_id").all(zoneAuthor);
+    assert.deepEqual(slots.map(r => [r.card_id, r.approved]), [['held-card', 1], ['hidden-held-card', 1]]);
+    assert.ok(slots.every(r => r.reserved_at < Date.now() / 1000 - 14 * 86400));
+    assert.ok(db.prepare("SELECT value FROM settings WHERE key = 'unreviewed_zone_followup_20261221'").get());
+    // 作者改完重新送审后，审核员能正常通过，不再被下架复核挡住（以前两边都返回 409）。
+    db.prepare("UPDATE character_cards SET review_status = 'pending', reviewed_at = NULL, rejection_reason = NULL WHERE id = 'held-card'").run();
+    db.prepare(`INSERT INTO users (username, password_hash, email, email_verified, is_moderator) VALUES ('mod', ?, '100000071@qq.com', 1, 1)`)
+        .run(bcrypt.hashSync('m-password', 4));
+    const modToken = (await (await fetch(forum.base + '/api/user/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'mod', password: 'm-password' }) })).json()).token;
+    const review = await fetch(forum.base + '/api/admin/cards/held-card/review', { method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + modToken }, body: JSON.stringify({ status: 'approved' }) });
+    assert.equal(review.status, 200, (await review.clone().json().catch(() => ({}))).error);
+    assert.equal(status('held-card').review_status, 'approved');
     const zoneList = await fetch(forum.base + '/api/cards?zone=unreviewed&limit=20').then(r => r.json());
     assert.deepEqual((Array.isArray(zoneList) ? zoneList : zoneList.items || []).map(c => c.id), []);
     db.prepare(`INSERT INTO users (username, password_hash) VALUES ('after', ?)`).run(bcrypt.hashSync('y-password', 4));

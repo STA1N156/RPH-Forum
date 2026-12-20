@@ -2557,7 +2557,7 @@ app.get('/api/user/work-summary', authenticateUserAllowUnbound, guardAsync(async
                    COUNT(CASE WHEN cc.review_status <> 'unreviewed' AND
                        (cc.review_status = 'pending' OR r.status = 'pending') THEN 1 END) AS waiting,
                    COUNT(CASE WHEN cc.review_status NOT IN ('unreviewed','pending') AND
-                       (cc.review_status = 'rejected' OR r.status = 'rejected') AND
+                       ((cc.review_status = 'rejected' AND COALESCE(cc.rejection_reason, '') NOT LIKE '无审核区已关闭%') OR r.status = 'rejected') AND
                        COALESCE(r.status, '') <> 'pending' THEN 1 END) AS returned,
                    (SELECT COUNT(*) FROM ui_templates WHERE uploader_user_id = ? AND review_status = 'approved') AS template_count
             FROM character_card_catalog cc
