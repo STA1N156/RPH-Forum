@@ -83,7 +83,7 @@ async function workspace(open, { square = true, logged = true, back = "/?v=5#hom
     ...Vue.toRefs(app), StudioShell: shell, document: ctx.document,
     watch: Vue.watch, nextTick: Vue.nextTick, rulesPanel: ref({ ready: true }),
     authorRules: { state: { ready: true } }, cardPauseNotice: ref(""), needsCertification: ref(false),
-    uploadDialog: ref(null), quotaFull: ref(false), quotaToken: ref(null),
+    uploadDialog: ref(null), quotaFull: ref(false), quotaToken: ref(null), refreshQuota() {},
     isUploading: ref(false), isUploadingTemplate: ref(false), viewingOwnCards: ref(false),
     API_BASE: "", userAuthHeaders: () => ({}), cardSubmissionRequest: () => ({}),
     userSettingsSaving: ref(false), userSettingsForm: { username: "初始昵称", avatarImage: "头像" },

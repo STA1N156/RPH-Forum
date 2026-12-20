@@ -1369,3 +1369,42 @@ body.admin-body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Operation log: category pills reuse .settings-nav; counts, person/IP chips and clickable cells. */
+.log-categories .log-count {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.65;
+}
+.log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 12px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.log-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--selected);
+  color: var(--accent);
+  font-weight: 500;
+}
+.log-link {
+  color: var(--accent);
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.15s;
+}
+.log-link:hover {
+  text-decoration-color: currentColor;
+}
+

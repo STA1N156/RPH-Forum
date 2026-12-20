@@ -688,31 +688,19 @@
                                 <button v-if="logSearch" @click="logSearch = ''; logPage = 1; loadLogs()" class="px-3 py-2 rounded-lg border border-gray-200 text-sm text-gray-500 hover:bg-gray-50 transition">清空</button>
                                 <select aria-label="操作类型" v-model="logActionFilter" @change="logPage = 1; loadLogs()" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
                                     <option value="">全部操作</option>
-                                    <option value="login">登录</option>
-                                    <option value="register">注册</option>
-                                    <option value="upload">上传</option>
-                                    <option value="upload_pending">上传待审核</option>
-                                    <option value="card_preview_skipped">开场白预览跳过</option>
-                                    <option value="download">下载</option>
-                                    <option value="edit">编辑</option>
-                                    <option value="delete">删除</option>
-                                    <option value="admin_login">管理员登录</option>
-                                    <option value="admin_delete_card">管理员删卡</option>
-                                    <option value="admin_delete_comment">管理员删评论</option>
-                                    <option value="admin_approve_card">审核通过</option>
-                                    <option value="admin_reject_card">审核退回</option>
-                                    <option value="moderator_approve_card">审核员通过</option>
-                                    <option value="moderator_reject_card">审核员退回</option>
-                                    <option value="admin_approve_ui_template">模板审核通过</option>
-                                    <option value="admin_reject_ui_template">模板审核退回</option>
-                                    <option value="moderator_approve_ui_template">审核员通过模板</option>
-                                    <option value="moderator_reject_ui_template">审核员退回模板</option>
-                                    <option value="admin_ban_ip">封禁 IP</option>
-                                    <option value="admin_unban_ip">解除 IP 封禁</option>
-                                    <option value="admin_ban_user">封禁用户</option>
-                                    <option value="admin_unban_user">解除用户封禁</option>
+                                    <option v-for="item in logActionOptions" :key="item.action" :value="item.action">{{ getActionLabel(item.action) }}（{{ item.count }}）</option>
                                 </select>
                             </div>
+                        </div>
+                        <nav aria-label="日志分类" class="settings-nav log-categories">
+                            <button type="button" :aria-pressed="!logCategory" @click="setLogCategory('', $event)">全部<span class="log-count">{{ logSummaryTotal }}</span></button>
+                            <button v-for="item in logSummary.categories" v-show="item.count || logCategory === item.key" :key="item.key" type="button"
+                                    :aria-pressed="logCategory === item.key" @click="setLogCategory(item.key, $event)">{{ item.label }}<span class="log-count">{{ item.count }}</span></button>
+                        </nav>
+                        <div v-if="logActor || logIp" class="log-filters" role="status">
+                            <span>只看</span>
+                            <button v-if="logActor" type="button" class="log-filter-chip" @click="clearLogActor" :aria-label="'取消只看 ' + logActor.label">{{ logActor.label }}<span aria-hidden="true">×</span></button>
+                            <button v-if="logIp" type="button" class="log-filter-chip" @click="clearLogIp" :aria-label="'取消只看 IP ' + logIp">IP {{ logIp }}<span aria-hidden="true">×</span></button>
                         </div>
                         <div class="compact-list">
                             <div v-for="log in logData.logs" :key="'mobile-log-' + log.id" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 space-y-3">
@@ -725,21 +713,22 @@
                                         'bg-indigo-100 text-indigo-700': log.user_type === 'admin',
                                         'bg-blue-100 text-blue-700': log.user_type === 'user',
                                         'bg-gray-100 text-gray-600': log.user_type === 'anonymous'
-                                    }">{{ log.user_type }}</span>
+                                    }">{{ formatLogUserType(log.user_type) }}</span>
                                 </div>
                                 <div class="grid grid-cols-2 gap-3 text-sm">
                                     <div class="rounded-xl bg-gray-50 p-3">
                                         <p class="text-xs text-gray-400">用户</p>
-                                        <p class="mt-1 text-gray-700">{{ formatLogActor(log) }}</p>
+                                        <p class="mt-1 text-gray-700"><button v-if="log.user_id" type="button" class="log-link" @click="filterLogActor(log)" title="只看这个人的记录">{{ formatLogActor(log) }}</button><span v-else>{{ formatLogActor(log) }}</span></p>
                                     </div>
                                     <div class="rounded-xl bg-gray-50 p-3">
                                         <p class="text-xs text-gray-400">目标</p>
-                                        <p class="mt-1 text-gray-700">{{ formatLogTarget(log) }}</p>
+                                        <p class="mt-1 text-gray-700"><a v-if="logTargetHref(log)" class="log-link" :href="logTargetHref(log)" target="_blank" rel="noopener">{{ formatLogTarget(log) }}</a><span v-else>{{ formatLogTarget(log) }}</span></p>
                                     </div>
                                 </div>
                                 <div class="rounded-xl bg-gray-50 p-3 text-sm text-gray-600 break-all">
                                     <p class="text-xs text-gray-400 mb-1">详情</p>
-                                    <p>{{ log.details || '—' }}</p><p class="text-xs text-gray-500 mt-1">IP　{{log.ip_address || '未记录'}}</p>
+                                    <button v-if="log.details && log.details !== '{}'" type="button" class="inspect-link preview-copy text-left" @click="inspect(getActionLabel(log.action),log.details)">{{ summarizeLog(log) || log.details }}</button><p v-else>—</p>
+                                    <p class="text-xs text-gray-500 mt-1">IP　<button v-if="log.ip_address" type="button" class="log-link" @click="filterLogIp(log.ip_address)" title="只看这个 IP 的记录">{{ log.ip_address }}</button><span v-else>未记录</span></p>
                                 </div>
                             </div>
                             <div v-if="!logData.logs?.length" class="admin-empty text-center text-gray-400 py-12">暂无日志</div>
@@ -766,9 +755,9 @@
                                                 'bg-indigo-100 text-indigo-700': log.user_type === 'admin',
                                                 'bg-blue-100 text-blue-700': log.user_type === 'user',
                                                 'bg-gray-100 text-gray-600': log.user_type === 'anonymous'
-                                            }">{{ log.user_type }}</span>
+                                            }">{{ formatLogUserType(log.user_type) }}</span>
                                         </td>
-                                        <td class="px-4 py-3 text-sm text-gray-900">{{ formatLogActor(log) }}</td>
+                                        <td class="px-4 py-3 text-sm text-gray-900"><button v-if="log.user_id" type="button" class="log-link" @click="filterLogActor(log)" title="只看这个人的记录">{{ formatLogActor(log) }}</button><span v-else>{{ formatLogActor(log) }}</span></td>
                                         <td class="px-4 py-3">
                                             <span class="text-xs px-2 py-0.5 rounded-full font-medium" :class="{
                                                 'bg-blue-100 text-blue-700': log.action === 'login',
@@ -782,10 +771,11 @@
                                             }">{{ getActionLabel(log.action) }}</span>
                                         </td>
                                         <td class="px-4 py-3 text-xs text-gray-500">
-                                            <span>{{ formatLogTarget(log) || '-' }}</span>
+                                            <a v-if="logTargetHref(log)" class="log-link" :href="logTargetHref(log)" target="_blank" rel="noopener">{{ formatLogTarget(log) }}</a>
+                                            <span v-else>{{ formatLogTarget(log) || '-' }}</span>
                                         </td>
-                                        <td class="px-4 py-3 text-xs text-gray-500 font-mono">{{ log.ip_address || '-' }}</td>
-                                        <td class="max-w-xs"><button v-if="log.details" class="inspect-link preview-copy" @click="inspect(getActionLabel(log.action),log.details)">{{ log.details }}</button><span v-else>—</span></td>
+                                        <td class="px-4 py-3 text-xs text-gray-500 font-mono"><button v-if="log.ip_address" type="button" class="log-link" @click="filterLogIp(log.ip_address)" title="只看这个 IP 的记录">{{ log.ip_address }}</button><span v-else>-</span></td>
+                                        <td class="max-w-xs"><button v-if="log.details && log.details !== '{}'" class="inspect-link preview-copy" @click="inspect(getActionLabel(log.action),log.details)">{{ summarizeLog(log) || log.details }}</button><span v-else>—</span></td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -1037,6 +1027,12 @@
                                 <h3 class="text-lg font-bold text-gray-900 mb-2">数据管理</h3>
                                 <p class="text-sm text-gray-500 mb-4">导出完整的 .db 文件，可用于备份或迁移。请妥善保管其中的用户数据。</p>
                                 <div class="space-y-4">
+                                    <div>
+                                        <label for="dataPassword" class="block text-sm font-medium text-gray-700 mb-1">管理员密码</label>
+                                        <input id="dataPassword" ref="dataPasswordInput" v-model="dataPassword" type="password" autocomplete="current-password"
+                                            class="w-full sm:w-80 px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                                        <p class="text-xs text-gray-500 mt-1">导出、导入整个数据库前都要再输一次，防止别人借你的登录状态把数据拿走或替换掉。</p>
+                                    </div>
                                     <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
                                         <button @click="exportData" :disabled="dataExporting" class="inline-flex items-center gap-2 bg-emerald-600 text-white px-6 py-2.5 rounded-xl hover:bg-emerald-700 transition text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed">
                                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
@@ -1084,6 +1080,18 @@
                                     {{ revokingSessions ? '处理中...' : '让所有人重新登录' }}
                                 </button>
                                 <p v-if="revokeResult" class="mt-3 text-sm text-green-700">{{ revokeResult }}</p>
+                            </div>
+
+                            <!-- Image relay for hosts that only accept the plaza as referrer -->
+                            <div v-show="settingsIndex===8" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                                <h3 class="text-lg font-bold text-gray-900 mb-2">只认广场来源的图床</h3>
+                                <p class="text-sm text-gray-500 mb-4">有的作者给图床开了防盗链，只放行广场。开场白和带前端的简介跑在沙箱里，浏览器不会带上广场的来源，这些图会显示不出来。填在这里的图床，广场会带上站点来源代为取图；给出的图片地址一两天后失效，别的网站没法长期盗用。只填图床主人同意过的域名，一行一个，例如 img.example.com。</p>
+                                <label for="siteSettings.referer_image_hosts" class="sr-only">图床域名</label>
+                                <textarea id="siteSettings.referer_image_hosts" v-model="siteSettings.referer_image_hosts" rows="5" placeholder="img.example.com"
+                                    class="w-full px-4 py-2 border border-gray-300 rounded-xl font-mono text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"></textarea>
+                                <button @click="saveImageRelayHosts" :disabled="settingsSaving" class="mt-4 bg-blue-600 text-white px-6 py-2 rounded-xl hover:bg-blue-700 transition text-sm font-medium disabled:opacity-50">
+                                    {{ settingsSaving ? '保存中...' : '保存' }}
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -1140,7 +1148,7 @@
                     {id:'logs', title:'操作日志', icon:'ScrollText', load:loadLogs},
                     {id:'settings', title:'系统设置', icon:'Settings', load:loadSettings}
                 ];
-                const settingsPanels=['站点设置','人机验证','展示窗','网站公告','邮件','STA1N API','数据管理','登录安全'];
+                const settingsPanels=['站点设置','人机验证','展示窗','网站公告','邮件','STA1N API','数据管理','登录安全','图片中转'];
                 const settingsIndex=ref(0);
                 function selectPanel(index, event) {
                     settingsIndex.value=index;
@@ -1265,6 +1273,13 @@
                 const logPage = ref(1);
                 const logActionFilter = ref('');
                 const logSearch = ref('');
+                const logCategory = ref('');
+                const logActor = ref(null);
+                const logIp = ref('');
+                const logSummary = ref({ categories: [], actions: [] });
+                const logSummaryTotal = computed(() => logSummary.value.categories.reduce((sum, item) => sum + item.count, 0));
+                const logActionOptions = computed(() => logSummary.value.actions
+                    .filter(item => !logCategory.value || item.category === logCategory.value));
 
                 // IP bans
                 const ipBanData = ref({ bans: [], current_ip: '' });
@@ -1751,15 +1766,94 @@
                 }
 
                 async function loadLogs() {
+                    if (logPage.value === 1) loadLogSummary();
                     try {
-                        let url = API_BASE + `/api/admin/logs?page=${logPage.value}`;
-                        if (logActionFilter.value) url += `&action=${encodeURIComponent(logActionFilter.value)}`;
-                        if (logSearch.value) url += `&search=${encodeURIComponent(logSearch.value)}`;
-                        const resp = await fetch(url, { headers: authHeaders() });
+                        const query = new URLSearchParams({ page: logPage.value });
+                        if (logCategory.value) query.set('category', logCategory.value);
+                        if (logActionFilter.value) query.set('action', logActionFilter.value);
+                        if (logSearch.value) query.set('search', logSearch.value);
+                        if (logActor.value) {
+                            query.set('user_id', logActor.value.id);
+                            query.set('user_type', logActor.value.type);
+                        }
+                        if (logIp.value) query.set('ip', logIp.value);
+                        const resp = await fetch(API_BASE + '/api/admin/logs?' + query, { headers: authHeaders() });
                         if (resp.ok) logData.value = await resp.json();
                     } catch (err) {
                         console.error('Logs error:', err);
                     }
+                }
+
+                async function loadLogSummary() {
+                    try {
+                        const resp = await fetch(API_BASE + '/api/admin/logs/summary', { headers: authHeaders() });
+                        if (resp.ok) logSummary.value = await resp.json();
+                    } catch (err) {
+                        console.error('Log summary error:', err);
+                    }
+                }
+
+                // 分类只留这一类里的具体动作；换类时原先选的动作不在这类里就清掉。
+                function setLogCategory(key, event) {
+                    event?.currentTarget?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                    logCategory.value = key;
+                    if (logActionFilter.value && !logActionOptions.value.some(item => item.action === logActionFilter.value)) logActionFilter.value = '';
+                    logPage.value = 1;
+                    loadLogs();
+                }
+                function filterLogActor(log) {
+                    logActor.value = { id: log.user_id, type: log.user_type, label: formatLogActor(log) };
+                    logPage.value = 1;
+                    loadLogs();
+                }
+                function clearLogActor() {
+                    logActor.value = null;
+                    logPage.value = 1;
+                    loadLogs();
+                }
+                function filterLogIp(ip) {
+                    logIp.value = ip;
+                    logPage.value = 1;
+                    loadLogs();
+                }
+                function clearLogIp() {
+                    logIp.value = '';
+                    logPage.value = 1;
+                    loadLogs();
+                }
+                function formatLogUserType(type) {
+                    return { admin: '管理员', user: '用户', anonymous: '游客' }[type] || type || '-';
+                }
+                function logTargetHref(log) {
+                    if (!log?.target_id) return '';
+                    if (log.target_type === 'card') return '/card/' + encodeURIComponent(log.target_id);
+                    if (log.target_type === 'ui_template') return '/template/' + encodeURIComponent(log.target_id);
+                    return '';
+                }
+                // 详情写成人话；点开还能看原始记录。
+                const LOG_DETAIL_NAMES = {
+                    name: '卡名', title: '模板', reason: '原因', author: '作者', message: '留言', username: '用户名',
+                    hours: '暂停小时', pause_hours: '暂停投稿小时', download_credits: '下载次数', role: '身份',
+                    file_changed: '换了文件', audience: '分区', views_count: '浏览', downloads_count: '下载',
+                    comment_heat_count: '评论热度', content: '内容', email: '邮箱', users: '下线用户', admins: '下线管理员',
+                    require_password_change: '要求改密码', operation: '方式', newapi_user_id: 'STA1N API 用户',
+                    changed: '改了', review_reset: '重新送审', refreshed_latest_rank: '刷新排序'
+                };
+                function summarizeLog(log) {
+                    const d = log?.details_json || {};
+                    if (log?.action === 'newapi_redeem') {
+                        return `提现 ${d.cookies ?? '?'} 🍪 到 STA1N API 用户 #${d.newapi_user_id ?? '?'}`
+                            + (d.quota_before != null && d.quota_after != null ? `，额度 ${d.quota_before} → ${d.quota_after}` : '');
+                    }
+                    if (log?.action === 'tip_author') return `打赏 ${d.author || '作者'} ${d.cookies ?? '?'} 🍪` + (d.message ? `：${d.message}` : '');
+                    if (log?.action === 'admin_export_database') return `导出 ${d.filename || '数据库'}，${formatBackupBytes(Number(d.size || 0)) || '大小未知'}` + (d.direct ? '（脚本直接导出）' : '');
+                    if (log?.action === 'admin_import_database') return `导入 ${formatBackupBytes(Number(d.size || 0)) || ''}：用户 ${d.users ?? '?'}、角色卡 ${d.cards ?? '?'}、评论 ${d.comments ?? '?'}；原库备份为 ${d.backup || '未记录'}`;
+                    const skip = new Set(['reviewer_type', 'reviewer_id', 'reviewer_username', 'quota_before', 'quota_after', 'previous_state']);
+                    return Object.entries(d)
+                        .filter(([key, value]) => value !== undefined && value !== null && value !== '' && !skip.has(key))
+                        .map(([key, value]) => `${LOG_DETAIL_NAMES[key] || key}：${typeof value === 'boolean' ? (value ? '是' : '否')
+                            : Array.isArray(value) ? value.join('、') : typeof value === 'object' ? JSON.stringify(value) : value}`)
+                        .join('；');
                 }
 
                 async function loadIpBans() {
@@ -1872,7 +1966,20 @@
                         bind_email: '绑定邮箱',
                         reset_password_by_email: '邮箱重置密码',
                         update_user_preferences: '更新个人设置',
-                        change_username: '修改用户名'
+                        change_username: '修改用户名',
+                        update_author_bio: '修改作者简介',
+                        card_hold: '下架',
+                        card_restore: '恢复上架',
+                        card_hide: '作者隐藏作品',
+                        card_unhide: '作者取消隐藏',
+                        revision_submitted: '送审新版',
+                        revision_withdrawn: '撤回新版',
+                        approve_card_revision: '新版通过',
+                        reject_card_revision: '新版退回',
+                        pause_archive_requests: '暂停补档申请',
+                        update_author_upload_rules: '修改投稿规则',
+                        admin_export_database: '导出数据库',
+                        admin_import_database: '导入数据库'
                     };
                     return labels[action] || action;
                 }
@@ -2085,6 +2192,15 @@
                 // ============== Data Export/Import (SQLite DB File) ==============
                 const dataExporting = ref(false);
                 const dataImporting = ref(false);
+                const dataPassword = ref('');
+                const dataPasswordInput = ref(null);
+                // 导出、导入前要有管理员密码；没填就提示并把光标放过去。
+                function requireDataPassword() {
+                    if (dataPassword.value) return true;
+                    showToast('请先输入管理员密码', 'warning');
+                    dataPasswordInput.value?.focus();
+                    return false;
+                }
                 const importResult = ref(null);
                 const exportProgress = reactive({
                     visible: false,
@@ -2124,6 +2240,25 @@
                     setTimeout(() => a.remove(), 1000);
                 }
 
+                async function saveImageRelayHosts() {
+                    settingsSaving.value = true;
+                    try {
+                        const resp = await fetch(API_BASE + '/api/admin/settings', {
+                            method: 'PUT', headers: authHeaders(),
+                            body: JSON.stringify({ referer_image_hosts: siteSettings.referer_image_hosts || '' })
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (!resp.ok) throw new Error(data.error || '保存失败');
+                        siteSettings.referer_image_hosts = [...new Set(String(siteSettings.referer_image_hosts || '')
+                            .toLowerCase().split(/[\s,，、]+/).filter(Boolean))].join('\n');
+                        showToast('图床名单已保存', 'success');
+                    } catch (err) {
+                        showToast(err.message || '保存失败', 'error');
+                    } finally {
+                        settingsSaving.value = false;
+                    }
+                }
+
                 const revokingSessions = ref(false);
                 const revokeResult = ref('');
                 const requirePasswordChange = ref(true);
@@ -2152,6 +2287,7 @@
                 }
 
                 async function exportData() {
+                    if (!requireDataPassword()) return;
                     dataExporting.value = true;
                     let prepareTimer = null;
                     try {
@@ -2166,7 +2302,8 @@
 
                         const resp = await fetch(API_BASE + '/api/admin/export-token', {
                             method: 'POST',
-                            headers: authHeaders()
+                            headers: authHeaders(),
+                            body: JSON.stringify({ password: dataPassword.value })
                         });
                         clearInterval(prepareTimer);
                         prepareTimer = null;
@@ -2175,6 +2312,7 @@
                         if (!resp.ok) {
                             throw new Error(data.error || '导出失败');
                         }
+                        dataPassword.value = '';
 
                         const filename = data.filename || `rph-forum-backup-${new Date().toISOString().slice(0,10)}.db`;
                         const totalText = formatBackupBytes(Number(data.size || 0));
@@ -2212,6 +2350,7 @@
                         showToast('请选择 .db 格式的数据库备份文件', 'warning');
                         return;
                     }
+                    if (!requireDataPassword()) return;
 
                     if (!await askAction('导入数据库', `导入「${file.name}」会覆盖全部现有数据并重启服务。建议先导出当前数据库备份。`, '覆盖并导入', {destructive:true})) {
                         return;
@@ -2225,10 +2364,12 @@
                         const resp = await fetch(API_BASE + '/api/admin/import', {
                             method: 'POST',
                             headers: {
-                                'Content-Type': 'application/octet-stream'
+                                'Content-Type': 'application/octet-stream',
+                                'X-Admin-Password': encodeURIComponent(dataPassword.value)
                             },
                             body: buffer
                         });
+                        dataPassword.value = '';
                         const result = await resp.json();
                         if (!resp.ok) {
                             throw new Error(result.error || '导入失败');
@@ -2283,11 +2424,14 @@
                     redemptionData, redemptionPage, redemptionSearch, redemptionStatusFilter, loadRedemptions, getRedemptionStatusLabel, getRedemptionStatusClass,
                     tipData, tipPage, tipStatusFilter, loadTips,
                     logData, logPage, logActionFilter, logSearch, loadLogs, getActionLabel, formatLogActor, formatLogTarget,
+                    logCategory, logActor, logIp, logSummary, logSummaryTotal, logActionOptions, setLogCategory,
+                    filterLogActor, clearLogActor, filterLogIp, clearLogIp, formatLogUserType, logTargetHref, summarizeLog,
+                    dataPassword, dataPasswordInput,
                     ipBanData, ipBanForm, ipBanSaving, loadIpBans, createIpBan, removeIpBan,
                     siteSettings, showcaseForm, showcaseSaving, saveShowcase, announcementSaving, emailSettings, emailSettingsSaving, turnstileSettings, turnstileSettingsSaving, newApiSettings, newApiSettingsSaving,
                     settingsSaving, loadSettings, saveSettings, pushAnnouncement, disableAnnouncement, saveEmailSettings, saveTurnstileSettings, saveNewApiSettings,
                     dataExporting, dataImporting, importResult, exportProgress, exportData, importData,
-                    revokingSessions, revokeResult, revokeAllSessions, requirePasswordChange
+                    revokingSessions, revokeResult, revokeAllSessions, requirePasswordChange, saveImageRelayHosts
                 };
             }
         });

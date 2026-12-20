@@ -5,6 +5,8 @@ const fs = require('fs');
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const net = require('net');
+const http = require('http');
+const https = require('https');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const helmet = require('helmet');
@@ -28,6 +30,7 @@ const { CARD_DETAIL_PREVIEW_VERSION, parseCardDetailPreview,
 const { read: readListCopy } = require('./public/card-list-copy');
 const { readCardPng } = require('./public/card-file');
 const { SqliteReadPool } = require('./sqlite-read-pool');
+const { isBlockedRelayAddress } = require('./image-relay-addresses');
 const { computeCardDiscovery, guessGenre, catalogGenreSql } = require('./discovery-classifier');
 
 const app = express();
@@ -539,6 +542,199 @@ app.get('/jquery-3.7.1.min.js', (req, res) => {
     res.set('Cross-Origin-Resource-Policy', 'cross-origin');
     res.sendFile(path.join(PUBLIC_DIR, 'jquery-3.7.1.min.js'));
 });
+// 图片中转：给防盗链只认广场来源的图床用。开场白和带前端的简介跑在没有站点身份的沙箱里，浏览器一律不带来源，
+// 这类图床会拒绝。后台名单里的图床，卡片展示数据里的图片地址会换成带签名的中转地址，最多两天就失效；
+// 中转由广场带上站点来源去取图。地址会失效，别的网站抄走也只能用一两天，图床的防盗链照样有效。
+// 只换卡片详情里展示用的 _display：下载的卡片文件、编辑时读的原文（含模板详情，模板编辑会读它）都不改。
+const IMAGE_RELAY_PATH = '/image-relay/';
+const IMAGE_RELAY_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
+const IMAGE_RELAY_MAX_BYTES = 15 * 1024 * 1024;
+const IMAGE_RELAY_TIMEOUT_MS = 15000;
+const IMAGE_RELAY_DAY_MS = 86400000;
+const IMAGE_RELAY_CACHE_MS = 30 * 60000;
+const IMAGE_RELAY_CACHE_BYTES = 48 * 1024 * 1024;
+const IMAGE_RELAY_MAX_HOSTS = 50;
+// 只在非正式环境的测试里把取图改到本机的假图床。
+const IMAGE_RELAY_TEST_UPSTREAM = IS_PRODUCTION ? '' : String(process.env.IMAGE_RELAY_TEST_UPSTREAM || '');
+const imageRelayCache = new Map();
+const imageRelayInFlight = new Map();
+let imageRelayCacheBytes = 0;
+
+const isImageRelayHost = host => /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host);
+function parseImageRelayHosts(value) {
+    return [...new Set(String(value || '').toLowerCase().split(/[\s,，、]+/).filter(Boolean))];
+}
+function imageRelayHosts() {
+    return parseImageRelayHosts(getSettingValue('referer_image_hosts')).filter(isImageRelayHost).slice(0, IMAGE_RELAY_MAX_HOSTS);
+}
+function imageRelaySignature(expiry, host, pathname) {
+    const key = crypto.createHmac('sha256', JWT_SECRET).update('image-relay-v1').digest();
+    return crypto.createHmac('sha256', key).update(`${expiry}|${host}|${pathname}`).digest('base64url').slice(0, 22);
+}
+function requestOrigin(req) {
+    const protocol = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`).split(',')[0].trim();
+    return `${protocol}://${host}`;
+}
+let imageRelayPattern = null;
+let imageRelayPatternHosts = '';
+// 地址遇到引号、尖括号、括号、空白、& 或中文标点就停，所以 HTML 转义过的地址（例如作者写在 srcdoc 里的）也能换。
+// 后面原有的查询串留在原处，中转取图时不带它。
+function imageRelayRegExp(hosts) {
+    const key = hosts.join('|');
+    if (key !== imageRelayPatternHosts) {
+        imageRelayPatternHosts = key;
+        const names = hosts.map(host => host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+        imageRelayPattern = new RegExp(`(?:https?:)?//(${names})(/[A-Za-z0-9\\-._~!$*+,;=:@%/\\u00a1-\\u1fff\\u2070-\\u2fff\\u3040-\\ufefe]*)`, 'gi');
+    }
+    return imageRelayPattern;
+}
+function relayImageUrls(text, origin, hosts, now = Date.now()) {
+    if (typeof text !== 'string' || !text || !hosts.length) return text;
+    const expiry = Math.floor(now / IMAGE_RELAY_DAY_MS) + 2;
+    return text.replace(imageRelayRegExp(hosts), (match, hostText, rawPath) => {
+        const host = hostText.toLowerCase();
+        let pathname;
+        try { pathname = new URL(`https://${host}${rawPath}`).pathname; } catch { return match; }
+        return `${origin}${IMAGE_RELAY_PATH}${expiry}.${imageRelaySignature(expiry, host, pathname)}/${host}${pathname}`;
+    });
+}
+function relayImageUrlsDeep(value, origin, hosts, now = Date.now()) {
+    if (typeof value === 'string') return relayImageUrls(value, origin, hosts, now);
+    if (Array.isArray(value)) return value.map(item => relayImageUrlsDeep(item, origin, hosts, now));
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, relayImageUrlsDeep(item, origin, hosts, now)]));
+    }
+    return value;
+}
+function imageRelayError(status, message) {
+    return Object.assign(new Error(message), { status });
+}
+function fetchRelayImage(target, referer) {
+    return new Promise((resolve, reject) => {
+        const start = async () => {
+            let upstream = target;
+            let client = https;
+            let lookup;
+            if (IMAGE_RELAY_TEST_UPSTREAM) {
+                upstream = new URL(target.pathname, IMAGE_RELAY_TEST_UPSTREAM);
+                client = upstream.protocol === 'http:' ? http : https;
+            } else {
+                // 名单里的域名解析到内网、本机或保留地址时一律不取。
+                const addresses = await dns.lookup(target.hostname, { all: true, verbatim: true });
+                if (!addresses.length || addresses.some(({ address, family }) => isBlockedRelayAddress(address, family))) {
+                    throw imageRelayError(502, '图床地址不可用');
+                }
+                const [{ address, family }] = addresses;
+                // 连接时只用上面检查过的地址，不再重新解析。
+                lookup = (hostname, options, callback) => options && options.all
+                    ? callback(null, [{ address, family }])
+                    : callback(null, address, family);
+            }
+            const request = client.get(upstream, {
+                headers: {
+                    Referer: referer,
+                    'User-Agent': 'RPH-Forum-Image-Relay/1.0',
+                    Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.1'
+                },
+                lookup,
+                timeout: IMAGE_RELAY_TIMEOUT_MS
+            }, response => {
+                const type = String(response.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+                if (response.statusCode !== 200) {
+                    response.resume();
+                    return reject(imageRelayError(502, `图床返回 ${response.statusCode}`));
+                }
+                if (!IMAGE_RELAY_TYPES.has(type)) {
+                    response.resume();
+                    return reject(imageRelayError(415, '这个地址不是图片'));
+                }
+                if (Number(response.headers['content-length'] || 0) > IMAGE_RELAY_MAX_BYTES) {
+                    response.destroy();
+                    return reject(imageRelayError(413, '图片太大'));
+                }
+                const chunks = [];
+                let size = 0;
+                response.on('data', chunk => {
+                    size += chunk.length;
+                    if (size > IMAGE_RELAY_MAX_BYTES) {
+                        response.destroy();
+                        return reject(imageRelayError(413, '图片太大'));
+                    }
+                    chunks.push(chunk);
+                });
+                response.on('end', () => resolve({ type, body: Buffer.concat(chunks) }));
+                response.on('error', reject);
+            });
+            const deadline = setTimeout(() => request.destroy(imageRelayError(504, '图床响应太慢')), IMAGE_RELAY_TIMEOUT_MS);
+            request.on('timeout', () => request.destroy(imageRelayError(504, '图床响应太慢')));
+            request.on('close', () => clearTimeout(deadline));
+            request.on('error', reject);
+        };
+        start().catch(reject);
+    });
+}
+// 同一张图半小时内只向图床取一次，同时到的请求共用一次。
+function relayImage(target, referer) {
+    const key = target.hostname + target.pathname;
+    const cached = imageRelayCache.get(key);
+    if (cached && Date.now() - cached.at < IMAGE_RELAY_CACHE_MS) return Promise.resolve(cached);
+    if (imageRelayInFlight.has(key)) return imageRelayInFlight.get(key);
+    const pending = fetchRelayImage(target, referer).then(image => {
+        const previous = imageRelayCache.get(key);
+        if (previous) {
+            imageRelayCache.delete(key);
+            imageRelayCacheBytes -= previous.body.length;
+        }
+        image.at = Date.now();
+        imageRelayCache.set(key, image);
+        imageRelayCacheBytes += image.body.length;
+        for (const [oldKey, old] of imageRelayCache) {
+            if (imageRelayCacheBytes <= IMAGE_RELAY_CACHE_BYTES) break;
+            imageRelayCache.delete(oldKey);
+            imageRelayCacheBytes -= old.body.length;
+        }
+        return image;
+    }).finally(() => imageRelayInFlight.delete(key));
+    imageRelayInFlight.set(key, pending);
+    return pending;
+}
+app.get(/^\/image-relay\//, guardAsync(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const fail = (status, message) => res.status(status).type('text/plain; charset=utf-8').send(message);
+    const match = /^\/image-relay\/(\d{1,9})\.([A-Za-z0-9_-]{22})\/([A-Za-z0-9.-]{1,253})(\/[^?#]*)$/
+        .exec(req.originalUrl.split('?')[0]);
+    if (!match) return fail(404, '图片地址无效');
+    const [, expiryText, signature, hostText, rawPath] = match;
+    const host = hostText.toLowerCase();
+    if (!imageRelayHosts().includes(host)) return fail(404, '图片地址无效');
+    const expiry = Number(expiryText);
+    const today = Math.floor(Date.now() / IMAGE_RELAY_DAY_MS);
+    if (expiry <= today || expiry > today + 2) return fail(410, '图片地址已过期，请刷新页面');
+    let target;
+    try { target = new URL(`https://${host}${rawPath}`); } catch { return fail(404, '图片地址无效'); }
+    if (target.hostname !== host || target.port || target.username || target.password) return fail(404, '图片地址无效');
+    if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(imageRelaySignature(expiry, host, target.pathname)))) {
+        return fail(403, '图片地址无效');
+    }
+    let image;
+    try {
+        image = await relayImage(target, buildSiteUrl(req, '/'));
+    } catch (err) {
+        return fail(err.status || 502, err.status ? err.message : '图片暂时取不到');
+    }
+    const maxAge = Math.max(60, Math.min(86400, Math.floor((expiry * IMAGE_RELAY_DAY_MS - Date.now()) / 1000)));
+    res.set({
+        'Content-Type': image.type,
+        'Content-Length': String(image.body.length),
+        'Cache-Control': `public, max-age=${maxAge}`,
+        // 沙箱没有站点身份，取广场的图算跨站，这里单独放行。
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox"
+    });
+    res.end(image.body);
+}));
 app.get('/studio.html', (req, res) => sendCachedHtml(req, res, 'studio.html'));
 app.get('/admin', (req, res) => sendCachedHtml(req, res, 'admin.html'));
 CACHED_PUBLIC_ASSETS.forEach(fileName => {
@@ -3226,7 +3422,7 @@ function syncCardEditableFieldsIntoData(rawData, updates = {}) {
     return JSON.stringify(cloned);
 }
 
-function attachCardDetailPreview(card, { keepPreviewColumn = false } = {}) {
+function attachCardDetailPreview(card, { keepPreviewColumn = false, req = null } = {}) {
     if (!card) return card;
     const preview = parseCardDetailPreview(card.detail_preview);
     card._display = preview || {
@@ -3239,6 +3435,9 @@ function attachCardDetailPreview(card, { keepPreviewColumn = false } = {}) {
         uiTemplates: []
     };
     if (!keepPreviewColumn) delete card.detail_preview;
+    // 只换展示用的 _display；description、creator_notes 是编辑时读的原文，不能换成会失效的中转地址。
+    const hosts = req ? imageRelayHosts() : [];
+    if (hosts.length) card._display = relayImageUrlsDeep(card._display, requestOrigin(req), hosts);
     return card;
 }
 
@@ -4686,16 +4885,23 @@ app.post('/api/ui-templates', requireUserOrAdmin, (req, res) => {
         const reviewedAt = req.admin ? now : null;
         const uploaderIp = getRequestIp(req);
 
-        db.prepare(
-            `INSERT INTO ui_templates
-             (id, title, description, file_name, file_ext, mime_type, content, file_size,
-              uploader_user_id, review_status, reviewed_by_admin_id, reviewed_at, uploader_ip_address, created_at, latest_rank_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-            id, normalizedTitle, String(description || '').trim().slice(0, 1000), safeFileName,
-            fileExt, String(mime_type || 'application/json').slice(0, 120), normalizedContent, fileSize,
-            uploaderUserId, reviewStatus, reviewedBy, reviewedAt, uploaderIp, now, now, now
-        );
+        const quotaFull = db.transaction(() => {
+            const full = !req.admin && uploaderUserId ? templateQuotaError(uploaderUserId, Date.now()) : null;
+            if (full) return full;
+            db.prepare(
+                `INSERT INTO ui_templates
+                 (id, title, description, file_name, file_ext, mime_type, content, file_size,
+                  uploader_user_id, review_status, reviewed_by_admin_id, reviewed_at, uploader_ip_address, created_at, latest_rank_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            ).run(
+                id, normalizedTitle, String(description || '').trim().slice(0, 1000), safeFileName,
+                fileExt, String(mime_type || 'application/json').slice(0, 120), normalizedContent, fileSize,
+                uploaderUserId, reviewStatus, reviewedBy, reviewedAt, uploaderIp, now, now, now
+            );
+            if (!req.admin && uploaderUserId) recordPublicationSlot(uploaderUserId, templateSlotKey(id), Date.now(), false);
+            return null;
+        })();
+        if (quotaFull) return res.status(429).json(quotaFull);
 
         const template = db.prepare('SELECT * FROM ui_templates WHERE id = ?').get(id);
         logOperation({
@@ -4747,6 +4953,11 @@ app.put('/api/admin/ui-templates/:id/review', requireModeration, (req, res) => {
                  SET review_status = ?, reviewed_by_admin_id = ?, reviewed_at = ?, rejection_reason = ?
                  WHERE id = ?`
             ).run(status, req.admin?.id || null, now, status === 'rejected' ? reason : null, req.params.id);
+            if (status === 'approved') {
+                db.prepare('UPDATE card_publication_slots SET approved = 1 WHERE card_id = ?').run(templateSlotKey(req.params.id));
+            } else {
+                db.prepare('DELETE FROM card_publication_slots WHERE card_id = ? AND approved = 0').run(templateSlotKey(req.params.id));
+            }
 
             if (status === 'approved' && template.review_status !== 'approved' && template.uploader_user_id) {
                 db.prepare('UPDATE users SET download_credits = download_credits + 3 WHERE id = ?').run(template.uploader_user_id);
@@ -4853,6 +5064,11 @@ app.put('/api/ui-templates/:id', requireUserOrAdmin, (req, res) => {
         const hasFileNameUpdate = Object.prototype.hasOwnProperty.call(req.body, 'file_name');
         const hasMimeTypeUpdate = Object.prototype.hasOwnProperty.call(req.body, 'mime_type');
         const shouldRefreshLatestRank = hasContentUpdate;
+        // 编辑框每次都会带上名称和简介，所以要和原来的比，真变了才算改动。
+        const titleChanged = Object.prototype.hasOwnProperty.call(req.body, 'title')
+            && String(req.body.title || '').trim().slice(0, 120) !== String(template.title || '');
+        const descriptionChanged = Object.prototype.hasOwnProperty.call(req.body, 'description')
+            && String(req.body.description || '').trim().slice(0, 1000) !== String(template.description || '');
 
         if (Object.prototype.hasOwnProperty.call(req.body, 'title')) {
             const title = String(req.body.title || '').trim().slice(0, 120);
@@ -4894,7 +5110,18 @@ app.put('/api/ui-templates/:id', requireUserOrAdmin, (req, res) => {
             setField('mime_type', String(req.body.mime_type || template.mime_type || 'application/json').slice(0, 120));
         }
 
-        if (!req.admin && hasContentUpdate) {
+        // 作者改了名称、简介或文件都要重新审核：名称和简介会原样展示给所有人。
+        // 12/20 就有人用盗来的账号只改简介，把脚本放进了已公开的模板。
+        const changed = [titleChanged && '名称', descriptionChanged && '简介', hasContentUpdate && '文件'].filter(Boolean);
+        const reviewReset = !req.admin && changed.length > 0;
+        // 被退回的模板改完重新送审，和卡一样要重新占名额；已公开的模板修改不另占。
+        const reserveSlot = reviewReset && template.review_status === 'rejected' && Boolean(req.user)
+            && !db.prepare('SELECT 1 FROM card_publication_slots WHERE card_id = ?').get(templateSlotKey(template.id));
+        if (reserveSlot) {
+            const full = templateQuotaError(req.user.id, Date.now());
+            if (full) return res.status(429).json(full);
+        }
+        if (reviewReset) {
             setField('review_status', 'pending');
             setField('reviewed_by_admin_id', null);
             setField('reviewed_at', null);
@@ -4909,6 +5136,7 @@ app.put('/api/ui-templates/:id', requireUserOrAdmin, (req, res) => {
         }
         values.push(req.params.id);
         db.prepare(`UPDATE ui_templates SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+        if (reserveSlot) recordPublicationSlot(req.user.id, templateSlotKey(template.id), Date.now(), false);
 
         const updated = db.prepare('SELECT * FROM ui_templates WHERE id = ?').get(req.params.id);
         Object.assign(updated, getUiTemplateCommentCounts(req.params.id));
@@ -4920,7 +5148,7 @@ app.put('/api/ui-templates/:id', requireUserOrAdmin, (req, res) => {
             targetType: 'ui_template',
             targetId: req.params.id,
             ip: getRequestIp(req),
-            details: { title: updated.title, refreshed_latest_rank: shouldRefreshLatestRank }
+            details: { title: updated.title, changed, review_reset: reviewReset || undefined, refreshed_latest_rank: shouldRefreshLatestRank }
         });
         res.json({ template: sanitizeUiTemplateRow(updated, { viewer: { admin: req.admin, user: req.user }, includeContent: true }) });
     } catch (err) {
@@ -4943,6 +5171,8 @@ app.delete('/api/ui-templates/:id', requireUserOrAdmin, (req, res) => {
 
         const deleteAndReclaim = db.transaction(() => {
             db.prepare('DELETE FROM ui_templates WHERE id = ?').run(req.params.id);
+            // 首次过审前删除返还名额；已过审的删了也不还，和卡一样。
+            db.prepare('DELETE FROM card_publication_slots WHERE card_id = ? AND approved = 0').run(templateSlotKey(req.params.id));
             if (template.uploader_user_id && template.review_status === 'approved') {
                 db.prepare('UPDATE users SET download_credits = MAX(0, download_credits - 3) WHERE id = ?').run(template.uploader_user_id);
             }
@@ -6009,7 +6239,7 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, guardAsync(async
         ).get(req.params.id, req.user.id));
         Object.assign(card, getCardMetrics(req.params.id, { viewer: { admin: req.admin, user: req.user } }));
         markPerf(req, 'card-detail-metrics');
-        attachCardDetailPreview(card);
+        attachCardDetailPreview(card, { req });
         markPerf(req, 'card-detail-preview-attached');
         attachUiTemplateSummary(card, { preferStoredSummary: true });
         markPerf(req, 'card-detail-summary');
@@ -6081,6 +6311,19 @@ function publicationLimitError(userId, cardId, now) {
     return {
         code: 'CARD_WEEKLY_QUOTA_FULL',
         error: '本周新卡名额已满，首次过审前送审需有空位。可等名额释放、申请补档或在下周重试。',
+        quota
+    };
+}
+
+// UI 模板和角色卡共用每周投稿名额。名额表里模板的键加前缀，和卡的编号分开；规则和卡一样：
+// 送审占名额，过审转正，首次过审前被退回或删除返还，已过审的删了也不还，改已公开的不另占。
+const templateSlotKey = id => 'ui_template:' + id;
+function templateQuotaError(userId, now) {
+    const quota = authorQuota(userId, now);
+    if (quota.used < quota.limit) return null;
+    return {
+        code: 'CARD_WEEKLY_QUOTA_FULL',
+        error: '本周投稿名额已满（角色卡和 UI 模板合计）。可等名额释放、申请补档或在下周再传。',
         quota
     };
 }
@@ -6488,7 +6731,7 @@ async function createCharacterCard(req, res) {
         if (denied) return res.status(429).json(denied);
 
         const card = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(id);
-        attachCardDetailPreview(card);
+        attachCardDetailPreview(card, { req });
         attachUiTemplateSummary(card, { preferStoredSummary: true });
         clearCardListCache('card-upload');
         logOperation({
@@ -6739,7 +6982,7 @@ function stageCardRevision(req, res, staged) {
     updated.card_version = cardVersion(updated, revision);
     updated.pending_revision = revisionSummary(revision);
     if (revision) overlayRevision(updated, revision);
-    attachCardDetailPreview(updated);
+    attachCardDetailPreview(updated, { req });
     attachUiTemplateSummary(updated, { preferStoredSummary: true });
     res.json([sanitizeCharacterCardForClient(updated, { viewer: { admin: req.admin, user: req.user } })]);
 }
@@ -6966,7 +7209,7 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(asy
         const updated = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(req.params.id);
         Object.assign(updated, cardVisibility(card.id));
         updated.card_version = cardVersion(updated);
-        attachCardDetailPreview(updated);
+        attachCardDetailPreview(updated, { req });
         attachUiTemplateSummary(updated, { preferStoredSummary: true });
         res.json([sanitizeCharacterCardForClient(updated, { viewer: { admin: req.admin, user: req.user } })]);
     } catch (err) {
@@ -8483,12 +8726,15 @@ app.post('/api/admin/sessions/revoke-all', authenticateAdmin, (req, res) => {
 
 app.get('/api/admin/settings', authenticateAdmin, (req, res) => {
     try {
+        // 后台设置页只用到能在后台改的这几项和展示窗。发信、STA1N API、人机验证的密钥只在各自面板里打码显示，
+        // 这里一律不发：哪怕后台页面被塞进脚本，也读不到密钥原文。
+        const readable = new Set([...ALLOWED_SETTINGS_KEYS, 'plaza_showcase']);
         const settings = db.prepare('SELECT key, value FROM settings').all();
         const result = {};
         settings.forEach((setting) => {
-            if (setting.key !== 'turnstile_secret_key') result[setting.key] = setting.value;
+            if (readable.has(setting.key)) result[setting.key] = setting.value;
         });
-        res.json(result);
+        res.set('Cache-Control', 'private, no-store').json(result);
     } catch (err) {
         res.status(500).json({ error: '获取设置失败' });
     }
@@ -9054,7 +9300,8 @@ const ALLOWED_SETTINGS_KEYS = new Set([
     'allow_anonymous_comment', 'max_upload_size_mb',
     'popular_tags', 'tag_library',
     'hidden_popular_tags', 'hidden_tag_library',
-    'announcement_title', 'announcement_content', 'announcement_enabled', 'announcement_version'
+    'announcement_title', 'announcement_content', 'announcement_enabled', 'announcement_version',
+    'referer_image_hosts'
 ]);
 
 const TAG_SETTING_KEYS = new Set([
@@ -9115,6 +9362,13 @@ app.put('/api/admin/settings', authenticateAdmin, (req, res) => {
         if (Object.prototype.hasOwnProperty.call(updates, 'announcement_enabled')) {
             updates.announcement_enabled = updates.announcement_enabled === true || String(updates.announcement_enabled) === 'true' ? 'true' : 'false';
         }
+        if (Object.prototype.hasOwnProperty.call(updates, 'referer_image_hosts')) {
+            const hosts = parseImageRelayHosts(updates.referer_image_hosts);
+            const invalid = hosts.filter(host => !isImageRelayHost(host));
+            if (invalid.length) return res.status(400).json({ error: `图床域名格式不对：${invalid.slice(0, 3).join('、')}（只填域名，例如 img.example.com）` });
+            if (hosts.length > IMAGE_RELAY_MAX_HOSTS) return res.status(400).json({ error: `图床最多填 ${IMAGE_RELAY_MAX_HOSTS} 个` });
+            updates.referer_image_hosts = hosts.join('\n');
+        }
         const stmt = db.prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)');
         const now = new Date().toISOString();
         for (const [key, value] of Object.entries(updates)) {
@@ -9160,6 +9414,63 @@ app.get('/api/admin/diagnostics', authenticateAdmin, (req, res) => {
     });
 });
 
+// 操作日志分类：每个动作只归一类，各类条数加起来就是总数。名单里没有的新动作按名字里的词归类，归不了的算「其他」。
+const LOG_CATEGORIES = [
+    ['card', '角色卡'], ['template', 'UI 模板'], ['review', '审核与下架'], ['comment', '评论'],
+    ['money', '提现与打赏'], ['account', '账号'], ['system', '系统与安全'], ['other', '其他']
+];
+const LOG_ACTION_CATEGORY = {
+    card: ['upload', 'upload_pending', 'upload_unreviewed', 'upload_ai_review_pending', 'download', 'edit', 'delete',
+        'card_hide', 'card_unhide', 'revision_submitted', 'revision_withdrawn', 'card_preview_skipped'],
+    template: ['upload_ui_template', 'upload_ui_template_pending', 'edit_ui_template', 'delete_ui_template', 'download_ui_template'],
+    review: ['admin_approve_card', 'admin_reject_card', 'moderator_approve_card', 'moderator_reject_card',
+        'approve_card_revision', 'reject_card_revision', 'card_hold', 'card_restore', 'admin_delete_card', 'moderator_delete_card',
+        'admin_approve_ui_template', 'admin_reject_ui_template', 'moderator_approve_ui_template', 'moderator_reject_ui_template',
+        'admin_delete_ui_template', 'moderator_delete_ui_template', 'ai_review_allow', 'ai_review_reject', 'pause_archive_requests',
+        'feature', 'unfeature', 'feature_ui_template', 'unfeature_ui_template', 'admin_set_card_audience',
+        'admin_adjust_heat', 'admin_adjust_ui_template_heat'],
+    comment: ['admin_delete_comment', 'delete_own_comment', 'admin_delete_ui_template_comment', 'delete_own_ui_template_comment'],
+    money: ['newapi_redeem', 'tip_author', 'bind_newapi_user', 'unbind_newapi_user', 'admin_update_user_credits', 'add_quota'],
+    account: ['register', 'login', 'change_username', 'update_author_bio', 'update_user_preferences', 'bind_email', 'reset_password_by_email'],
+    system: ['admin_login', 'revoke_all_sessions', 'admin_ban_ip', 'admin_unban_ip', 'admin_ban_user', 'admin_unban_user',
+        'admin_grant_moderator', 'admin_revoke_moderator', 'update_author_upload_rules', 'admin_export_database', 'admin_import_database']
+};
+const logActionCategories = new Map(Object.entries(LOG_ACTION_CATEGORY)
+    .flatMap(([category, actions]) => actions.map(action => [action, category])));
+function logCategoryOf(action) {
+    const known = logActionCategories.get(action);
+    if (known) return known;
+    if (/comment/.test(action)) return 'comment';
+    if (/ui_template/.test(action)) return 'template';
+    if (/^(admin|moderator)_(approve|reject|delete)|hold|restore/.test(action)) return 'review';
+    if (/newapi|redeem|tip|credit|quota/.test(action)) return 'money';
+    if (/^admin_update_|_settings$|ban|moderator|session/.test(action)) return 'system';
+    if (/card|upload|download|edit/.test(action)) return 'card';
+    return 'other';
+}
+// 各动作的条数只数 action 索引，一分钟内复用。
+let logActionSummaryCache = null;
+function logActionSummary() {
+    if (logActionSummaryCache && Date.now() - logActionSummaryCache.at < 60000) return logActionSummaryCache.actions;
+    const actions = db.prepare('SELECT action, COUNT(*) AS count FROM operation_logs GROUP BY action ORDER BY count DESC, action').all()
+        .map(row => ({ ...row, category: logCategoryOf(row.action) }));
+    logActionSummaryCache = { at: Date.now(), actions };
+    return actions;
+}
+app.get('/api/admin/logs/summary', authenticateAdmin, (req, res) => {
+    try {
+        const actions = logActionSummary();
+        const counts = Object.fromEntries(LOG_CATEGORIES.map(([key]) => [key, 0]));
+        for (const row of actions) counts[row.category] += row.count;
+        res.set('Cache-Control', 'private, no-store').json({
+            categories: LOG_CATEGORIES.map(([key, label]) => ({ key, label, count: counts[key] })),
+            actions
+        });
+    } catch (err) {
+        res.status(500).json({ error: '获取日志分类失败' });
+    }
+});
+
 app.get('/api/admin/logs', authenticateAdmin, (req, res) => {
     try {
         const page = parseInt(req.query.page) || 1;
@@ -9167,12 +9478,40 @@ app.get('/api/admin/logs', authenticateAdmin, (req, res) => {
         const offset = (page - 1) * limit;
         const action = String(req.query.action || '').trim();
         const search = String(req.query.search || '').trim().slice(0, 120);
+        const category = String(req.query.category || '').trim();
+        if (category && !LOG_CATEGORIES.some(([key]) => key === category)) {
+            return res.status(400).json({ error: '日志分类无效' });
+        }
 
         const whereParts = [];
         const params = [];
         if (action) {
             whereParts.push('action = ?');
             params.push(action);
+        }
+        if (category) {
+            // 名单里的动作一定算进来；名单外的新动作按最近一次统计归类。
+            const actions = [...new Set([...(LOG_ACTION_CATEGORY[category] || []),
+                ...logActionSummary().filter(row => row.category === category).map(row => row.action)])];
+            if (!actions.length) return res.json({ logs: [], total: 0, page, limit, totalPages: 0 });
+            whereParts.push(`action IN (${actions.map(() => '?').join(', ')})`);
+            params.push(...actions);
+        }
+        // 只看某个人：管理员和用户的编号会重，所以连身份一起比。
+        const actorId = parseInt(req.query.user_id, 10);
+        if (Number.isInteger(actorId) && actorId > 0) {
+            whereParts.push('user_id = ?');
+            params.push(actorId);
+            const actorType = String(req.query.user_type || '').trim();
+            if (actorType) {
+                whereParts.push('user_type = ?');
+                params.push(actorType);
+            }
+        }
+        const ip = String(req.query.ip || '').trim().slice(0, 64);
+        if (ip) {
+            whereParts.push('ip_address = ?');
+            params.push(ip);
         }
         if (search) {
             const keyword = `%${search.toLowerCase()}%`;
@@ -9213,7 +9552,10 @@ app.get('/api/admin/logs', authenticateAdmin, (req, res) => {
             } else if (log.target_type === 'ui_template' && log.target_id) {
                 targetLabel = db.prepare('SELECT title FROM ui_templates WHERE id = ?').get(log.target_id)?.title || details.title || '';
             } else if (log.target_type === 'user') {
-                targetLabel = details.username || log.username || '';
+                // 目标是被操作的那个用户（例如被打赏的作者），不是操作人。
+                targetLabel = (log.target_id && db.prepare('SELECT username FROM users WHERE id = ?').get(log.target_id)?.username)
+                    || details.username || details.author
+                    || (log.target_id === String(log.user_id) ? log.username : '') || '';
             } else if (log.target_type === 'comment') {
                 targetLabel = details.content || '';
             }
@@ -9651,9 +9993,41 @@ function streamAdminBackupSnapshot(req, res, snapshot, cleanup) {
 }
 
 // ============== Data Export/Import (SQLite DB File) ==============
+// 导出、导入整个数据库前再核对一次管理员密码。只凭登录状态不够：同一个网站里被塞进的脚本也带着这个登录状态。
+// 输错算进管理员登录的试错次数。导入的请求内容就是数据库文件，所以密码放在请求头里，先编码再发。
+function confirmAdminPassword(req, res, password) {
+    const ip = getRequestIp(req);
+    const bruteCheck = checkBruteForce(ip, 'admin');
+    if (bruteCheck.blocked) {
+        res.status(429).json({ error: bruteCheck.reason });
+        return false;
+    }
+    if (!password || !validateAdminPassword(String(password))) {
+        recordLoginAttempt(ip, 'admin', false);
+        res.status(403).json({ error: '管理员密码不对，导出、导入前要再输一次', code: 'ADMIN_PASSWORD_REQUIRED' });
+        return false;
+    }
+    return true;
+}
+function adminPasswordHeader(req) {
+    try {
+        return decodeURIComponent(String(req.get('x-admin-password') || ''));
+    } catch {
+        return '';
+    }
+}
+function logDatabaseTransfer(req, action, details) {
+    logOperation({
+        userType: 'admin', userId: req.admin.id, username: req.admin.username, action,
+        targetType: 'system', targetId: 'database', ip: getRequestIp(req), details
+    });
+}
+
 app.post('/api/admin/export-token', authenticateAdmin, guardAsync(async (req, res) => {
+    if (!confirmAdminPassword(req, res, req.body?.password)) return;
     try {
         const snapshot = await createAdminBackupSnapshot();
+        logDatabaseTransfer(req, 'admin_export_database', { filename: snapshot.filename, size: snapshot.size });
         const token = crypto.randomBytes(32).toString('hex');
         const expiresAt = Date.now() + ADMIN_EXPORT_DOWNLOAD_TTL_MS;
         adminExportDownloads.set(token, {
@@ -9697,10 +10071,13 @@ app.get('/api/admin/export/file', (req, res) => {
     streamAdminBackupSnapshot(req, res, snapshot, () => cleanupAdminExportDownload(token));
 });
 
+// 直接导出给备份脚本用：请求头 X-Admin-Password 带上编码后的管理员密码。
 app.get('/api/admin/export', authenticateAdmin, guardAsync(async (req, res) => {
+    if (!confirmAdminPassword(req, res, adminPasswordHeader(req))) return;
     let snapshot = null;
     try {
         snapshot = await createAdminBackupSnapshot();
+        logDatabaseTransfer(req, 'admin_export_database', { filename: snapshot.filename, size: snapshot.size, direct: true });
         streamAdminBackupSnapshot(req, res, snapshot, () => {
             if (!snapshot?.path) return;
             fs.unlink(snapshot.path, (err) => {
@@ -9723,6 +10100,10 @@ app.get('/api/admin/export', authenticateAdmin, guardAsync(async (req, res) => {
 }));
 
 app.post('/api/admin/import', authenticateAdmin, (req, res) => {
+    if (!confirmAdminPassword(req, res, adminPasswordHeader(req))) {
+        req.resume();
+        return;
+    }
     try {
         // Accept raw binary upload of a .db file
         const chunks = [];
@@ -9770,6 +10151,15 @@ app.post('/api/admin/import', authenticateAdmin, (req, res) => {
                     comments: newDb.prepare('SELECT COUNT(*) as c FROM character_comments').get().c,
                 };
 
+                // 记进新库：重启后在后台操作日志里还看得到这次导入。
+                try {
+                    newDb.prepare(`INSERT INTO operation_logs (user_type, user_id, username, action, target_type, target_id, ip_address, details, created_at)
+                        VALUES ('admin', ?, ?, 'admin_import_database', 'system', 'database', ?, ?, ?)`)
+                        .run(req.admin.id, req.admin.username, getRequestIp(req),
+                            JSON.stringify({ size: buffer.length, backup: path.basename(backupPath), ...stats }), new Date().toISOString());
+                } catch (logErr) {
+                    console.warn('[Import] could not record the import:', logErr.message);
+                }
                 newDb.close();
 
                 res.json({

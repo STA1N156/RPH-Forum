@@ -1406,11 +1406,11 @@
                             @back="uploadStep = 'rules'" @certified="finishCertification" @next="continueUpload"></author-upload-gate>
                     </template>
                     <template v-else>
-                    <div v-if="uploadSection !== 'uitemplates' && isLoggedIn" class="submission-quota" aria-live="polite">
-                        <div><strong>本周已用新卡名额</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
-                        <p v-if="submissionQuota?.pending != null && submissionQuota?.approved != null">待审占用 {{ submissionQuota.pending }} 张 · 已过审 {{ submissionQuota.approved }} 张<template v-if="submissionQuota.extra"> · 含 {{ submissionQuota.extra }} 张补档名额</template></p>
-                        <p>新卡送审占 1 个名额，首次过审前被退回或删除会返还原投稿周的名额。已过审的原卡更新不再占用。每周一 00:00（北京时间）重置。</p>
-                        <p v-if="quotaFull && !cardPauseNotice">本周名额已满。待审或已过审的原卡仍可修改。</p>
+                    <div v-if="isLoggedIn" class="submission-quota" aria-live="polite">
+                        <div><strong>本周已用投稿名额</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
+                        <p v-if="submissionQuota?.pending != null && submissionQuota?.approved != null">待审占用 {{ submissionQuota.pending }} 个 · 已过审 {{ submissionQuota.approved }} 个<template v-if="submissionQuota.extra"> · 含 {{ submissionQuota.extra }} 个补档名额</template></p>
+                        <p>新卡、新 UI 模板送审各占 1 个名额，首次过审前被退回或删除会返还原投稿周的名额。已过审的原卡、原模板更新不再占用。每周一 00:00（北京时间）重置。</p>
+                        <p v-if="quotaFull && !cardPauseNotice">本周名额已满。待审或已过审的原卡、原模板仍可修改。</p>
                         <p v-if="cardPauseNotice" role="status">{{ cardPauseNotice }}</p>
                         <p v-if="submissionQuota?.request_paused_until" role="status">补档申请已暂停，{{ formatPauseEnd(submissionQuota.request_paused_until) }} 恢复。</p>
                         <template v-if="submissionQuota?.request">
@@ -1587,6 +1587,7 @@
                         </label>
                     </div>
                     <div class="st-edit-actions">
+                        <p v-if="editingTemplate.review_status === 'approved' && !isAdmin" class="text-xs text-gray-500 mb-2">这份模板已公开。改了名称、简介或文件要重新审核，通过前广场上暂时看不到。</p>
                         <button @click="confirmEditTemplate" :disabled="isTemplateEditSaving" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-bold transition-all shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
                             <span v-if="isTemplateEditSaving" class="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
                             {{ isTemplateEditSaving ? '保存中...' : '保存修改' }}

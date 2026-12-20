@@ -3794,6 +3794,7 @@ const app = createApp({
                 const detail = template.content ? template : await fetchTemplateDetail(template);
                 editingTemplate.value = {
                     id: detail.id,
+                    review_status: detail.review_status,
                     title: detail.title || '',
                     description: detail.description || '',
                     content: detail.content || '',
@@ -3877,7 +3878,8 @@ const app = createApp({
                 }
                 showTemplateEditModal.value = false;
                 editingTemplate.value = null;
-                showToast(isAdmin.value || !templateFileChanged ? '模板已更新' : '模板已更新，等待审核', 'success');
+                const backToReview = !isAdmin.value && data.template?.review_status === 'pending';
+                showToast(backToReview ? '已提交修改，等待审核' : '模板已更新', 'success');
                 fetchUiTemplates();
             } catch (err) {
                 showToast('保存失败: ' + err.message, 'error');
@@ -4149,6 +4151,11 @@ const app = createApp({
                 showToast('模板名称不能为空', 'warning');
                 return;
             }
+            // 模板和角色卡共用每周投稿名额；管理员上传不占名额。
+            if (!isAdmin.value && quotaFull.value) {
+                showToast('本周投稿名额已满（角色卡和 UI 模板合计），可申请补档或下周再传', 'warning');
+                return;
+            }
             isUploadingTemplate.value = true;
             try {
                 const headers = isLoggedIn.value ? userAuthHeaders() : adminAuthHeaders();
@@ -4169,6 +4176,7 @@ const app = createApp({
                 if (Array.isArray(data) && data[0]) {
                     uiTemplates.value.unshift(data[0]);
                 }
+                refreshQuota();
                 showToast(data?.some?.(item => item.pending_review) ? '上传成功，已进入管理员审核队列' : 'UI 模板发布成功', 'success');
                 showUploadModal.value = false;
                 uploadingTemplate.value = null;
@@ -4853,7 +4861,10 @@ const app = createApp({
             }
         });
 
-        const htmlIframeSandbox = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-presentation allow-top-navigation-by-user-activation';
+        // 和广场的作品框（square-frame.js）同一套权限：能跑作者的脚本，但没有站点身份；
+        // 不能读剪贴板、不能把整页跳到别的网站，弹出的新窗口仍受沙箱限制。测试会核对两边一致。
+        const htmlIframeSandbox = 'allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-presentation allow-popups';
+        const htmlIframeAllow = 'fullscreen; autoplay; encrypted-media; picture-in-picture';
 
         const buildExecutableHtmlDocument = (rawHtml, frameId, frameStyle) => {
             const metaViewport = '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">';
@@ -4883,7 +4894,9 @@ const app = createApp({
             iframe.style.margin = '0';
             iframe.style.padding = '0';
             iframe.setAttribute('sandbox', htmlIframeSandbox);
-            iframe.setAttribute('allow', 'clipboard-read; clipboard-write; fullscreen; autoplay; encrypted-media; picture-in-picture');
+            iframe.setAttribute('allow', htmlIframeAllow);
+            iframe.setAttribute('referrerpolicy', 'no-referrer');
+            iframe.setAttribute('credentialless', '');
             iframe.srcdoc = buildExecutableHtmlDocument(rawHtml, frameId, frameStyle);
             return iframe;
         };
