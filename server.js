@@ -31,6 +31,7 @@ const { read: readListCopy } = require('./public/card-list-copy');
 const { readCardPng } = require('./public/card-file');
 const { SqliteReadPool } = require('./sqlite-read-pool');
 const { isBlockedRelayAddress } = require('./image-relay-addresses');
+const { fetchPublicResource } = require('./remote-fetch');
 const { computeCardDiscovery, guessGenre, catalogGenreSql } = require('./discovery-classifier');
 
 const app = express();
@@ -5413,86 +5414,33 @@ function parseDataUrlAsset(dataUrl) {
     };
 }
 
+// 外链封面只连公网地址（见 remote-fetch.js）：12/20 有人把待审卡的封面改成 0.0.0.0 的各个端口，借服务器扫自己的端口。
+// 被拦下的写一行日志，方便以后查是谁、指向了哪里。
 async function fetchRemoteAvatarAsset(url) {
-    const parsedUrl = new URL(url);
-    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-        throw new Error('不支持的远程图片协议');
-    }
-
-    const host = parsedUrl.hostname.toLowerCase();
-    const isPrivateIpAddress = (ipAddress) => {
-        const ipVersion = net.isIP(ipAddress);
-        if (ipVersion === 4) {
-            if (ipAddress.startsWith('10.') || ipAddress.startsWith('127.') || ipAddress.startsWith('169.254.') || ipAddress.startsWith('192.168.')) {
-                return true;
-            }
-            if (ipAddress.startsWith('172.')) {
-                const secondOctet = Number(ipAddress.split('.')[1]);
-                return secondOctet >= 16 && secondOctet <= 31;
-            }
-            return false;
-        }
-        if (ipVersion === 6) {
-            const normalized = ipAddress.toLowerCase();
-            return normalized === '::1' || normalized.startsWith('fc') || normalized.startsWith('fd') || normalized.startsWith('fe80');
-        }
-        return false;
-    };
-
-    if (host === 'localhost' || host.endsWith('.local') || isPrivateIpAddress(host)) {
-        throw new Error('不允许访问内网图片地址');
-    }
-
-    const resolved = await dns.lookup(host, { all: true, verbatim: true }).catch(() => []);
-    if (resolved.some(entry => isPrivateIpAddress(entry.address))) {
-        throw new Error('不允许访问内网图片地址');
-    }
-
     for (let attempt = 0; attempt <= MAX_REMOTE_FETCH_RETRIES; attempt++) {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), REMOTE_FETCH_TIMEOUT_MS);
         try {
-            const response = await fetch(url, {
-                redirect: 'follow',
-                signal: controller.signal,
+            const result = await fetchPublicResource(url, {
+                timeoutMs: REMOTE_FETCH_TIMEOUT_MS,
+                maxBytes: MAX_REMOTE_IMAGE_BYTES,
                 headers: {
-                    'User-Agent': 'RP-Forum-ImageProxy/1.0'
+                    'User-Agent': 'RP-Forum-ImageProxy/1.0',
+                    Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.1'
                 }
             });
-            if (!response.ok) {
-                if (response.status >= 500 && attempt < MAX_REMOTE_FETCH_RETRIES) {
-                    continue;
-                }
-                throw new Error(`远程图片请求失败: ${response.status}`);
-            }
-
-            const chunks = [];
-            let totalBytes = 0;
-            for await (const chunk of response.body) {
-                totalBytes += chunk.length;
-                if (totalBytes > MAX_REMOTE_IMAGE_BYTES) {
-                    throw new Error('远程图片体积过大');
-                }
-                chunks.push(chunk);
-            }
-
-            const contentType = response.headers.get('content-type') || 'application/octet-stream';
-            const cacheControl = response.headers.get('cache-control') || 'public, max-age=86400';
             return {
-                buffer: Buffer.concat(chunks),
-                contentType,
-                cacheControl
+                buffer: result.buffer,
+                contentType: result.headers['content-type'] || 'application/octet-stream',
+                cacheControl: result.headers['cache-control'] || 'public, max-age=86400'
             };
         } catch (error) {
-            const shouldRetry = attempt < MAX_REMOTE_FETCH_RETRIES && (error.name === 'AbortError' || /远程图片请求失败: 5\d\d/.test(error.message));
-            if (!shouldRetry) {
-                throw error;
+            if (error.blocked) {
+                let where = '';
+                try { where = new URL(url).host; } catch { where = String(url).slice(0, 80); }
+                console.warn(`[RemoteCover] blocked ${where.replace(/[^\w.:\[\]-]/g, '?').slice(0, 120)}: ${error.message}`);
             }
-        } finally {
-            clearTimeout(timeout);
+            if (!(attempt < MAX_REMOTE_FETCH_RETRIES && error.retryable)) throw error;
         }
     }
-
     throw new Error('远程图片请求失败');
 }
 
