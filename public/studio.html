@@ -1876,8 +1876,24 @@
             <p>{{authSubtitle}}</p>
             <form @submit.prevent="studio.submit">
               <transition name="st-step" mode="out-in" @after-enter="authStepEntered">
+              <!-- 更换密码时收不到邮件：输入当前密码换新密码 -->
+              <div v-if="userAuthMode==='forgot'&&passwordRenewal.byPassword" key="renew-by-password" class="st-step">
+                <label>当前密码
+                  <span class="st-pass">
+                    <input id="st-current-password" name="current-password" v-model="renewForm.currentPassword" :type="studio.passwordVisible?'text':'password'" placeholder="刚才登录用的密码" autocomplete="current-password">
+                    <button type="button" class="st-square" :aria-label="studio.passwordVisible?'隐藏密码':'显示密码'" :aria-pressed="studio.passwordVisible" @click="studio.passwordVisible=!studio.passwordVisible"><st-icon :name="studio.passwordVisible?'EyeOff':'Eye'"></st-icon></button>
+                  </span>
+                </label>
+                <label>新密码
+                  <input name="new-password" v-model="renewForm.newPassword" :type="studio.passwordVisible?'text':'password'" placeholder="至少 6 位，不能和旧密码一样" autocomplete="new-password">
+                </label>
+                <label>再输一次新密码
+                  <input name="confirm-password" v-model="renewForm.confirm" :type="studio.passwordVisible?'text':'password'" placeholder="和上面一样" autocomplete="new-password">
+                </label>
+                <p class="st-hint">审核员账号、12 月 19 日以后换过邮箱或密码的账号，仍要用邮箱验证码。</p>
+              </div>
               <!-- 找回密码第二步：验证码对上了，设置新密码 -->
-              <div v-if="userAuthMode==='forgot'&&forgotStep==='password'" key="forgot-password" class="st-step">
+              <div v-else-if="userAuthMode==='forgot'&&forgotStep==='password'" key="forgot-password" class="st-step">
                 <p class="st-verified"><st-icon name="CircleCheck"></st-icon>已验证邮箱 {{forgotVerifiedEmail}}</p>
                 <label>新密码
                   <span class="st-pass">
@@ -1922,7 +1938,7 @@
               <p v-if="userAuthError" role="alert" class="text-red-500">{{userAuthError}}</p>
               <p v-if="emailCodeMessage" role="status" class="text-green-600">{{emailCodeMessage}}</p>
               <button type="submit" :disabled="studio.sending || forgotChecking" class="st-primary">
-                {{studio.sending||forgotChecking?'请稍候…':userAuthMode==='register'?'注册':userAuthMode==='forgot'?(forgotStep==='password'?'确认修改':'下一步：设置新密码'):'登录'}}
+                {{studio.sending||forgotChecking?'请稍候…':userAuthMode==='register'?'注册':userAuthMode==='forgot'?(passwordRenewal.byPassword?'确认更换':forgotStep==='password'?'确认修改':'下一步：设置新密码'):'登录'}}
                 <st-icon name="ArrowRight"></st-icon>
               </button>
             </form>
@@ -1931,8 +1947,16 @@
                 <button class="st-link" @click="userAuthMode='register';userAuthError=''">立即注册</button>
                 <button @click="userAuthMode='forgot';userAuthError=''">忘记密码</button>
               </template>
+              <template v-else-if="userAuthMode==='forgot'&&passwordRenewal.byPassword">
+                <button class="st-link" @click="useEmailRenewal">改用邮箱验证码</button>
+                <button @click="userAuthMode='login';userAuthError=''">返回登录</button>
+              </template>
               <template v-else-if="userAuthMode==='forgot'&&forgotStep==='password'">
                 <button class="st-link" @click="backToForgotVerify">换邮箱或重发验证码</button>
+                <button @click="userAuthMode='login';userAuthError=''">返回登录</button>
+              </template>
+              <template v-else-if="userAuthMode==='forgot'&&canRenewByPassword">
+                <button class="st-link" @click="useCurrentPasswordRenewal">收不到邮件？用当前密码换</button>
                 <button @click="userAuthMode='login';userAuthError=''">返回登录</button>
               </template>
               <button v-else class="st-link" @click="userAuthMode='login';userAuthError=''">返回登录</button>

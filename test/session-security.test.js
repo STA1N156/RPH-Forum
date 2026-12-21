@@ -165,7 +165,7 @@ test('工作台简介的排版清单不再放行 iframe、srcdoc、脚本和行�
     assert.match(source, /startsWithBlockHtml = \/\^\\s\*<\([^)]*\biframe\b/);
 });
 
-test('被要求更换密码的账号：改好前和访客一样；只能用绑定邮箱的验证码更换；没绑邮箱的先绑定', async t => {
+test('被要求更换密码的账号：改好前和访客一样；用绑定邮箱的验证码更换（旧的改密码接口已删）；没绑邮箱的先绑定', async t => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'forum-forced-'));
     const port = await freePort('127.0.0.1');
     const forum = await startForum(dir, port);

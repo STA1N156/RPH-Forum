@@ -1220,7 +1220,9 @@ function initDatabase() {
         announcement_content: '',
         announcement_version: '',
         // 只放行广场来源的图床，广场代为取图（见 server.js 的图片中转）。这个图床的主人已把广场加进防盗链白名单。
-        referer_image_hosts: 'img.typhoon8191.uk'
+        referer_image_hosts: 'img.typhoon8191.uk',
+        // 被要求更换密码时，收不到邮件的人可以用当前密码换新密码（见 server.js 的 /api/user/password-renewal）。
+        old_password_renewal: 'true'
     };
     const upsertSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
     for (const [key, value] of Object.entries(defaultSettings)) {

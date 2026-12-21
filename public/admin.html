@@ -1074,12 +1074,24 @@
                                 <p class="text-sm text-gray-500 mb-4">发现账号被盗用时使用。所有账号（包括审核员和管理员）的登录立即失效，每个人都要重新输入密码登录，未用完的邮箱验证码也会作废。点完后你也会退出后台。</p>
                                 <label class="flex items-center gap-2 text-sm text-gray-700 mb-4">
                                     <input v-model="requirePasswordChange" type="checkbox" class="w-4 h-4 rounded">
-                                    同时要求所有用户用绑定邮箱的验证码更换新密码，换好之前和访客一样
+                                    同时要求所有用户更换新密码，换好之前和访客一样
                                 </label>
                                 <button @click="revokeAllSessions" :disabled="revokingSessions" class="inline-flex items-center gap-2 bg-red-600 text-white px-6 py-2.5 rounded-xl hover:bg-red-700 transition text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed">
                                     {{ revokingSessions ? '处理中...' : '让所有人重新登录' }}
                                 </button>
                                 <p v-if="revokeResult" class="mt-3 text-sm text-green-700">{{ revokeResult }}</p>
+
+                                <div class="mt-8 pt-6 border-t border-gray-100">
+                                    <h3 class="text-lg font-bold text-gray-900 mb-2">收不到邮件时用旧密码换新密码</h3>
+                                    <p class="text-sm text-gray-500 mb-4">被要求更换密码的用户，默认要用绑定邮箱的验证码。打开这项后，收不到邮件的人可以输入当前密码直接换新密码。审核员账号、12 月 19 日以后换过邮箱或密码的账号仍然只能用邮箱验证码。每次使用都记在操作日志的「账号」类里，发现有人冒用就关掉。</p>
+                                    <label class="flex items-center gap-2 text-sm text-gray-700 mb-4">
+                                        <input v-model="siteSettings.old_password_renewal" true-value="true" false-value="false" type="checkbox" class="w-4 h-4 rounded">
+                                        允许用当前密码更换密码
+                                    </label>
+                                    <button @click="saveOldPasswordRenewal" :disabled="settingsSaving" class="bg-blue-600 text-white px-6 py-2 rounded-xl hover:bg-blue-700 transition text-sm font-medium disabled:opacity-50">
+                                        {{ settingsSaving ? '保存中...' : '保存' }}
+                                    </button>
+                                </div>
                             </div>
 
                             <!-- Image relay for hosts that only accept the plaza as referrer -->
@@ -1837,7 +1849,8 @@
                     file_changed: '换了文件', audience: '分区', views_count: '浏览', downloads_count: '下载',
                     comment_heat_count: '评论热度', content: '内容', email: '邮箱', users: '下线用户', admins: '下线管理员',
                     require_password_change: '要求改密码', operation: '方式', newapi_user_id: 'STA1N API 用户',
-                    changed: '改了', review_reset: '重新送审', refreshed_latest_rank: '刷新排序'
+                    changed: '改了', review_reset: '重新送审', refreshed_latest_rank: '刷新排序',
+                    email_bound: '已绑邮箱'
                 };
                 function summarizeLog(log) {
                     const d = log?.details_json || {};
@@ -1965,6 +1978,7 @@
                         add_quota: '增加下载次数',
                         bind_email: '绑定邮箱',
                         reset_password_by_email: '邮箱重置密码',
+                        renew_password_by_old_password: '旧密码换新密码',
                         update_user_preferences: '更新个人设置',
                         change_username: '修改用户名',
                         update_author_bio: '修改作者简介',
@@ -2259,12 +2273,31 @@
                     }
                 }
 
+                async function saveOldPasswordRenewal() {
+                    const value = siteSettings.old_password_renewal === 'false' ? 'false' : 'true';
+                    settingsSaving.value = true;
+                    try {
+                        const resp = await fetch(API_BASE + '/api/admin/settings', {
+                            method: 'PUT', headers: authHeaders(),
+                            body: JSON.stringify({ old_password_renewal: value })
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (!resp.ok) throw new Error(data.error || '保存失败');
+                        siteSettings.old_password_renewal = value;
+                        showToast(value === 'true' ? '已允许用当前密码更换密码' : '已关闭，只能用邮箱验证码更换密码', 'success');
+                    } catch (err) {
+                        showToast(err.message || '保存失败', 'error');
+                    } finally {
+                        settingsSaving.value = false;
+                    }
+                }
+
                 const revokingSessions = ref(false);
                 const revokeResult = ref('');
                 const requirePasswordChange = ref(true);
                 async function revokeAllSessions() {
                     const message = '所有账号（包括审核员和管理员）的登录会立即失效，每个人都要重新登录，正在进行的上传或下载可能中断。'
-                        + (requirePasswordChange.value ? '用户登录后要先用绑定邮箱的验证码更换新密码，换好之前和访客一样。' : '') + '确定继续吗？';
+                        + (requirePasswordChange.value ? '用户登录后要先更换新密码，换好之前和访客一样。' : '') + '确定继续吗？';
                     if (!await askAction('让所有人重新登录', message, '全部下线', {destructive:true})) return;
                     revokingSessions.value = true;
                     revokeResult.value = '';
@@ -2431,7 +2464,7 @@
                     siteSettings, showcaseForm, showcaseSaving, saveShowcase, announcementSaving, emailSettings, emailSettingsSaving, turnstileSettings, turnstileSettingsSaving, newApiSettings, newApiSettingsSaving,
                     settingsSaving, loadSettings, saveSettings, pushAnnouncement, disableAnnouncement, saveEmailSettings, saveTurnstileSettings, saveNewApiSettings,
                     dataExporting, dataImporting, importResult, exportProgress, exportData, importData,
-                    revokingSessions, revokeResult, revokeAllSessions, requirePasswordChange, saveImageRelayHosts
+                    revokingSessions, revokeResult, revokeAllSessions, requirePasswordChange, saveImageRelayHosts, saveOldPasswordRenewal
                 };
             }
         });

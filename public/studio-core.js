@@ -1426,7 +1426,10 @@ const app = createApp({
         const showEmailBindModal = ref(false);
         // 更换密码一律走邮箱验证（借用找回密码的两步）。forced：登录后被要求更换，改好前不建立登录，和访客一样。
         // bindToken：还没绑邮箱的账号先用这次登录绑定邮箱，只用于绑定，不保存。
-        const passwordRenewal = reactive({ active: false, forced: false, username: '', bindToken: '' });
+        const passwordRenewal = reactive({ active: false, forced: false, username: '', bindToken: '', byPassword: false, emailJustBound: false });
+        // 收不到邮件时，用当前密码换新密码；后台关掉后这条路就不显示。
+        const renewForm = reactive({ currentPassword: '', newPassword: '', confirm: '' });
+        const oldPasswordRenewalOpen = ref(true);
         const bindEmailForm = reactive({ email: '', emailCode: '', currentPassword: '' });
         const bindEmailError = ref('');
         const bindEmailMessage = ref('');
@@ -1478,13 +1481,13 @@ const app = createApp({
         const cooldownTimers = new Map();
         const authTitle = computed(() => {
             if (userAuthMode.value === 'register') return '注册账号';
-            if (userAuthMode.value === 'forgot' && passwordRenewal.active) return forgotStep.value === 'password' ? '设置新密码' : '更换密码';
+            if (userAuthMode.value === 'forgot' && passwordRenewal.active) return !passwordRenewal.byPassword && forgotStep.value === 'password' ? '设置新密码' : '更换密码';
             if (userAuthMode.value === 'forgot') return forgotStep.value === 'password' ? '设置新密码' : '找回密码';
             return '登录';
         });
         const authSubtitle = computed(() => {
             if (userAuthMode.value === 'register') return '用邮箱验证码完成注册，注册即送 2 次下载机会';
-            if (userAuthMode.value === 'forgot' && passwordRenewal.active) return '为了广场安全，请更换新密码';
+            if (userAuthMode.value === 'forgot' && passwordRenewal.active) return passwordRenewal.byPassword ? '收不到邮件时，输入当前密码换一个新密码' : '为了广场安全，请更换新密码';
             if (userAuthMode.value === 'forgot') {
                 return forgotStep.value === 'password'
                     ? '验证码对上了，设置一个新密码吧'
@@ -1877,6 +1880,10 @@ const app = createApp({
         let focusAfterStep = '';
         const authStepEntered = () => {
             const form = document.querySelector('.st-access form');
+            if (userAuthMode.value === 'forgot' && passwordRenewal.byPassword) {
+                form?.querySelector('#st-current-password')?.focus();
+                return;
+            }
             if (userAuthMode.value === 'forgot' && forgotStep.value === 'password') {
                 form?.querySelector('#st-new-password')?.focus();
                 return;
@@ -1897,6 +1904,7 @@ const app = createApp({
         const handleUserAuth = async () => {
             userAuthError.value = '';
             emailCodeMessage.value = '';
+            if (userAuthMode.value === 'forgot' && passwordRenewal.active && passwordRenewal.byPassword) return renewWithCurrentPassword();
             const isRegister = userAuthMode.value === 'register';
             const isForgot = userAuthMode.value === 'forgot';
             if (isForgot && forgotStep.value === 'verify') return verifyForgotCode();
@@ -1928,7 +1936,7 @@ const app = createApp({
                 if (isForgot && passwordRenewal.active) {
                     const username = passwordRenewal.username || userAuthForm.email;
                     const newPassword = userAuthForm.password;
-                    Object.assign(passwordRenewal, { active: false, forced: false, username: '', bindToken: '' });
+                    Object.assign(passwordRenewal, { active: false, forced: false, username: '', bindToken: '', byPassword: false, emailJustBound: false });
                     userAuthMode.value = 'login';
                     Object.assign(userAuthForm, { username, password: newPassword, email: '', emailCode: '' });
                     forgotConfirm.value = '';
@@ -1955,7 +1963,7 @@ const app = createApp({
                         startPasswordRenewal({ email: data.user.email, username, forced: true });
                     } else {
                         // 没绑邮箱：先用这次登录绑定邮箱，绑好再换密码。
-                        Object.assign(passwordRenewal, { active: true, forced: true, username, bindToken: data.token });
+                        Object.assign(passwordRenewal, { active: true, forced: true, username, bindToken: data.token, byPassword: false, emailJustBound: false });
                         userAuthForm.password = '';
                         showUserAuthModal.value = false;
                         Object.assign(bindEmailForm, { email: '', emailCode: '', currentPassword: '' });
@@ -1992,7 +2000,7 @@ const app = createApp({
         const handleUserLogout = async () => {
             if (passwordRenewal.bindToken) {
                 // 更换密码途中还没真正登录：放弃就回到访客。
-                Object.assign(passwordRenewal, { active: false, forced: false, username: '', bindToken: '' });
+                Object.assign(passwordRenewal, { active: false, forced: false, username: '', bindToken: '', byPassword: false, emailJustBound: false });
                 showEmailBindModal.value = false;
                 return;
             }
@@ -2030,7 +2038,7 @@ const app = createApp({
         // 12 月 21 日关闭无审核区时由系统统一下架，不是审核员的退回。
         const isSystemRejection = reason => /^无审核区已关闭/.test(String(reason || ''));
         const startPasswordRenewal = ({ email, username, forced }) => {
-            Object.assign(passwordRenewal, { active: true, forced, username: username || email, bindToken: '' });
+            Object.assign(passwordRenewal, { active: true, forced, username: username || email, bindToken: '', byPassword: false, emailJustBound: false });
             userAuthMode.value = 'forgot';
             Object.assign(userAuthForm, { username: '', email, password: '', emailCode: '' });
             forgotConfirm.value = '';
@@ -2044,6 +2052,50 @@ const app = createApp({
             }
             showUserSettingsModal.value = false;
             startPasswordRenewal({ email: currentUser.value.email, username: currentUser.value.username, forced: false });
+        };
+
+        // 收不到邮件：输入当前密码换新密码。审核员、事件期间换过邮箱或密码的账号，服务器会拒绝并说明原因。
+        const canRenewByPassword = computed(() => passwordRenewal.active && passwordRenewal.forced
+            && !passwordRenewal.emailJustBound && oldPasswordRenewalOpen.value);
+        const useCurrentPasswordRenewal = () => {
+            Object.assign(renewForm, { currentPassword: '', newPassword: '', confirm: '' });
+            userAuthError.value = '';
+            emailCodeMessage.value = '';
+            passwordRenewal.byPassword = true;
+        };
+        const useEmailRenewal = () => {
+            userAuthError.value = '';
+            passwordRenewal.byPassword = false;
+        };
+        const renewWithCurrentPassword = async () => {
+            const { currentPassword, newPassword, confirm } = renewForm;
+            if (!currentPassword) return (userAuthError.value = '请输入当前密码');
+            if (newPassword.length < 6) return (userAuthError.value = '新密码至少 6 位');
+            if (newPassword !== confirm) return (userAuthError.value = '两次输入的新密码不一样');
+            if (newPassword === currentPassword) return (userAuthError.value = '新密码不能和旧密码一样');
+            try {
+                const resp = await fetch(API_BASE + '/api/user/password-renewal', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: passwordRenewal.username, currentPassword, newPassword })
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) {
+                    if (data.code === 'OLD_PASSWORD_RENEWAL_OFF') oldPasswordRenewalOpen.value = false;
+                    userAuthError.value = data.error || '更换失败';
+                    return;
+                }
+                // 换好了：和邮箱换密码一样，直接用新密码登录。
+                const { username } = passwordRenewal;
+                Object.assign(passwordRenewal, { active: false, forced: false, username: '', bindToken: '', byPassword: false, emailJustBound: false });
+                Object.assign(renewForm, { currentPassword: '', newPassword: '', confirm: '' });
+                userAuthMode.value = 'login';
+                Object.assign(userAuthForm, { username, password: newPassword, email: '', emailCode: '' });
+                await nextTick();
+                return handleUserAuth();
+            } catch {
+                userAuthError.value = '网络错误';
+            }
         };
 
         const bindHeaders = () => passwordRenewal.bindToken
@@ -2069,6 +2121,8 @@ const app = createApp({
                     const { username } = passwordRenewal;
                     showEmailBindModal.value = false;
                     startPasswordRenewal({ email: data.user?.email || bindEmailForm.email, username, forced: true });
+                    // 刚收到过绑定验证码，说明邮箱收得到；服务器也不让这次换绑过的账号用旧密码。
+                    passwordRenewal.emailJustBound = true;
                     return;
                 }
                 userToken.value = data.token;
@@ -2409,6 +2463,7 @@ const app = createApp({
             hiddenPopularTags.value = parseTagSetting(settings.hidden_popular_tags);
             hiddenTagLibrary.value = parseTagSetting(settings.hidden_tag_library);
             tipsEnabled.value = Boolean(settings.tips_enabled);
+            oldPasswordRenewalOpen.value = settings.old_password_renewal !== 'false';
             const nextTurnstileSiteKey = String(settings.turnstile_site_key || '').trim();
             const turnstileKeyChanged = nextTurnstileSiteKey !== turnstileSiteKey.value;
             turnstileSiteKey.value = nextTurnstileSiteKey;
@@ -6217,7 +6272,7 @@ const app = createApp({
         watch(() => showUserAuthModal.value, (val) => {
             if (val) resetTurnstile();
             else if (!showEmailBindModal.value) resetTurnstile();
-            if (!val && !passwordRenewal.bindToken) Object.assign(passwordRenewal, { active: false, forced: false, username: '' });
+            if (!val && !passwordRenewal.bindToken) Object.assign(passwordRenewal, { active: false, forced: false, username: '', byPassword: false, emailJustBound: false });
         });
         watch(() => userAuthMode.value, (val) => {
             if (showUserAuthModal.value) resetTurnstile();
@@ -6435,6 +6490,7 @@ const app = createApp({
             authTitle, authSubtitle, emailCodeSending, emailCodeCooldown, emailCodeMessage,
             handleUserAuth, handleUserLogout, sendAuthEmailCode,
             passwordRenewal, openPasswordChange, isSystemRejection,
+            renewForm, canRenewByPassword, useCurrentPasswordRenewal, useEmailRenewal,
             showEmailBindModal, emailChangeMode, openEmailChange, bindEmailForm, bindEmailError, bindEmailMessage, bindEmailSending, bindEmailCooldown, sendBindEmailCode, handleBindEmail,
             showNewApiModal, newApiRewardLoading, newApiSaving, newApiUnbinding, newApiRedeeming, newApiReward, newApiForm,
             openNewApiModal, rewardError, tipsError, tipsLoading, loadReceivedTips, bindNewApiUser, unbindNewApiUser, redeemNewApiQuota, formatCookieAmount,

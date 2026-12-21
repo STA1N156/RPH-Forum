@@ -2692,6 +2692,14 @@ app.post('/api/user/register', guardAsync(async (req, res) => {
     }
 }));
 
+// Either the username or the verified email logs in; a username that looks like an email wins.
+function findUserForLogin(username) {
+    return db.prepare('SELECT * FROM users WHERE username = ?').get(username)
+        || (String(username).includes('@')
+            ? db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE AND email_verified = 1').get(normalizeEmail(username))
+            : null);
+}
+
 app.post('/api/user/login', guardAsync(async (req, res) => {
     const { username, password } = req.body;
     if (!username || !password) {
@@ -2705,11 +2713,7 @@ app.post('/api/user/login', guardAsync(async (req, res) => {
         return res.status(429).json({ error: loginRate.reason });
     }
 
-    // Either the username or the verified email logs in; a username that looks like an email wins.
-    const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username)
-        || (String(username).includes('@')
-            ? db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE AND email_verified = 1').get(normalizeEmail(username))
-            : null);
+    const user = findUserForLogin(username);
     if (!user) {
         return res.status(401).json({ error: '账号或密码错误' });
     }
@@ -3059,6 +3063,81 @@ app.post('/api/user/forgot-password/reset', guardAsync(async (req, res) => {
         console.error('Forgot password reset error:', err);
         res.status(500).json({ error: '重置密码失败' });
     }
+}));
+
+// 被要求更换密码、又收不到邮件的人，可以输入当前密码直接换新密码。
+// 邮箱验证码挡的是"密码已经落到别人手里"：12 月 19 日 17:47（北京时间）新工作台上线，简介漏洞从那时起能被利用，
+// 那之后换过邮箱或密码的账号，现在知道密码的可能就是攻击者；审核员账号权限大。这两类仍只认邮箱验证码。
+// 管理员可以在后台「登录安全」里关掉这条路。
+const PASSWORD_INCIDENT_SINCE = '2026-12-19T09:47:00.000Z';
+const INCIDENT_CREDENTIAL_ACTIONS = ['bind_email', 'reset_password_by_email', 'change_password'];
+
+function oldPasswordRenewalEnabled() {
+    return getSettingValue('old_password_renewal') !== 'false';
+}
+
+function credentialsChangedSinceIncident(userId) {
+    const actions = INCIDENT_CREDENTIAL_ACTIONS.map(() => '?').join(', ');
+    return Boolean(db.prepare(`
+        SELECT 1 FROM operation_logs
+        WHERE action IN (${actions}) AND user_type = 'user' AND user_id = ?
+          AND julianday(created_at) >= julianday(?)
+        LIMIT 1
+    `).get(...INCIDENT_CREDENTIAL_ACTIONS, userId, PASSWORD_INCIDENT_SINCE));
+}
+
+app.post('/api/user/password-renewal', guardAsync(async (req, res) => {
+    if (!oldPasswordRenewalEnabled()) {
+        return res.status(403).json({ error: '现在只能用绑定邮箱的验证码更换密码', code: 'OLD_PASSWORD_RENEWAL_OFF' });
+    }
+    const username = String(req.body?.username || '');
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newPassword = String(req.body?.newPassword || '');
+    if (!username || !currentPassword || !newPassword) {
+        return res.status(400).json({ error: '请输入账号、当前密码和新密码' });
+    }
+    if (newPassword.length < 6) return res.status(400).json({ error: '新密码长度至少6位' });
+
+    // 和登录共用一份次数限制：换着接口猜密码，不会多出机会。
+    const ip = getRequestIp(req);
+    const rate = checkUserLoginRate(ip, username);
+    if (rate.blocked) {
+        res.set('Retry-After', String(rate.retryAfter));
+        return res.status(429).json({ error: rate.reason });
+    }
+    const user = findUserForLogin(username);
+    if (!user) return res.status(401).json({ error: '账号或当前密码不正确' });
+    if (user.is_banned) {
+        return res.status(403).json({ error: user.ban_reason ? `账号已被封禁：${user.ban_reason}` : '账号已被封禁' });
+    }
+    if (!user.password_hash || !(await bcrypt.compare(currentPassword, user.password_hash))) {
+        return res.status(401).json({ error: '账号或当前密码不正确' });
+    }
+    if (!user.must_change_password) {
+        return res.status(400).json({ error: '这个账号不用更换密码，直接登录就行' });
+    }
+    if (isModeratorUser(user)) {
+        return res.status(403).json({ error: '审核员账号请用绑定邮箱的验证码更换密码', code: 'OLD_PASSWORD_RENEWAL_DENIED' });
+    }
+    if (credentialsChangedSinceIncident(user.id)) {
+        return res.status(403).json({ error: '这个账号 12 月 19 日以后换过邮箱或密码，请用邮箱验证码更换；收不到的话请联系管理员', code: 'OLD_PASSWORD_RENEWAL_DENIED' });
+    }
+    if (await bcrypt.compare(newPassword, user.password_hash)) {
+        return res.status(400).json({ error: '新密码不能和旧密码一样' });
+    }
+
+    const hash = await bcrypt.hash(newPassword, 12);
+    // 密码和标记都没变才写入：同时提交两次，只有一次生效。
+    const result = db.prepare(`
+        UPDATE users SET password_hash = ?, must_change_password = 0, token_version = COALESCE(token_version, 0) + 1
+        WHERE id = ? AND must_change_password = 1 AND password_hash = ?
+    `).run(hash, user.id, user.password_hash);
+    if (!result.changes) return res.status(409).json({ error: '密码刚刚已经换过了，请用新密码登录' });
+    logOperation({
+        userType: 'user', userId: user.id, username: user.username, action: 'renew_password_by_old_password',
+        targetType: 'user', targetId: String(user.id), ip, details: { email_bound: userEmailBound(user) }
+    });
+    res.json({ success: true });
 }));
 
 app.get('/api/user/newapi/reward', authenticateUser, (req, res) => {
@@ -9216,7 +9295,9 @@ const PUBLIC_SETTINGS_KEYS = new Set([
     'announcement_content',
     'announcement_enabled',
     'announcement_version',
-    'turnstile_site_key'
+    'turnstile_site_key',
+    // 工作台据此决定要不要显示「用当前密码换新密码」。
+    'old_password_renewal'
 ]);
 
 app.get('/api/settings', (req, res) => {
@@ -9249,7 +9330,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
     'popular_tags', 'tag_library',
     'hidden_popular_tags', 'hidden_tag_library',
     'announcement_title', 'announcement_content', 'announcement_enabled', 'announcement_version',
-    'referer_image_hosts'
+    'referer_image_hosts', 'old_password_renewal'
 ]);
 
 const TAG_SETTING_KEYS = new Set([
@@ -9309,6 +9390,9 @@ app.put('/api/admin/settings', authenticateAdmin, (req, res) => {
         }
         if (Object.prototype.hasOwnProperty.call(updates, 'announcement_enabled')) {
             updates.announcement_enabled = updates.announcement_enabled === true || String(updates.announcement_enabled) === 'true' ? 'true' : 'false';
+        }
+        if (Object.prototype.hasOwnProperty.call(updates, 'old_password_renewal')) {
+            updates.old_password_renewal = updates.old_password_renewal === true || String(updates.old_password_renewal) === 'true' ? 'true' : 'false';
         }
         if (Object.prototype.hasOwnProperty.call(updates, 'referer_image_hosts')) {
             const hosts = parseImageRelayHosts(updates.referer_image_hosts);
@@ -9379,7 +9463,7 @@ const LOG_ACTION_CATEGORY = {
         'admin_adjust_heat', 'admin_adjust_ui_template_heat'],
     comment: ['admin_delete_comment', 'delete_own_comment', 'admin_delete_ui_template_comment', 'delete_own_ui_template_comment'],
     money: ['newapi_redeem', 'tip_author', 'bind_newapi_user', 'unbind_newapi_user', 'admin_update_user_credits', 'add_quota'],
-    account: ['register', 'login', 'change_username', 'update_author_bio', 'update_user_preferences', 'bind_email', 'reset_password_by_email'],
+    account: ['register', 'login', 'change_username', 'update_author_bio', 'update_user_preferences', 'bind_email', 'reset_password_by_email', 'renew_password_by_old_password'],
     system: ['admin_login', 'revoke_all_sessions', 'admin_ban_ip', 'admin_unban_ip', 'admin_ban_user', 'admin_unban_user',
         'admin_grant_moderator', 'admin_revoke_moderator', 'update_author_upload_rules', 'admin_export_database', 'admin_import_database']
 };
