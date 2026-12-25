@@ -65,6 +65,35 @@ function fetchDetail(id) {
     },
   };
 }
+// 提前取一张：鼠标在卡上停住、连着翻卡时，点开或翻到就直接有内容。
+// 只留最近一张、最多十秒，点了别的卡就中止，不多占流量。
+let hinted = null;
+function hintDetail(id) {
+  if (!id || hinted?.id === id || inFlight.has(id) || window.navigator?.connection?.saveData) return;
+  dropHint();
+  const lease = fetchDetail(id);
+  const entry = (hinted = { id, lease, timer: setTimeout(() => hinted === entry && dropHint(), 10000) });
+  lease.promise.catch(() => { if (hinted === entry) hinted = null; });
+}
+function dropHint() {
+  if (!hinted) return;
+  clearTimeout(hinted.timer);
+  hinted.lease.release();
+  hinted = null;
+}
+// 打开时先看有没有提前取好的这一张，没有再照常请求。
+function openDetail(id) {
+  if (hinted?.id !== id) {
+    dropHint();
+    return fetchDetail(id);
+  }
+  const { lease, timer } = hinted;
+  clearTimeout(timer);
+  hinted = null;
+  return lease;
+}
+// 用户正在一张张翻的时候才提前取下一张。
+let lastMove = { dir: 0, at: 0 };
 // 同一组作者操作。电脑放在标签下，手机留在原顶栏。
 const readerByline = `<button class="rd-author" :disabled="!card.uploader_user_id&&!data?.uploader_user_id" title="进入作者主页" @click="$emit('author',card.uploader_user_id?card:{...card,uploader_user_id:data?.uploader_user_id})">
         <square-avatar :uid="card.uploader_user_id||data?.uploader_user_id" :name="card.user"
@@ -124,6 +153,8 @@ const SquareReader = {
     failed: false,
     pending: false,
     detached: false,
+    // 打开动画放完才装前端预览。几份完整网页同时启动，会把动画卡住。
+    settled: false,
     used: {},
     transferMode: "",
     importProgress: null,
@@ -220,8 +251,9 @@ const SquareReader = {
       );
     },
     // Similar works by shared themes; the author's own works live on the author page.
+    // 在最底下，等打开动画放完再从全部作品里挑，不占开场那一下。
     similar() {
-      return typeof similarWorks === "function"
+      return this.settled && typeof similarWorks === "function"
         ? similarWorks(this.card, this.cards, 6)
         : [];
     },
@@ -307,10 +339,12 @@ const SquareReader = {
       this.$nextTick(() => this.measureInk(false));
     };
     addEventListener("resize", this.onResize);
-    this.$nextTick(() => {
-      this.measureInk(false);
-      setTimeout(() => this.$refs.tabs?.classList.add("ink-live"), 60);
-    });
+    // 目录下划线先用样式里的那一条，动画放完再量位置，不在开场时强制排版。
+    const ink = () => {
+      if (!this.disposed) this.measureInk();
+    };
+    if (window.SquareMotion?.idle) window.SquareMotion.idle().then(ink);
+    else this.$nextTick(ink);
     const saved = this.restore;
     if (saved) {
       this.expanded = !!saved.expanded;
@@ -326,6 +360,9 @@ const SquareReader = {
     }
     // 点击后直接开始读，在同一次封面过渡期间并行加载。
     if (!this.data) this.load();
+    // 从别处返回时要立刻回到原来的位置，不等动画。
+    if (saved || !window.SquareMotion?.idle) this.settled = true;
+    else window.SquareMotion.idle().then(() => (this.settled = true));
     const surface = this.$refs.poster;
     if (surface) {
       const source = window.SquareMotion?.cover?.(this.card.id);
@@ -552,7 +589,7 @@ const SquareReader = {
         const priorFavorites = this.card.favorite_count;
         const priorFollowers = this.card.currentFollowerCount;
         const prior = readerCountKeys.map(key => this.card[key]);
-        this.detailRequest = fetchDetail(this.card.id);
+        this.detailRequest = openDetail(this.card.id);
         const detail = await this.detailRequest.promise;
         if (this.disposed) return;
         // 列表和详情读同一个收藏数。请求期间刚点过收藏时，增删回执比详情更新。
@@ -570,6 +607,10 @@ const SquareReader = {
         this.syncMetrics(recent);
         this.failed = !!detail.previewUnavailable;
         this.$emit("seen", detail);
+        if (Date.now() - lastMove.at < 30000) {
+          const next = this.rows[this.position + lastMove.dir];
+          setTimeout(() => !this.disposed && hintDetail(next?.id), 400);
+        }
         if (!this.card.sample) {
           SquareAPI.api("/api/cards/" + this.card.id + "/view", {})
             .then((r) => {
@@ -592,15 +633,11 @@ const SquareReader = {
       const tabs = this.$refs.tabs;
       const on = tabs?.querySelector("[aria-current]");
       if (!on) return;
+      // 还在用按钮自带的下划线，不用量；等动画放完那一次再量。
+      if (!live && !tabs.classList.contains("ink-live")) return;
       tabs.style.setProperty("--ink-x", on.offsetLeft + "px");
       tabs.style.setProperty("--ink-w", on.offsetWidth + "px");
       if (live) tabs.classList.add("ink-live");
-    },
-    // Ambient light for the reader, taken from the cover itself.
-    tint(e) {
-      const color = window.SquareMotion?.tone(e.target);
-      const dialog = this.$el?.closest?.("dialog");
-      if (color && dialog) dialog.style.setProperty("--tone", color);
     },
     restorePosition() {
       this.$nextTick(() => {
@@ -694,7 +731,9 @@ const SquareReader = {
     },
     move(dir) {
       const row = this.rows[this.position + dir];
-      if (row) this.$emit("change", row);
+      if (!row) return;
+      lastMove = { dir, at: Date.now() };
+      this.$emit("change", row);
     },
     async copy() {
       try {
@@ -730,7 +769,7 @@ const SquareReader = {
         <div class="rd-visual" v-if="prefs.images">
           <button class="rd-art" ref="art" aria-label="放大封面" title="放大封面" @click="expandImage">
             <canvas v-if="!coverLoaded" ref="poster" aria-hidden="true" class="rd-poster"></canvas>
-            <img v-cover="$cover(card)" class="rd-print" :alt="card.name" @load="coverLoaded=true;tint($event)">
+            <img v-cover="$cover(card)" class="rd-print" :alt="card.name" @load="coverLoaded=true">
             <span class="rd-full"><ico n="Maximize2"/></span>
           </button>
           <span v-if="desktop&&(card.worldbook_entry_count||card.ui_template_variable_count)" class="rd-cover-facts">
@@ -778,6 +817,7 @@ const SquareReader = {
         <i class="rd-ink" aria-hidden="true"></i>
       </div>
       <div class="rd-content" ref="content">
+        <p v-if="(data||card).review_status==='unreviewed'" class="rd-free"><ico n="Gift"/><span>无收益区的作品只查过安全，广场不对质量作保证。下载不花次数。</span></p>
         <p v-if="mine&&data?.pending_revision" class="rd-revision" :class="data.pending_revision.status" role="status">
           <ico :n="data.pending_revision.status==='pending'?'Clock3':'CornerUpLeft'"/>
           <span v-if="data.pending_revision.status==='pending'">你看到的是待审的新版。审核期间，广场上的其他人看到的仍是现在公开的版本，过审后自动替换。</span>
@@ -798,7 +838,8 @@ const SquareReader = {
               <p v-else class="rd-note-short"><strong v-if="authorNote.update">{{authorNote.update.version || '更新'}}</strong>{{authorNote.update?.text || authorNote.text}}</p>
             </div>
             <div v-if="summary" class="rd-description">
-              <square-frame v-if="introBlocks" :intro="introBlocks" @escape="$emit('dismiss')"></square-frame>
+              <div v-if="introBlocks && !settled" class="rd-slot" aria-hidden="true"></div>
+              <square-frame v-else-if="introBlocks" :intro="introBlocks" @escape="$emit('dismiss')"></square-frame>
               <template v-else>
                 <div class="rd-prose rd-summary" :class="{clamped:longSummary&&!summaryOpen}" v-html="summaryHtml"></div>
                 <button v-if="longSummary" class="rd-unfold" @click="summaryOpen=!summaryOpen" :aria-expanded="summaryOpen">{{summaryOpen?'收起简介':'展开全部简介'}}<ico :n="summaryOpen?'ChevronUp':'ChevronDown'"/></button>
@@ -809,8 +850,8 @@ const SquareReader = {
         </section>
         <section v-if="hasOpening" class="rd-sec rd-open-sec" data-sec="开场白" aria-label="开场白">
           <h3>开场白<small v-if="interactiveOpening">可以直接点，不会发消息</small></h3>
-          <square-frame v-if="data&&!data.previewUnavailable" :display="data._display" mode="opening" @escape="$emit('dismiss')"></square-frame>
-          <div v-else-if="pending||!data" class="rd-slot" role="status">正在读取开场白…</div>
+          <square-frame v-if="settled&&data&&!data.previewUnavailable" :display="data._display" mode="opening" @escape="$emit('dismiss')"></square-frame>
+          <div v-else-if="pending||!data||!settled" class="rd-slot" role="status">正在读取开场白…</div>
         </section>
         <section class="rd-sec rd-setting" data-sec="设定" aria-label="设定">
           <h3>角色设定</h3>
@@ -835,7 +876,7 @@ const SquareReader = {
         </section>
         <section v-if="hasTemplates" class="rd-sec rd-ui" data-sec="模板" aria-label="UI 模板">
           <h3>UI 模板<small v-if="data?.templates.length>1">{{data.templates.length}} 个，可在预览里切换</small></h3>
-          <square-frame v-if="used['模板']&&data&&!data.previewUnavailable" :display="data._display" mode="templates" @escape="$emit('dismiss')"></square-frame>
+          <square-frame v-if="settled&&used['模板']&&data&&!data.previewUnavailable" :display="data._display" mode="templates" @escape="$emit('dismiss')"></square-frame>
           <div v-else class="rd-slot" role="status">{{data?.previewUnavailable?'这张卡的模板预览暂不可用':'滑到这里就载入模板预览…'}}</div>
         </section>
         <section class="rd-sec rd-talk-sec" data-sec="评论" aria-label="评论">
@@ -874,7 +915,7 @@ const SquareReader = {
         <small v-if="transferMode==='login'">下载和导入都要先登录。注册送 2 次下载机会；登录后每条 5 字以上的评论可换 2 次，每天最多 3 次。</small>
         <small v-else-if="transferMode==='sample'">本机预览为了好看，放了一些线上作品的介绍，但没有它们的卡片文件。正式站上同一个按钮会直接下载或导入。想试完整流程，可以用「我的空间 → 体验互动开场与导入」里的演示卡。</small>
         <small v-else-if="transferMode==='empty'">你的下载次数用完了。在已过审作品下发评论（5 字以上）每条可得 2 次，每天最多 3 次；作品过审另得 3 次。</small>
-        <small v-else>{{({free:'无收益区作品，下载不消耗次数',own:'这是你自己的作品，不消耗次数',mod:'审核员下载不消耗次数',again:'已获取过，重复下载不扣次数',paid:'首次获取会消耗 1 次下载次数，你现在还有 '+(user?.download_credits??0)+' 次'})[transferCost()]}}</small>
+        <small v-else>{{({free:'无收益区作品，下载不花次数',own:'这是你自己的作品，不消耗次数',mod:'审核员下载不消耗次数',again:'已获取过，重复下载不扣次数',paid:'首次获取会消耗 1 次下载次数，你现在还有 '+(user?.download_credits??0)+' 次'})[transferCost()]}}</small>
         <div>
           <button @click="transferMode=''" :disabled="sending">{{transferMode==='empty'||transferMode==='sample'?'知道了':'取消'}}</button>
           <button v-if="transferMode==='sample'" class="primary" @click="transferMode='';$emit('example')">去试演示卡</button>

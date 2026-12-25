@@ -5,8 +5,9 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 // 用一个可延迟渲染的列表跑真实的阅读位置逻辑，视口外的卡必须先取到才能定位。
-function list({ storage = new Map(), tab = "探索" } = {}) {
+function list({ storage = new Map(), tab = "探索", motion } = {}) {
   const ctx = {
+    SquareMotion: motion,
     Vue: { markRaw: x => x }, CSS: { escape: String }, cancelAnimationFrame() {},
     sessionStorage: { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k,v) },
   };
@@ -46,6 +47,19 @@ test("跳到未加载页，先补齐作品再按该页第一张定位", async ()
   assert.equal(app.end, 5);
   assert.equal(app.main.scrollTop, 9600);
   assert.equal(app.reading.placedId, "c97");
+});
+
+test("量位置之前先放开弹窗冻住的卡片，不然量出来的不对", async () => {
+  const steps = [];
+  const app = list({ motion: { letGo: () => steps.push("放开") } });
+  const find = app.main.querySelector;
+  app.main.querySelector = function (selector) { if (selector.includes("data-id")) steps.push("量位置"); return find.call(this, selector); };
+  await app.jump(2);
+  assert.equal(steps[0], "放开");
+  assert.ok(steps.includes("量位置"));
+  steps.length = 0;
+  app.reset();
+  assert.deepEqual(steps, ["放开"]);
 });
 
 test("排行榜从详情返回时按榜单行和吸顶标签定位，连续滚动与分页沿用相同名次", async () => {

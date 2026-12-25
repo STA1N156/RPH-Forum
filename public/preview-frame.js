@@ -170,10 +170,14 @@
             lastHeight = height;
             post('rph_iframe_resize', { height });
         }
+        // 预览还在屏幕外时，浏览器会暂停它的动画帧和尺寸监听。用计时器兜底，
+        // 滑到跟前时高度已经是对的，正文不会突然被撑开。
         function updateHeight() {
             if (scheduled) return;
             scheduled = true;
-            requestAnimationFrame(measure);
+            const run = () => { if (scheduled) measure(); };
+            requestAnimationFrame(run);
+            setTimeout(run, 180);
         }
         window.updateHeight = updateHeight; // Used by card scripts after async rendering.
         function start() {
@@ -187,7 +191,11 @@
         }
         if (document.body) start();
         else document.addEventListener('DOMContentLoaded', start, { once: true });
-        window.addEventListener('load', updateHeight);
+        window.addEventListener('load', () => {
+            updateHeight();
+            // 屏幕外收不到尺寸变化，页面自己的脚本排完版后再各量一次。
+            for (const wait of [400, 1200, 3000]) setTimeout(updateHeight, wait);
+        });
         window.addEventListener('resize', updateHeight);
         document.addEventListener('load', updateHeight, true);
         document.addEventListener('transitionend', updateHeight, true);

@@ -112,7 +112,8 @@
         const target = depth(location.pathname);
         if (source < 0 || target < 0 || source === target) return;
         function enter() {
-            if (reduced.matches || document.hidden) return;
+            // 支持整页过渡的浏览器已经按方向滑过一次，不再叠加。
+            if (reduced.matches || document.hidden || window.CSSViewTransitionRule) return;
             document.querySelector('main')?.animate?.([
                 { transform: target > source ? 'translateX(9px)' : 'translateX(-9px)' },
                 { transform: 'none' }

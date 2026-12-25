@@ -7,8 +7,12 @@
     <title>提丰杯 · 万相广场</title>
     <link rel="icon" href="/wanxiang.svg?v=3">
     <script src="/theme.js"></script>
-    <script src="/events/event-shell.js?v=20261219-nav4"></script>
-    <script src="/events/page-motion.js?v=20261219-nav4"></script>
+    <script>/* 跨页过渡的方向：往里走从右进，返回从左进。五个页面同一段，测试会核对一致。 */{const read=()=>{try{return JSON.parse(sessionStorage.getItem("forum-event-navigation-v2"))?.from}catch{}},came=read(),level=u=>{const p=u?new URL(u,location.href).pathname:"";return/^\/(studio|events\/archive)/.test(p)?1:p.startsWith("/events/")?2:0};addEventListener("pagereveal",e=>{const t=e.viewTransition,a=window.navigation?.activation;if(!t)return;const from=a?.from?.url||read()||came||document.referrer,moved=a?.navigationType==="traverse",step=moved&&a.from?.index>=0&&a.entry?.index>=0?a.entry.index-a.from.index:0,rise=level(location.href)-level(from),back=step?step<0:moved?rise<=0:rise<0,root=document.documentElement;root.dataset.nav=back?"back":"forward";t.finished.finally(()=>{delete root.dataset.nav})})}</script>
+    <script type="speculationrules">{"prefetch":[{"where":{"href_matches":"/events/*"},"eagerness":"moderate"}],"prerender":[{"where":{"href_matches":"/events/*"},"eagerness":"conservative"}]}</script>
+    <script src="/events/event-shell.js?v=633689720c"></script>
+    <script src="/events/page-motion.js?v=cd6e089765"></script>
+    <link rel="preload" as="image" href="/events/typhon/key-v3.webp" fetchpriority="high">
+    <link rel="preload" as="font" type="font/ttf" href="/fonts/ma-shan-zheng-cup.ttf" crossorigin>
     <link rel="stylesheet" href="/events/archive/base.css">
     <link rel="stylesheet" href="/events/typhon.css">
 </head>
@@ -38,11 +42,26 @@
             <button>关闭</button>
         </form>
     </dialog>
-    <div id="event"></div>
-    <script src="/vue.global.js"></script>
-    <script src="/events/typhon.js?v=20261219-v12c"></script>
+    <!-- 主视觉直接写在页面里，不等脚本就能看到；脚本启动后换成同样的内容。 -->
+    <div id="event"><main class="cup-page">
+        <section class="cup-hero" aria-labelledby="cup-title">
+            <img class="cup-hero-art" src="/events/typhon/key-v3.webp" width="1472" height="704" fetchpriority="high" alt="">
+            <div class="cup-hero-copy">
+                <p class="cup-organizer"><span class="cup-status live" style="visibility:hidden">进行中</span>RP Hub 官方赛事 · 第一届</p>
+                <h1 id="cup-title">提丰杯</h1>
+                <p class="cup-subtitle">RP 卡创作大奖赛</p>
+                <p class="cup-hero-meta">三个赛区独立评审，各取前十 · 奖池 4 万+ 饼干与 2,100 元京东 E 卡</p>
+                <div class="cup-hero-actions">
+                    <a class="cup-jump" href="#entry-title">报名与交稿</a>
+                    <button class="cup-poster-link" type="button">看赛事海报</button>
+                </div>
+            </div>
+        </section>
+    </main></div>
+    <script defer src="/vue.global.js"></script>
+    <script defer src="/events/typhon.js?v=969cfcf7cf"></script>
     <script>
-        Vue.createApp(TyphonCup, { onLeave: () => location.assign('/') }).mount('#event');
+        addEventListener('DOMContentLoaded', () => Vue.createApp(TyphonCup, { onLeave: () => location.assign('/') }).mount('#event'));
     </script>
 </body>
 </html>

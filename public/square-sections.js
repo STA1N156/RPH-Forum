@@ -52,7 +52,7 @@ const sectionsMixin = {
   }),
   computed: {
     catalogPage() {
-      return !["广场", "抽卡", "赛事", "排行榜"].includes(this.tab);
+      return !["广场", "抽卡", "赛事", "排行榜", "书单"].includes(this.tab);
     },
     pagedRanking() {
       return this.tab === "排行榜" && (this.ranking === "hot" || this.ranking === "favorites");
@@ -148,6 +148,7 @@ const sectionsMixin = {
       // 首页与账号尚在加载时，地址监听还没启动，切榜也要同步当前历史项。
       if (!this.ready) history.replaceState(this.pageState(), "", viewAddress(this.view()));
     },
+    fan: list => coverFan(list),
     readGroup(c, rows, source = "") {
       this.sequence = rows.map((x) => x.id);
       this.origin = source;

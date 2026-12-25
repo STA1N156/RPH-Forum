@@ -10,6 +10,7 @@ const ctx = {
   PreviewFrame: require("../public/preview-frame.js"),
   UiTemplatePreview: require("../public/ui-template-preview.js"),
   crypto:globalThis.crypto,
+  setTimeout() {},
 };
 const asset = filename => fs.readFileSync(path.join(__dirname, "../public", filename), "utf8");
 vm.runInNewContext(asset("square-frame.js"),ctx);
@@ -177,4 +178,32 @@ test("old introduction blocks and mixed Markdown keep their boundaries", () => {
     '<img src="picture.webp" alt="图">', "<details><summary>故事</summary>背景</details>",
     "```js\n<div>只显示代码</div>\n```", "用 `<style>` 表示样式",
   ]) assert.equal(parse(basic), null, basic);
+});
+
+test('简介按完整高度显示，页面里不再套一层滚动', () => {
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/square-reader.css'), 'utf8');
+    const rules = [...css.matchAll(/([^{}]*\.wx-frame-body[^{}]*)\{([^{}]*)\}/g)];
+    for (const [, selector, body] of rules)
+        assert.ok(!/max-height|overflow(?:-y)?:\s*(?:auto|scroll|hidden)/.test(body), selector.trim() + ' 不能限制高度');
+});
+
+test('量过的高度按内容和宽度记住，重新打开时直接用', () => {
+    const make = (width) => {
+        const el = { dataset: { rphFrameId: 'a' }, style: {}, clientWidth: width, offsetHeight: 520, contentWindow: {}, parentElement: null };
+        const frames = [{ id: 'a', html: '<!doctype html><p>同一份</p>' }];
+        const stage = { querySelectorAll: () => [el] };
+        return { el, vm: { ...component.methods, frames, $refs: { stage } } };
+    };
+    const first = make(665);
+    first.vm.prepare();
+    assert.equal(first.el.style.height, undefined);
+    first.vm.receive({ origin: 'null', source: first.el.contentWindow, data: { type: 'rph_iframe_resize', frameId: 'a', height: 1411 } });
+    assert.equal(first.el.style.height, '1411px');
+    assert.equal(first.el.dataset.ready, 'yes');
+    const again = make(665);
+    again.vm.prepare();
+    assert.equal(again.el.style.height, '1411px', '同样宽度直接用上次的高度');
+    const phone = make(390);
+    phone.vm.prepare();
+    assert.equal(phone.el.style.height, undefined, '宽度不同要重新量');
 });

@@ -7,12 +7,14 @@
     <title>纯爱杯成绩册 · 往届赛事 · 万相广场</title>
     <link rel="icon" href="/wanxiang.svg?v=3">
     <script src="/theme.js"></script>
-    <script src="/events/event-shell.js?v=20261219-nav4"></script>
-    <script src="/events/page-motion.js?v=20261219-nav4"></script>
+    <script>/* 跨页过渡的方向：往里走从右进，返回从左进。五个页面同一段，测试会核对一致。 */{const read=()=>{try{return JSON.parse(sessionStorage.getItem("forum-event-navigation-v2"))?.from}catch{}},came=read(),level=u=>{const p=u?new URL(u,location.href).pathname:"";return/^\/(studio|events\/archive)/.test(p)?1:p.startsWith("/events/")?2:0};addEventListener("pagereveal",e=>{const t=e.viewTransition,a=window.navigation?.activation;if(!t)return;const from=a?.from?.url||read()||came||document.referrer,moved=a?.navigationType==="traverse",step=moved&&a.from?.index>=0&&a.entry?.index>=0?a.entry.index-a.from.index:0,rise=level(location.href)-level(from),back=step?step<0:moved?rise<=0:rise<0,root=document.documentElement;root.dataset.nav=back?"back":"forward";t.finished.finally(()=>{delete root.dataset.nav})})}</script>
+    <script type="speculationrules">{"prefetch":[{"where":{"href_matches":"/events/*"},"eagerness":"moderate"}],"prerender":[{"where":{"href_matches":"/events/*"},"eagerness":"conservative"}]}</script>
+    <script src="/events/event-shell.js?v=633689720c"></script>
+    <script src="/events/page-motion.js?v=cd6e089765"></script>
     <link rel="stylesheet" href="/events/archive/base.css">
     <link rel="stylesheet" href="/events/archive/results.css">
     <link rel="stylesheet" href="/events/pure-love/theme.css">
-    <script src="/events/archive/results.js" defer></script>
+    <script src="/events/archive/results.js?v=1fdd6c181c" defer></script>
 </head>
 <body class="pure-love" id="top">
     <header class="masthead">

@@ -2,6 +2,8 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" /><base href="/?v=5"><script src="/theme.js"></script>
+    <script>/* 跨页过渡的方向：往里走从右进，返回从左进。五个页面同一段，测试会核对一致。 */{const read=()=>{try{return JSON.parse(sessionStorage.getItem("forum-event-navigation-v2"))?.from}catch{}},came=read(),level=u=>{const p=u?new URL(u,location.href).pathname:"";return/^\/(studio|events\/archive)/.test(p)?1:p.startsWith("/events/")?2:0};addEventListener("pagereveal",e=>{const t=e.viewTransition,a=window.navigation?.activation;if(!t)return;const from=a?.from?.url||read()||came||document.referrer,moved=a?.navigationType==="traverse",step=moved&&a.from?.index>=0&&a.entry?.index>=0?a.entry.index-a.from.index:0,rise=level(location.href)-level(from),back=step?step<0:moved?rise<=0:rise<0,root=document.documentElement;root.dataset.nav=back?"back":"forward";t.finished.finally(()=>{delete root.dataset.nav})})}</script>
+    <script type="speculationrules">{"prefetch":[{"where":{"href_matches":"/events/*"},"eagerness":"moderate"}],"prerender":[{"where":{"href_matches":"/events/*"},"eagerness":"conservative"}]}</script>
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <title>万相广场 · RP-Hub</title>
     <link rel="icon" href="wanxiang.svg?v=3" />
@@ -10,7 +12,7 @@
     <link rel="stylesheet" href="/square-draw.css?v=11" />
     <link rel="preload" href="fonts/ma-shan-zheng-cup.ttf" as="font" type="font/ttf" crossorigin />
     <script defer src="/square-motion.js?v=20261219.2"></script>
-    <script defer src="/events/page-motion.js?v=20261220-nav5"></script>
+    <script defer src="/events/page-motion.js?v=cd6e089765"></script>
     <script defer src="/forum-links.js"></script>
     <script defer fetchpriority="high" src="/vue.global.js"></script>
     <script defer fetchpriority="high" src="/square-discovery.js?v=8"></script>
@@ -21,6 +23,8 @@
     <script defer src="/square-reading.js?v=8"></script>
     <script defer src="/square-sections.js?v=11"></script>
     <script defer src="/square-draw.js?v=12"></script>
+    <script defer src="/card-list-rules.js?v=1"></script>
+    <script defer src="/square-lists.js?v=1"></script>
     <link rel="stylesheet" href="/square-reader.css?v=20261219.1" />
     <link rel="stylesheet" href="/square-tools.css?v=7" />
     <script defer src="/marked.min.js"></script>
@@ -43,6 +47,8 @@
     <script defer src="/square-reader.js?v=20261219.1"></script>
     <script defer src="/square.js?v=20261219.1"></script>
     <link rel="stylesheet" href="/card-import.css?v=1">
+    <link rel="stylesheet" href="/cover-hand.css?v=1">
+    <link rel="stylesheet" href="/square-lists.css?v=1">
   </head>
   <body>
     <div id="root">
@@ -327,7 +333,7 @@
                       @detail="readGroup(c,highlights[k],k)" @author="author" @channel="channel" @tag="pick"></square-work>
                   </div>
                 </section>
-                <section class="rail" id="popular" aria-label="热门榜单">
+                <section class="rail" id="popular" aria-label="热门榜单" v-if="brief<3">
                   <div class="rail-title">
                     <h2>
                       <ico n="Flame"></ico>
@@ -374,7 +380,7 @@
                     </div>
                   </div>
                 </section>
-                <section class="rail wx-rec" id="recommend" aria-label="随机推荐">
+                <section class="rail wx-rec" id="recommend" aria-label="随机推荐" v-if="brief<2">
                   <div class="rail-title">
                     <h2>
                       <ico n="Shuffle"></ico>
@@ -399,7 +405,7 @@
                   </div>
                   <button class="wx-rec-rules" @click="openRules"><ico n="BookOpenCheck"></ico>每 12 张怎么选：推荐规则</button>
                 </section>
-                <section class="rail" id="featured" aria-label="精选">
+                <section class="rail" id="featured" aria-label="精选" v-if="!brief">
                   <div class="rail-title">
                     <h2>
                       <ico n="Gem"></ico>
@@ -424,7 +430,7 @@
                       @detail="readGroup(c,highlights.featured,'featured')" @author="author" @channel="channel" @tag="pick"></square-work>
                   </div>
                 </section>
-                <div class="end-home">
+                <div class="end-home" v-if="!brief">
                   <button class="primary" @click="route('探索',{})">
                     探索全部作品
                     <ico n="ArrowRight"></ico>
@@ -433,8 +439,11 @@
               </template>
             </div>
             <square-draw v-else-if="tab==='抽卡'" :cards="partitionCards" :partition-scope="partitionScope" :images="p.images" :fetch-draw="drawFetch" :load-pool="drawPool" :viewer="user?.id" :site-tags="popularTags" :summary="p.summary" @channel="channel" @tag="pick" @author="author" @read="readGroup"></square-draw>
+            <square-lists v-else-if="tab==='书单'" :at="list" :user="user" :admin="admin" :moderator="moderator" :images="p.images" :cards="byId" :ensure="ensureCards" :find="findCards" :saved="savedIds" :seen="p.history"
+              @open="openList" @read="readGroup" @login="studio('login')" @notify="notify" @author="u=>u.id&&route('探索',{writer:{id:u.id,user:u.username}})"></square-lists>
             <section class="ev" v-else-if="tab==='赛事'" aria-label="赛事">
-              <div class="ev-hero" @mouseenter="heroHold=true" @mouseleave="heroHold=false">
+              <div class="ev-hero" @mouseenter="heroHold=true" @mouseleave="heroHold=false"
+                @touchstart.passive="touch=$event.touches.length===1?$event.touches[0]:null" @touchend.passive="swipeEvents">
                 <div v-for="(e,i) in events" :key="e.id" class="ev-slide" :class="{now:i===evSlide}" :aria-hidden="i!==evSlide">
                   <img :src="e.art" alt="" :style="{objectPosition:e.pos}" />
                 </div>
@@ -510,7 +519,7 @@
               <p v-else-if="failedShelves.includes(ranking)&&!boardRows.length" class="wx-rec-note wx-shelf-fail">这份榜单暂时没取到<button @click="retryShelf(ranking)" :disabled="retryingShelves.has(ranking)">{{retryingShelves.has(ranking)?'正在重试…':'重试'}}</button></p>
               <p v-else-if="!boardRows.length" class="wx-rec-note">暂无上榜作品</p>
               <div class="board-list" :class="{'favorite-board':ranking==='favorites'}">
-                <button class="board-entry" v-for="(c,i) in boardRows" :key="c.id" @click="readGroup(c,boardRows,rankLabel(ranking))" :data-id="c.id" :class="{podium:boardOffset+i<3}">
+                <button class="board-entry" v-for="(c,i) in brief?boardRows.slice(0,12):boardRows" :key="c.id" @click="readGroup(c,boardRows,rankLabel(ranking))" :data-id="c.id" :class="{podium:boardOffset+i<3}">
                   <em>{{boardOffset+i+1}}</em>
                   <img v-if="p.images" decoding="async" v-cover="$cover(c,240)" loading="lazy" alt="" />
                   <div>
@@ -523,7 +532,11 @@
               </div>
             </section>
             <template v-else>
-              <section v-if="writer" class="wx-author" aria-label="个人主页">
+              <section v-if="writer" class="wx-author" :class="{fanned:writerCovers.length}" aria-label="个人主页">
+                <div v-if="writerCovers.length" class="cover-hand deal" role="group" :aria-label="writer.user+'的主页封面'">
+                  <button v-for="c in fan(writerCovers)" :key="c.card.id" class="cover" :style="c.lean" :aria-label="'查看 '+c.card.name" :title="c.card.name" @click="readGroup(c.card,writerCovers,'主页封面')"><img v-cover="$cover(c.card,240)" alt="" decoding="async" draggable="false"></button>
+                </div>
+                <button v-if="ownPage&&writerCovers.length" class="wx-author-swap" @click="studio('covers')"><ico n="Images"></ico>换封面</button>
                 <div class="wx-author-main">
                   <square-avatar class="wx-author-avatar" :uid="writer.id" :at="writerInfo?.id===writer.id?writerInfo.avatar_updated_at:undefined"
                     :name="writer.user" :style="{background:results[0]?.color||'#596d8a'}" eager></square-avatar>
@@ -545,7 +558,7 @@
                     <p v-if="writerRole==='player'" class="wx-bio quiet">{{ownPage?'发布第一张卡后，这里就是你的作者主页。':'Ta 还没有公开的作品。'}}</p>
                     <p v-else-if="writer.id&&!writerIsAuthor" class="wx-bio quiet" role="status">{{writerLoadFailed?'主页信息加载失败。':'正在加载主页…'}}</p>
                     <dl v-else-if="writerIsAuthor" class="wx-author-stats">
-                      <div v-if="!writerTemplatesOnly"><dt>公开角色卡</dt><dd>{{writerInfo.card_count}}</dd></div>
+                      <div v-if="!writerTemplatesOnly"><dt>公开角色卡</dt><dd>{{writerInfo.card_count+(writerInfo.unreviewed_count||0)}}</dd></div>
                       <div><dt>关注者</dt><dd>{{writerInfo?.follower_count??'—'}}</dd></div>
                       <div><dt>收到打赏</dt><dd>{{writerTips.length>=tipLimit?tipLimit+'+':writerTips.length}}<small> 次</small></dd></div>
                       <div v-if="writerInfo.template_count"><dt>UI 模板</dt><dd>{{writerInfo.template_count}}</dd></div>
@@ -686,6 +699,15 @@
                   </button>
                 </div>
               </div>
+              <div v-if="tab==='无收益区'" class="wx-free">
+                <ico n="Gift"></ico>
+                <p>大家自愿分享的卡，随便逛！这里只查安全，不看质量，广场不作保证。下载不花次数。</p>
+                <button @click="uploadHere">我也投一张<ico n="ChevronRight"></ico></button>
+              </div>
+              <div v-if="writer&&writerInfo?.unreviewed_count&&writerInfo.card_count" class="wx-zones" :class="{free:inFreeZone}" role="group" aria-label="作品分区">
+                <button :class="{on:!inFreeZone}" :aria-pressed="!inFreeZone" @click="setZone('')">收益区<small>{{writerInfo.card_count}}</small></button>
+                <button :class="{on:inFreeZone}" :aria-pressed="inFreeZone" @click="setZone('unreviewed')">无收益区<small>{{writerInfo.unreviewed_count}}</small></button>
+              </div>
               <button class="mobile wx-person" v-if="mine[tab]&&tab!=='收藏'" @click="open('我的空间')">
                 <square-avatar v-if="user" :uid="user.id" :at="user.avatar_updated_at" :name="user.username" eager></square-avatar>
                 <ico v-else n="UserRound"></ico>{{user?.username||'登录 / 注册'}}<span>我的空间</span><ico n="ChevronRight"></ico></button>
@@ -744,7 +766,7 @@
               <p v-else-if="remoteSpec&&!results.length&&!remote.done&&!remote.paused" class="wx-remote-note">正在加载作品…</p>
               <div class="empty" v-else-if="!results.length&&(tab!=='收藏'||savedIds.length)">
                 <h3>
-                  {{remote.paused?'前面几页没有符合条件的作品':zone==='unreviewed'?'无收益区还没有作品':writer&&!chips.some(([k])=>k!=='writer')?'暂无可显示的角色卡':chips.length?'没有符合条件的作品':tab==='收藏'?(savedSearch.trim()?'没有匹配的收藏':'当前分区没有可显示的收藏'):tab==='足迹'?'还没有浏览记录':tab==='关注'?'关注作者后，在这里看作品更新':'暂时没有作品'}}
+                  {{remote.paused?'前面几页没有符合条件的作品':inFreeZone&&!chips.length?'无收益区还没有作品':writer&&!chips.some(([k])=>k!=='writer')?'暂无可显示的角色卡':chips.length?'没有符合条件的作品':tab==='收藏'?(savedSearch.trim()?'没有匹配的收藏':'当前分区没有可显示的收藏'):tab==='足迹'?'还没有浏览记录':tab==='关注'?'关注作者后，在这里看作品更新':'暂时没有作品'}}
                 </h3>
                 <button v-if="remoteSpec&&remote.paused" @click="remoteMore">继续往后找</button>
                 <button v-else-if="writer&&!chips.some(([k])=>k!=='writer')" @click="route('探索',{})">去看看别的作品</button>
@@ -766,7 +788,7 @@
               </div>
               </template>
             </template>
-              <div ref="tail" class="tail" v-if="pagedList&&results.length">
+              <div ref="tail" class="tail" v-if="pagedList&&results.length&&!brief">
                 <template v-if="!p.flow">
                   <button :disabled="page===1" @click="jump(page-1)">上一页</button>
                   <button @click="open('跳转到指定页')">{{page}} / {{pages}}</button>
@@ -783,7 +805,7 @@
               </div>
           </div>
         </main>
-        <div class="float" v-if="scrolled&&!drawer">
+        <div class="float" v-if="scrolled&&!drawer&&!/^new$|edit$/.test(list)">
           <button v-if="pagedList&&pages>1" @click="open('跳转到指定页')" title="跳转页码">{{page}} / {{pages}}</button>
           <button @click="main.scrollTo({top:0,behavior:'smooth'})" aria-label="回到顶部">
             <ico n="ArrowUp"></ico>
@@ -1145,11 +1167,40 @@
           <transition name="wx-fadeout"><div class="toast" v-if="message&&panel?.open" role="status">{{message}}</div></transition>
         </dialog>
         <dialog ref="spaceDialog" class="hub-layer" :aria-label="spaceForm?.title" @cancel.prevent="closeSpaceForm()">
-          <template v-if="spaceForm">
+          <div v-if="spaceForm?.native" class="wx-signin-veil" @click.self="closeSpaceForm()">
+            <section class="wx-signin" aria-labelledby="wx-signin-title">
+              <div class="wx-signin-head">
+                <img src="/wanxiang.svg?v=3" alt="" width="32" height="32"><b>万相广场</b>
+                <button type="button" class="wx-signin-x" aria-label="关闭登录窗口" @click="closeSpaceForm()"><ico n="X"></ico></button>
+              </div>
+              <h2 id="wx-signin-title">登录</h2>
+              <p class="wx-signin-sub">登录后评论可获取下载次数</p>
+              <form @submit.prevent="submitSignin" novalidate>
+                <label>用户名或邮箱
+                  <input ref="signinName" name="username" type="text" v-model="signin.username" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="用户名或邮箱">
+                </label>
+                <label>密码
+                  <span class="wx-signin-pass">
+                    <input ref="signinPassword" name="password" :type="signin.visible?'text':'password'" v-model="signin.password" autocomplete="current-password" enterkeyhint="go" placeholder="密码">
+                    <button type="button" :aria-label="signin.visible?'隐藏密码':'显示密码'" :aria-pressed="signin.visible" @click="signin.visible=!signin.visible"><ico :n="signin.visible?'EyeOff':'Eye'"></ico></button>
+                  </span>
+                </label>
+                <p v-if="signin.error" class="wx-signin-error" role="alert">{{signin.error}}</p>
+                <button type="submit" class="wx-signin-go" :aria-busy="signin.busy">{{signin.busy?'登录中…':'登录'}}<ico v-if="!signin.busy" n="ArrowRight"></ico></button>
+              </form>
+              <div class="wx-signin-foot">
+                <button type="button" class="link" @click="continueInStudio('register')">立即注册</button>
+                <button type="button" @click="continueInStudio('forgot')">忘记密码</button>
+              </div>
+            </section>
+          </div>
+          <template v-else-if="spaceForm">
             <div class="hub-loading" v-if="!spaceForm.ready" role="status">
-              <span>{{spaceForm.failed ? spaceForm.title+'加载失败' : '正在打开'+spaceForm.title+'…'}}</span>
-              <button v-if="spaceForm.failed" @click="retrySpaceForm">重试</button>
-              <button @click="closeSpaceForm()">取消</button>
+              <section class="hub-ghost" :aria-label="spaceForm.failed ? spaceForm.title+'加载失败' : '正在打开'+spaceForm.title">
+                <div class="hub-ghost-head"><b>{{spaceForm.title}}</b><button type="button" aria-label="取消" title="取消" @click="closeSpaceForm()"><ico n="X"></ico></button></div>
+                <p v-if="spaceForm.failed">没能打开，请检查网络后再试。<button type="button" @click="retrySpaceForm">重试</button></p>
+                <template v-else><i></i><i></i><i></i><i></i></template>
+              </section>
             </div>
             <iframe v-if="!spaceForm.failed" ref="spaceFrame" :src="spaceForm.src" :title="spaceForm.title"
               :data-space-action="spaceForm.name" :data-tag-position="JSON.stringify(spaceForm.tagPosition)"

@@ -4,6 +4,8 @@
 const remoteMixin = (() => {
   const GENRES = ["现代", "古代", "西幻", "东幻", "未来"];
   // 服务端能排的顺序。浏览、评论、下载最多只在收藏、足迹、关注这些本机列表里用。
+  // 这两个栏目都向服务端分页取作品，搜索、标签、筛选、排序共用一套。
+  const CATALOG_TABS = ["探索", "无收益区"];
   const SERVER_SORTS = {
     最新上架: "newest",
     最近更新: "releases",
@@ -242,6 +244,12 @@ const remoteMixin = (() => {
       };
     },
     computed: {
+      catalogTab() {
+        return CATALOG_TABS.includes(this.tab);
+      },
+      inFreeZone() {
+        return this.tab === "无收益区" || this.zone === "unreviewed";
+      },
       remoteSpec() {
         if (this.pagedRanking) {
           // 榜单继承全局分区，不带探索关键词、作者、无收益区等条件。
@@ -254,7 +262,7 @@ const remoteMixin = (() => {
           return { key: params, params, sort: this.ranking, exact: true,
             keep: c => c.review_status === "approved" };
         }
-        if (this.tab !== "探索") return null;
+        if (!this.catalogTab) return null;
         return buildSpec(this.view(), {
           seed: this.exploreSeed,
           snapshot: this.exploreSnapshot,
@@ -285,7 +293,9 @@ const remoteMixin = (() => {
         return r.items.length ? "已找到 " + r.items.length + " 部" : "正在查找";
       },
       sortChoices() {
-        return this.tab === "探索"
+        // 无收益区没有榜单，只留几种和名次无关的排法。
+        if (this.tab === "无收益区") return ["综合排序", "最近更新", "收藏最多"];
+        return this.catalogTab
           ? ["综合排序", ...Object.keys(SERVER_SORTS)]
           : ["综合排序", "最新上架", "最近更新", ...Object.keys(this.keys)];
       },
@@ -300,6 +310,7 @@ const remoteMixin = (() => {
         const q = this.term.trim();
         if (!q) return "";
         const params = new URLSearchParams({ q });
+        if (this.tab === "无收益区") params.set("zone", "unreviewed");
         addPartitions(params, this.filters);
         return params.toString();
       },
@@ -338,20 +349,24 @@ const remoteMixin = (() => {
         const info = this.writerInfo;
         if (!info || info.id !== this.writer?.id) return "unknown";
         if (this.ownPage) return this.role;
-        // 无收益区当前只对作者本人开放。
-        return info.card_count + info.template_count > 0 ? "author" : "player";
+        return info.card_count + info.template_count + (info.unreviewed_count || 0) > 0 ? "author" : "player";
       },
       writerIsAuthor() {
         return this.writerRole === "author";
       },
       writerTemplatesOnly() {
         const info = this.writerInfo;
-        return this.writerIsAuthor && info.template_count > 0 && !info.card_count && !(this.ownPage && info.unreviewed_count);
+        return this.writerIsAuthor && info.template_count > 0 && !info.card_count && !info.unreviewed_count;
       },
       writerLoadFailed() {
         return this.writerError || (this.ownPage && this.myWorksError);
       },
       // 打赏记录：自己的主页看全部最近 50 次（含金额），别人的主页看公开的最近 30 次。
+      // 作者摆在主页上的封面。没取到的、被自己屏蔽的不摆。
+      writerCovers() {
+        if (this.writerInfo?.id !== this.writer?.id || !this.p.images) return [];
+        return (this.writerInfo?.covers || []).map(id => this.byId.get(id)).filter(card => card && !card._r18);
+      },
       writerTips() {
         if (this.ownPage && this.ownTips) return this.ownTips;
         return this.writerInfo?.id === this.writer?.id ? this.writerInfo?.recent_tips || [] : [];
@@ -363,9 +378,10 @@ const remoteMixin = (() => {
         const sum = this.writerTips.reduce((n, t) => n + (Number(t.cookies) || 0), 0);
         return Math.round(sum * 100) / 100;
       },
-      // 和工作台的规则一样：打赏功能开着、不是自己、对方有公开作品才能打赏。
+      // 和工作台的规则一样：打赏功能开着、不是自己、对方在收益区有公开作品或模板才能打赏。
+      // 只发过无收益区作品的，主页上没有这个按钮。
       canTip() {
-        return this.tipsEnabled && !this.ownPage && this.writerIsAuthor;
+        return this.tipsEnabled && !this.ownPage && this.writerIsAuthor && this.writerInfo.card_count + this.writerInfo.template_count > 0;
       },
       ownTipsKey() {
         return this.ownPage && this.writerIsAuthor ? this.user.id : 0;
@@ -639,6 +655,32 @@ const remoteMixin = (() => {
         })();
         return this.remoteBusy;
       },
+      // 停在首页、手头没事时，先把探索的第一页取好，点过去直接就是内容，不用对着骨架等。
+      // 条件和真正进探索时完全一样，存进同一份按条件区分的缓存；用户换了分区或登录身份就对不上，自然不用。
+      async warmExplore() {
+        if (this.exploreWarm || this.tab !== "广场" || this.savedViews?.["探索"] || window.navigator?.connection?.saveData) return;
+        this.exploreWarm = true;
+        await new Promise((done) => (window.requestIdleCallback ? window.requestIdleCallback(done, { timeout: 4000 }) : setTimeout(done, 1500)));
+        if (this.tab !== "广场" || document.hidden) return (this.exploreWarm = false);
+        const spec = buildSpec(
+          { ...defaultView(), tab: "探索", filters: scopedFilters(undefined, this.partitions) },
+          { seed: this.exploreSeed, snapshot: this.exploreSnapshot, history: null },
+        );
+        if (this.remoteCache?.has(spec.key)) return;
+        const p = new URLSearchParams(spec.params);
+        p.set("limit", String(STEP));
+        p.set("offset", "0");
+        const page = await SquareAPI.page("/api/cards?" + p).catch(() => null);
+        // 等的时候用户已经自己进了探索，就不插手。
+        if (!page?.items.length || this.remote.key === spec.key || this.remoteCache?.has(spec.key)) return;
+        const adopted = this.adopt(page.items);
+        const items = adopted.filter((c) => spec.keep(c));
+        this.remoteCache ||= new Map();
+        this.remoteCache.set(spec.key, Object.assign(blankFeed(), {
+          key: spec.key, exact: spec.exact, items, total: page.total, offset: page.items.length,
+          dropped: adopted.length - items.length, done: page.items.length < STEP || page.items.length >= page.total,
+        }));
+      },
       // 翻页、恢复阅读位置之前先把前面的作品取够。
       async remoteEnsure(need) {
         if (!this.remoteSpec) return;
@@ -666,6 +708,8 @@ const remoteMixin = (() => {
       async loadSuggestions(term) {
         const key = this.suggestionKey;
         const p = baseParams();
+        const free = this.tab === "无收益区";
+        if (free) p.set("zone", "unreviewed");
         addPartitions(p, this.filters);
         p.set("q", term);
         p.set("search_scope", "work");
@@ -673,7 +717,7 @@ const remoteMixin = (() => {
         p.set("limit", "5");
         const [works, authors] = await Promise.all([
           SquareAPI.page("/api/cards?" + p)
-            .then((r) => r.items.filter((c) => c.review_status === "approved"))
+            .then((r) => r.items.filter((c) => c.review_status === (free ? "unreviewed" : "approved")))
             .catch(() => null),
           SquareAPI.authors(term).catch(() => null),
         ]);
@@ -683,6 +727,18 @@ const remoteMixin = (() => {
         this.suggestAuthors = (authors || [])
             .slice(0, 4)
             .map((a) => ({ id: a.id, user: a.username }));
+      },
+      // 写书单时找卡：不填词就给最近上架的。按屏蔽设置过滤，只要公开的。
+      async findCards(term) {
+        const p = baseParams();
+        if (term) {
+          p.set("q", term);
+          p.set("search_scope", "work");
+        }
+        p.set("sort", "newest");
+        p.set("limit", "24");
+        const page = await SquareAPI.page("/api/cards?" + p);
+        return this.adopt(page.items.filter((c) => c.review_status === "approved"));
       },
       openAuthor(a) {
         this.suggest = false;
@@ -743,7 +799,10 @@ const remoteMixin = (() => {
           return;
         }
         this.writerInfo = info;
+        // 只在无收益区发过作品的作者，进主页直接看那个区。
+        if (!info.card_count && info.unreviewed_count) this.setZone("unreviewed");
         this.syncWriterFollow();
+        this.ensureCards?.(info.covers);
       },
       retryWriter() {
         if (this.ownPage && this.myWorksError) this.loadMyWorks();
@@ -796,17 +855,24 @@ const remoteMixin = (() => {
           t.busy = false;
         }
       },
+      uploadHere() {
+        try { sessionStorage.setItem("upload-zone", "free"); } catch {}
+        this.studio("upload");
+      },
       setZone(z) {
         if (this.zone === z) return;
         this.zone = z;
         this.reset();
+        // 作品从对应的方向滑进来。等新的一批到了再动，不然滑进来的是空的。
+        this.$nextTick?.().then(() => this.remoteBusy).then(() => this.$nextTick())
+          .then(() => this.zone === z && window.SquareMotion?.enter(this.main?.querySelector(".shelf"), z ? "forward" : "back"));
       },
       // 高级筛选里「查看 N 部」：探索页按服务端总数；要在本机补筛时只说「查看作品」。
       countDraft() {
         clearTimeout(this.draftTimer);
         const request = this.draftRequest = (this.draftRequest || 0) + 1;
         this.draftTotal = null;
-        if (this.tab !== "探索" || this.modal !== "高级筛选" || !this.draftReady) return;
+        if (!this.catalogTab || this.modal !== "高级筛选" || !this.draftReady) return;
         this.draftTimer = setTimeout(async () => {
           if (this.modal !== "高级筛选" || !this.panel?.open) return;
           const spec = buildSpec(
@@ -871,6 +937,7 @@ const remoteMixin = (() => {
           if (seed === this.seed && home === this.recHome) home.error = e.message || "推荐加载失败";
         } finally {
           if (seed === this.seed) home.busy = false;
+          this.warmExplore?.();
         }
       },
       // 换一批：和原广场一样，先记下这一批看过的，再换种子。首页和探索页各换各的。
@@ -934,6 +1001,7 @@ const remoteMixin = (() => {
   mixin.hasTag = hasTag;
   mixin.addPartitions = addPartitions;
   mixin.buildSpec = buildSpec;
+  mixin.catalogTabs = CATALOG_TABS;
   mixin.sortFromLink = key => Object.keys(SERVER_SORTS).find(label => SERVER_SORTS[label] === key);
   mixin.sortLink = label => SERVER_SORTS[label];
   mixin.genres = GENRES;

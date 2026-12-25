@@ -125,7 +125,9 @@
   const SOLO = {
     upload: () => [
       { mood: "point", title: "投稿流程", target: () => pick(".author-upload-dialog .st-steps"),
-        text: "先读须知，再选 PNG 或 JSON 文件送审。第一次投稿的作者，中间还要答 6 道小题完成认证。" },
+        text: "先选投到哪个区、写给谁看，再读须知，最后选文件送审。第一次投稿的作者，中间还要答 6 道小题完成认证。" },
+      { mood: "think", title: "两个区怎么选", target: () => pick(".author-upload-dialog .zone-pick"),
+        text: "想要收益和推荐就投收益区，审得比较严。只想分享就投无收益区，没有恶意脚本和敏感内容，基本都能过！" },
       { mood: "think", title: "先对照审核标准",
         target: () => pick(".author-upload-dialog .author-upload-rules", ".author-upload-dialog ol:not(.st-steps)"),
         text: "这里写的是最常见的退回原因。投稿前对照一遍，能少走弯路。" },
@@ -133,8 +135,10 @@
         text: "送审后可以在「我的作品」看进度。被退回也别担心，原因会写清楚，改好再送审就行。" },
     ],
     review: () => [
-      { mood: "point", title: "五个队列", target: () => pick(".mod-tabs"),
-        text: "待审作品、补档申请、下架复核、今日退回、开场白超时，在这里切换。" },
+      { mood: "point", title: "两队作品分开审", target: () => pick(".mod-tabs"),
+        text: "收益区照常审。无收益区没查出问题的会自动上架，查到东西的才来快审，看安全就行。补档、下架、退回和超时记录也在这里切换。" },
+      { mood: "think", title: "感叹号是提醒", target: () => pick(".scan-brief", ".scan-report"),
+        text: "带脚本的卡会自动检查，写明有什么动作、从哪个网站加载。认得是谁的网站就放心，拿不准再点开看代码。" },
       { mood: "think", title: "先预览，再决定", target: () => pick(".mod-actions"),
         text: "预览里能看开场、设定和 UI 模板，详情底部也能直接通过或退回。" },
       { mood: "write", title: "退回要写原因", target: () => pick(".mod-actions .mod-reject"),

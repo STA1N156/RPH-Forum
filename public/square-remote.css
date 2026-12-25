@@ -611,12 +611,20 @@
   white-space: nowrap;
 }
 
-/* 广场、赛事页、工作台之间跳转时整页淡入淡出（同源页面都要声明）。 */
+/* 广场、赛事页、工作台之间跳转的整页过渡（同源页面都要声明）。 */
 @media (prefers-reduced-motion: no-preference) {
   @view-transition {
     navigation: auto;
   }
 }
+/* 往里走从右侧滑进来，返回从左侧回来。各页面同一套方向和节奏。 */
+html[data-nav]::view-transition-group(root) { animation-duration: .24s; }
+html[data-nav]::view-transition-old(root) { animation: nav-leave .15s ease-out both; }
+html[data-nav]::view-transition-new(root) { animation: nav-enter .24s cubic-bezier(.2,.8,.25,1) both; }
+html[data-nav="forward"] { --nav-in: 26px; --nav-out: -12px; }
+html[data-nav="back"] { --nav-in: -26px; --nav-out: 12px; }
+@keyframes nav-enter { from { opacity: 0; transform: translateX(var(--nav-in)); } }
+@keyframes nav-leave { to { opacity: 0; transform: translateX(var(--nav-out)); } }
 
 /* ---------- 作者主页（广场里就是完整的主页，不再跳工作台） ---------- */
 #app .wx-author {
@@ -708,6 +716,7 @@
   white-space: nowrap;
 }
 #app .wx-author-actions button.primary {
+  background: var(--primary);
   color: #fff;
 }
 #app .wx-author-actions svg {
@@ -768,6 +777,107 @@
   #app .wx-author-actions button {
     flex: 1;
     justify-content: center;
+    padding-inline: 8px;
+  }
+}
+
+/* 主页封面（手牌的样式在 cover-hand.css）。手机上是顶部的横幅，头像压在边上；宽屏摆在右边，淡色铺满整张卡。 */
+#app .wx-author.fanned {
+  --gap: clamp(16px, 2.4vw, 28px);
+  --cover: 86px;
+  --edge: var(--bar);
+  position: relative;
+  padding: 98px var(--gap) var(--gap);
+  overflow: hidden;
+}
+#app .wx-author.fanned::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 132px;
+  background: var(--sel);
+  clip-path: polygon(0 0, 100% 0, 100% 82%, 0 100%);
+}
+#app .wx-author.fanned > :not(.cover-hand, .wx-author-swap) {
+  position: relative;
+}
+#app .fanned .wx-author-main {
+  align-items: start;
+}
+#app .fanned .wx-author-main + * {
+  margin-top: 14px;
+}
+#app .fanned > .cover-hand {
+  --hand-y: -26px;
+  --hand-x: 50%;
+  position: absolute;
+  inset: 0 0 auto;
+  height: 118px;
+  overflow: hidden;
+}
+#app .fanned .wx-author-avatar {
+  box-shadow: 0 0 0 4px var(--bar);
+}
+#app .fanned .wx-author-copy {
+  padding-top: 40px;
+}
+#app .wx-author-swap {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--bar);
+  color: var(--ac);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+#app .wx-author-swap svg {
+  width: 14px;
+  height: 14px;
+}
+@media (min-width: 1000px) {
+  #app .wx-author.fanned {
+    --hand: clamp(300px, 28vw, 420px);
+    --cover: calc(var(--hand) * 0.34);
+    min-height: 240px;
+    padding: var(--gap) calc(var(--hand) + 12px) var(--gap) var(--gap);
+  }
+  #app .wx-author.fanned::before {
+    inset: 0 0 0 auto;
+    width: var(--hand);
+    height: auto;
+    clip-path: polygon(62px 0, 100% 0, 100% 100%, 0 100%);
+  }
+  #app .fanned .wx-author-main {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+  #app .fanned > .cover-hand {
+    --hand-x: 49%;
+    --hand-y: calc(50% - var(--cover) * 0.8);
+    inset: 0 0 0 auto;
+    width: var(--hand);
+    height: auto;
+    overflow: visible;
+  }
+  #app .fanned .wx-author-avatar {
+    box-shadow: none;
+  }
+  #app .fanned .wx-author-copy {
+    padding-top: 0;
+  }
+  #app .fanned .wx-author-actions {
+    grid-column: 2;
+    flex-wrap: wrap;
+  }
+  #app .wx-author-swap {
+    top: 13px;
+    right: 14px;
   }
 }
 
@@ -893,12 +1003,12 @@ html[data-swap] #app > main {
   background: var(--bg);
 }
 html[data-swap="ltr"]::view-transition-new(wx-main) {
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 100' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='b' x='-5%25' y='-5%25' width='110%25' height='110%25'%3E%3CfeGaussianBlur stdDeviation='1.8 1.2'/%3E%3C/filter%3E%3C/defs%3E%3Cg fill='white' filter='url(%23b)'%3E%3Cpath d='M0 0H151L158 7 149 15 163 24 152 33 166 42 155 51 169 60 151 69 162 78 150 88 158 100H0Z'/%3E%3Crect x='138' y='10.5' width='36' height='1.7' rx='.8' opacity='.7'/%3E%3Crect x='138' y='37' width='40' height='1.2' rx='.6' opacity='.55'/%3E%3Crect x='138' y='63.5' width='42' height='1.9' rx='.9' opacity='.6'/%3E%3Crect x='138' y='83' width='31' height='1.3' rx='.6' opacity='.5'/%3E%3C/g%3E%3C/svg%3E") 100% 0 / 300% 100% no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 100' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='b' x='-5%25' y='-5%25' width='110%25' height='110%25'%3E%3CfeGaussianBlur stdDeviation='1.8 1.2'/%3E%3C/filter%3E%3C/defs%3E%3Cg fill='white' filter='url(%23b)'%3E%3Cpath d='M0 0H151L158 7 149 15 163 24 152 33 166 42 155 51 169 60 151 69 162 78 150 88 158 100H0Z'/%3E%3Crect x='138' y='10.5' width='36' height='1.7' rx='.8' opacity='.7'/%3E%3Crect x='138' y='37' width='40' height='1.2' rx='.6' opacity='.55'/%3E%3Crect x='138' y='63.5' width='42' height='1.9' rx='.9' opacity='.6'/%3E%3Crect x='138' y='83' width='31' height='1.3' rx='.6' opacity='.5'/%3E%3C/g%3E%3C/svg%3E") 100% 0 / 300% 100% no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 100' preserveAspectRatio='none'%3E%3Cg fill='white'%3E%3Cpath d='M0 0H151L158 7 149 15 163 24 152 33 166 42 155 51 169 60 151 69 162 78 150 88 158 100H0Z'/%3E%3Crect x='138' y='10.5' width='36' height='1.7' rx='.8' opacity='.7'/%3E%3Crect x='138' y='37' width='40' height='1.2' rx='.6' opacity='.55'/%3E%3Crect x='138' y='63.5' width='42' height='1.9' rx='.9' opacity='.6'/%3E%3Crect x='138' y='83' width='31' height='1.3' rx='.6' opacity='.5'/%3E%3C/g%3E%3C/svg%3E") 100% 0 / 300% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 100' preserveAspectRatio='none'%3E%3Cg fill='white'%3E%3Cpath d='M0 0H151L158 7 149 15 163 24 152 33 166 42 155 51 169 60 151 69 162 78 150 88 158 100H0Z'/%3E%3Crect x='138' y='10.5' width='36' height='1.7' rx='.8' opacity='.7'/%3E%3Crect x='138' y='37' width='40' height='1.2' rx='.6' opacity='.55'/%3E%3Crect x='138' y='63.5' width='42' height='1.9' rx='.9' opacity='.6'/%3E%3Crect x='138' y='83' width='31' height='1.3' rx='.6' opacity='.5'/%3E%3C/g%3E%3C/svg%3E") 100% 0 / 300% 100% no-repeat;
 }
 html[data-swap="rtl"]::view-transition-new(wx-main) {
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 100' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='b' x='-5%25' y='-5%25' width='110%25' height='110%25'%3E%3CfeGaussianBlur stdDeviation='1.8 1.2'/%3E%3C/filter%3E%3C/defs%3E%3Cg fill='white' filter='url(%23b)' transform='translate(300 0) scale(-1 1)'%3E%3Cpath d='M0 0H151L158 7 149 15 163 24 152 33 166 42 155 51 169 60 151 69 162 78 150 88 158 100H0Z'/%3E%3Crect x='138' y='10.5' width='36' height='1.7' rx='.8' opacity='.7'/%3E%3Crect x='138' y='37' width='40' height='1.2' rx='.6' opacity='.55'/%3E%3Crect x='138' y='63.5' width='42' height='1.9' rx='.9' opacity='.6'/%3E%3Crect x='138' y='83' width='31' height='1.3' rx='.6' opacity='.5'/%3E%3C/g%3E%3C/svg%3E") 0% 0 / 300% 100% no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 100' preserveAspectRatio='none'%3E%3Cdefs%3E%3Cfilter id='b' x='-5%25' y='-5%25' width='110%25' height='110%25'%3E%3CfeGaussianBlur stdDeviation='1.8 1.2'/%3E%3C/filter%3E%3C/defs%3E%3Cg fill='white' filter='url(%23b)' transform='translate(300 0) scale(-1 1)'%3E%3Cpath d='M0 0H151L158 7 149 15 163 24 152 33 166 42 155 51 169 60 151 69 162 78 150 88 158 100H0Z'/%3E%3Crect x='138' y='10.5' width='36' height='1.7' rx='.8' opacity='.7'/%3E%3Crect x='138' y='37' width='40' height='1.2' rx='.6' opacity='.55'/%3E%3Crect x='138' y='63.5' width='42' height='1.9' rx='.9' opacity='.6'/%3E%3Crect x='138' y='83' width='31' height='1.3' rx='.6' opacity='.5'/%3E%3C/g%3E%3C/svg%3E") 0% 0 / 300% 100% no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 100' preserveAspectRatio='none'%3E%3Cg fill='white' transform='translate(300 0) scale(-1 1)'%3E%3Cpath d='M0 0H151L158 7 149 15 163 24 152 33 166 42 155 51 169 60 151 69 162 78 150 88 158 100H0Z'/%3E%3Crect x='138' y='10.5' width='36' height='1.7' rx='.8' opacity='.7'/%3E%3Crect x='138' y='37' width='40' height='1.2' rx='.6' opacity='.55'/%3E%3Crect x='138' y='63.5' width='42' height='1.9' rx='.9' opacity='.6'/%3E%3Crect x='138' y='83' width='31' height='1.3' rx='.6' opacity='.5'/%3E%3C/g%3E%3C/svg%3E") 0% 0 / 300% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 100' preserveAspectRatio='none'%3E%3Cg fill='white' transform='translate(300 0) scale(-1 1)'%3E%3Cpath d='M0 0H151L158 7 149 15 163 24 152 33 166 42 155 51 169 60 151 69 162 78 150 88 158 100H0Z'/%3E%3Crect x='138' y='10.5' width='36' height='1.7' rx='.8' opacity='.7'/%3E%3Crect x='138' y='37' width='40' height='1.2' rx='.6' opacity='.55'/%3E%3Crect x='138' y='63.5' width='42' height='1.9' rx='.9' opacity='.6'/%3E%3Crect x='138' y='83' width='31' height='1.3' rx='.6' opacity='.5'/%3E%3C/g%3E%3C/svg%3E") 0% 0 / 300% 100% no-repeat;
 }
 html[data-swap] #app aside nav .on {
   view-transition-name: wx-nav;
@@ -908,7 +1018,7 @@ html[data-swap] #app .dock .active:not(.die) span {
 }
 html[data-swap]::view-transition-group(wx-nav),
 html[data-swap]::view-transition-group(wx-dock) {
-  animation-duration: 0.5s;
+  animation-duration: 0.34s;
   animation-timing-function: cubic-bezier(0.3, 0.8, 0.25, 1);
 }
 
@@ -1042,4 +1152,85 @@ html[data-swap]::view-transition-group(wx-dock) {
 #app .wx-review-state > svg:last-child {
   margin-left: auto;
   flex: none;
+}
+
+/* ---------- 无收益区 ---------- */
+#app .wx-free {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 18px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--field);
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.65;
+}
+#app .wx-free > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+#app .wx-free p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+#app .wx-free button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  color: var(--fg);
+  font-weight: 600;
+}
+#app .wx-free button svg {
+  width: 16px;
+  height: 16px;
+}
+#app .wx-zones {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0 0 16px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--field);
+}
+/* 选中的底块跟着滑过去。 */
+#app .wx-zones::before {
+  content: "";
+  position: absolute;
+  inset: 4px 50% 4px 4px;
+  border-radius: 9px;
+  background: var(--bar);
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+#app .wx-zones.free::before {
+  transform: translateX(100%);
+}
+#app .wx-zones button {
+  position: relative;
+  min-height: 36px;
+  padding: 0 16px;
+  color: var(--dim);
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: color 0.2s;
+}
+#app .wx-zones button.on {
+  background: none;
+  color: var(--fg);
+}
+#app .wx-zones small {
+  margin-left: 6px;
+  opacity: 0.7;
+}
+@media (prefers-reduced-motion: reduce) {
+  #app .wx-zones::before {
+    transition: none;
+  }
 }

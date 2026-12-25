@@ -889,8 +889,8 @@ test("两个标签页打开同名表单，外部登录状态切换仍立即生�
   const { api, here } = setup();
   let reloads = 0;
   here.reload = () => reloads++;
-  api.trackForm(here.origin + "/studio.html?open=upload&dialog=a");
-  api.ensureAccount({ key: "user_token", newValue: "changed", url: here.origin + "/studio.html?open=upload&dialog=b" });
+  api.trackForm(here.origin + "/studio.html?form=1#open=upload&dialog=a");
+  api.ensureAccount({ key: "user_token", newValue: "changed", url: here.origin + "/studio.html?form=1#open=upload&dialog=b" });
   assert.equal(reloads, 1);
 });
 
@@ -913,4 +913,71 @@ test("收藏加载失败保留已有列表，重试成功后恢复，连点不�
   assert.equal(app.savedError, false);
   assert.equal(app.savedRetrying, false);
   assert.equal(app.remoteSaved.length, 0);
+});
+
+// 广场自己的登录框。打开、关闭、历史记录沿用表单弹窗的规则，这里只验提交之后的去向。
+function signinPage(reply) {
+  const s = setup({ token: "" });
+  const calls = [];
+  s.ctx.fetch = async (url, options) => { calls.push([url, JSON.parse(options.body)]); return { ok: reply.status === 200, status: reply.status, json: async () => reply.body }; };
+  s.ctx.Vue.nextTick = fn => Promise.resolve().then(fn);
+  s.ctx.innerWidth = 390;
+  const frame = {};
+  Object.assign(s.app, { panel: { open: false }, modal: "", detailOpen: false,
+    $refs: { spaceDialog: { showModal() { s.dialog = "open"; }, close() { s.dialog = "closed"; }, style: { removeProperty() {} } }, spaceFrame: frame } });
+  s.ctx.history.pushState = function (state) { this.state = state; };
+  s.ctx.history.back = () => { s.app.dismissSpaceForm(); };
+  s.app.openSpaceForm("login");
+  return { ...s, calls, frame };
+}
+
+test("在广场直接登录：不加载工作台，写下的登录记录和工作台一致，成功后同步账号", async () => {
+  const s = signinPage({ status: 200, body: { token: "fresh", user: { id: 7 } } });
+  assert.equal(s.dialog, "open");
+  assert.equal(s.app.spaceForm.native, true);
+  Object.assign(s.app.signin, { username: "小白", password: "secret-1" });
+  await s.app.submitSignin();
+  assert.deepEqual(s.calls, [["/api/user/login", { username: "小白", password: "secret-1" }]]);
+  assert.equal(s.local.user_token, "fresh");
+  const viewer = JSON.parse(s.local["wanxiang-viewer-v1"]);
+  assert.equal(viewer.id, 7);
+  assert.equal(viewer.change, s.local["plaza-account-change-v1"]);
+  assert.equal(s.app.signin.password, "", "密码不留在页面里");
+  assert.equal(s.here.reloads, 1);
+});
+
+test("密码不对时留在原地说明原因，不写任何登录记录", async () => {
+  const s = signinPage({ status: 401, body: { error: "账号或密码错误" } });
+  Object.assign(s.app.signin, { username: "小白", password: "nope" });
+  await s.app.submitSignin();
+  assert.equal(s.app.signin.error, "账号或密码错误");
+  assert.equal(s.app.signin.busy, false);
+  assert.equal(s.dialog, "open");
+  assert.equal(s.local.user_token, "");
+  assert.equal(s.here.reloads, 0);
+});
+
+test("要换密码或绑邮箱的账号交给工作台接着走，这次登录不保存", async () => {
+  for (const body of [{ token: "t", must_change_password: true, user: { id: 7 } }, { token: "t", user: { id: 7, requires_email_binding: true } }]) {
+    const s = signinPage({ status: 200, body });
+    Object.assign(s.app.signin, { username: "小白", password: "secret-1" });
+    await s.app.submitSignin();
+    await Promise.resolve();
+    assert.equal(s.local.user_token, "");
+    assert.equal(s.app.spaceForm.native, false);
+    assert.match(s.app.spaceForm.src, /\/studio\.html\?form=1#open=login&dialog=/);
+    assert.deepEqual({ ...s.frame.signinHandoff }, { username: "小白", password: "secret-1" });
+    clearTimeout(s.app.spaceTimeout);
+  }
+});
+
+
+test("手机到点自动切换深浅色，不会被记成用户选的外观", () => {
+  const s = setup();
+  s.app.p.light = false;
+  s.events["forum-theme-change"]({ detail: "light" });
+  assert.equal(s.app.p.light, false, "没选过外观时保持广场默认的深色");
+  s.local["forum-appearance"] = "light";
+  s.events["forum-theme-change"]({ detail: "light" });
+  assert.equal(s.app.p.light, true, "用户选了浅色就跟着变");
 });

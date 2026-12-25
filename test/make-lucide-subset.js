@@ -14,7 +14,7 @@ function fullIcons() {
 }
 
 function plazaFiles() {
-  return ["index.html", "studio.html", "studio-core.js", "studio-shell.js", ...fs.readdirSync(root).filter((f) => /^square.*\.js$/.test(f))].map((f) => path.join(root, f));
+  return ["index.html", "studio.html", "studio-core.js", "studio-shell.js", "scan-view.js", "upload-zone.js", ...fs.readdirSync(root).filter((f) => /^square.*\.js$/.test(f))].map((f) => path.join(root, f));
 }
 
 // 页面和脚本里所有用引号括起来、又恰好是图标名的词（模板里的 n="X"、三元式里的 'X'、数据里的 "X"）。

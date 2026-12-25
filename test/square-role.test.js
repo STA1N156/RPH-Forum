@@ -57,7 +57,7 @@ function setup({ viewer = 1, writer = 1, cards = 0, unreviewed = 0, info = {} } 
     ready: true, loadingCatalog: false, tipsEnabled: true, results: [], p: { follows: [] },
     tab: "", scrolled: false, sort: "", error: "", exploreHeader: false,
     chips: [["writer", "小白"]], mine: {}, modes: {}, sorts: [],
-    mateSrc: () => "", notify() {},
+    mateSrc: () => "", notify() {}, reset() {},
     toggle(a, id) { a.includes(id) ? a.splice(a.indexOf(id), 1) : a.unshift(id); },
     follow(id) { return this.accountAction("follow", id); },
   };
@@ -201,23 +201,29 @@ test("卡片计数头缺失、空白或不正确时，有作品的用户仍是�
   }
 });
 
-test("无收益区只在本人主页计入身份，公开模板仍可独立展示", async () => {
+test("无收益区的卡对谁都公开：只发过这类卡也是作者，主页直接看那个区；两个区都有才出现切换", async () => {
   for (const viewer of [1, null]) {
-    const { app, details } = setup({ viewer, writer: 2, info: { unreviewed_count: 1 } });
+    const { app, details } = setup({ viewer, writer: 2, info: { unreviewed_count: 3 } });
     await app.loadWriter();
-    assert.equal(app.writerRole, "player");
-    assert.deepEqual(profile(app).buttons, []);
-    assert.equal(app.canTip, false);
-    details.template_count = 1;
+    assert.equal(app.writerRole, "author");
+    assert.equal(app.zone, "unreviewed");
+    assert.match(profile(app).text, /公开角色卡3/);
+    assert.ok(!profile(app).buttons.some(b => /收益区/.test(b)), "只有一个区，不用切换");
+    assert.ok(profile(app).buttons.includes("关注") && !profile(app).buttons.includes("打赏"), "只发无收益区的，不能打赏");
+    details.card_count = 2;
+    app.zone = "";
     await app.loadWriter();
-    assert.equal(app.writerTemplatesOnly, true);
-    assert.deepEqual(profile(app).buttons, ["关注", "打赏", "查看 UI 模板"]);
+    assert.equal(app.zone, "", "两个区都有时先看收益区");
+    assert.match(profile(app).text, /公开角色卡5/);
+    assert.deepEqual(profile(app).buttons.filter(b => /收益区/.test(b)), ["收益区2", "无收益区3"]);
+    assert.ok(profile(app).buttons.includes("打赏"), "收益区有作品的照旧");
+    profile(app).click("无收益区3");
+    assert.equal(app.zone, "unreviewed");
   }
-  const { app } = setup({ unreviewed: 1, info: { unreviewed_count: 1 } });
-  await Promise.all([app.loadMyWorks(), app.loadWriter()]);
-  assert.equal(app.writerRole, "author");
-  // 无审核区（无收益区）已于 12 月 21 日关闭，本人主页不再显示分区开关。
-  assert.doesNotMatch(profile(app).text, /无收益区/);
+  const { app } = setup({ writer: 2, info: { template_count: 1 } });
+  await app.loadWriter();
+  assert.equal(app.writerTemplatesOnly, true);
+  assert.deepEqual(profile(app).buttons, ["关注", "打赏", "查看 UI 模板"]);
 });
 
 test("审核员和有历史收益的用户没有在架作品也能直接查看收益，不误开作者权限", async () => {

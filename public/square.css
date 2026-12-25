@@ -717,7 +717,6 @@ main {
   border: 1px solid #ffffff45;
   border-radius: 50%;
   background: #10112455;
-  backdrop-filter: blur(10px);
 }
 .arrows button:hover {
   background: #12142a99;
@@ -965,7 +964,6 @@ option {
   right: 18px;
   bottom: 22px;
   background: var(--veil);
-  backdrop-filter: blur(12px);
   border-radius: 24px;
   padding: 0 4px;
   box-shadow: 0 5px 20px var(--shadow);
@@ -1003,10 +1001,10 @@ dialog[open] {
     transform: none;
   }
 }
+/* 背后不做模糊，只压暗：弹窗每动一帧都要重算整屏模糊，手机会卡。 */
 dialog::backdrop,
 .shade {
-  background: #050613a3;
-  backdrop-filter: blur(7px);
+  background: #08080abf;
 }
 .sheet {
   padding: 0 25px 18px;

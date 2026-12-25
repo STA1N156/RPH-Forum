@@ -87,7 +87,7 @@ const CommentComposer = {
                 <textarea ref="input" :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" @keydown.ctrl.enter.prevent="$emit('submit')" rows="3" :placeholder="replyName ? '写下你的回复...' : (isLoggedIn ? '写下你的评论（至少5个字）...' : '请先登录后再评论...')" class="text-sm outline-none resize-none" :disabled="!isLoggedIn"></textarea>
                 <div class="flex items-center justify-between gap-3">
                     <span v-if="!isLoggedIn" class="min-w-0 flex-1 text-xs text-gray-400"><button type="button" @click="$emit('login')" class="text-primary-600 font-bold hover:underline">登录</button> 后即可评论</span>
-            <span v-else class="min-w-0 flex-1 text-xs leading-relaxed text-gray-400">{{ replyName ? 'Ctrl + Enter 快速回复' : (earnsCredits ? '每条评论（≥5字）可获得 2 次下载机会（每日限 3 次）' : '无收益专区评论不奖励下载次数') }}</span>
+            <span v-else class="min-w-0 flex-1 text-xs leading-relaxed text-gray-400">{{ replyName ? 'Ctrl + Enter 快速回复' : (earnsCredits ? '每条评论（≥5字）可获得 2 次下载机会（每日限 3 次）' : '无收益区的评论不奖励下载次数') }}</span>
                     <button type="button" @click="$emit('submit')" :disabled="!isLoggedIn" class="btn-primary flex-shrink-0 whitespace-nowrap text-sm disabled:opacity-50">{{ replyName ? '回复' : '发布' }}</button>
                 </div>
             </div>
@@ -495,6 +495,8 @@ const CardDetailBody = {
                     </template>
                 </div>
             </section>
+            <scan-report v-if="canModerate && !ownerReviewCard && !selectedCardDetailLoading && !selectedCardDetailError" :key="selectedCard.id"
+                         :load="() => studio.readScan(selectedCard.id)" :open="selectedCard.review_status === 'pending' || selectedCard.pending_revision?.status === 'pending' || selectedCard.moderation_state === 'revised'"></scan-report>
             <section v-if="ownerReviewCard && (approvalNotes.length || approvalNotesFailed)" class="reader-review-notes" aria-label="审核建议">
                 <header><strong>审核建议</strong><span>仅自己可见</span></header>
                 <p v-if="approvalNotesFailed">暂时无法加载审核建议。<button type="button" @click="approvalNotesRetry++">重试</button></p>
@@ -776,7 +778,7 @@ const RejectionHistory = {
         const reviewDate = new Intl.DateTimeFormat('zh-CN', { timeZone, month: 'long', day: 'numeric' });
         const reviewTime = new Intl.DateTimeFormat('zh-CN', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
         const formatTime = value => reviewTime.format(new Date(value));
-        const statusLabel = { rejected: '已退回', pending: '已重新送审', approved: '已过审', unreviewed: '免审核' };
+        const statusLabel = { rejected: '已退回', pending: '已重新送审', approved: '已过审', unreviewed: '已过审' };
         let controller, timer;
         function cancel() {
             clearTimeout(timer);
@@ -1223,6 +1225,9 @@ const app = createApp({
         const rulesPanel = ref(null);
         const uploadTitle = ref(null);
         const uploadStep = ref('rules');
+        // 投到哪个区、写给谁看。先选好这两样，再看须知、选文件。
+        const uploadPlace = reactive({ zone: '', audience: '' });
+        const uploadDragging = ref(false);
         let uploadOrigin;
         let resumeCardAfterLogin = false;
         const showEditModal = ref(false);
@@ -2622,7 +2627,7 @@ const app = createApp({
         const emptyStateTitle = computed(() => {
             if (isDiscoveryList.value && cardSort.value === 'featured') return '当前范围没有精选作品';
             if (currentTab.value === 'author' && !searchQuery.value) {
-                return { all: '还没有公开的角色卡', unreviewed: '无收益专区里还没有 TA 的作品', uitemplates: '还没有公开的 UI 模板' }[contentSection.value];
+                return { all: '还没有公开的角色卡', unreviewed: '无收益区里还没有 TA 的作品', uitemplates: '还没有公开的 UI 模板' }[contentSection.value];
             }
             if (cardSort.value === 'following' && !searchQuery.value && !selectedTag.value) return '关注的作者还没有作品';
             if (contentSection.value === 'uitemplates') {
@@ -2632,7 +2637,7 @@ const app = createApp({
             }
             if (contentSection.value === 'unreviewed') {
                 if (currentTab.value === 'mine') return '你还没有上传无收益角色卡';
-                return (searchQuery.value || selectedTag.value) ? '没有找到匹配的角色卡' : '无收益专区还没有作品';
+                return (searchQuery.value || selectedTag.value) ? '没有找到匹配的角色卡' : '无收益区还没有作品';
             }
             if (currentTab.value === 'mine' && !searchQuery.value && !selectedTag.value)
                 return isReviewQueue.value ? '都审完啦' : '你还没有上传角色卡';
@@ -2880,7 +2885,7 @@ const app = createApp({
                     const data = await response.json();
                     if (!active()) return null;
                     if (attempt.signal.aborted) throw timeoutError();
-                    return { data, totalHeader: response.headers.get('X-Total-Count') };
+                    return { data, totalHeader: response.headers.get('X-Total-Count'), freeHeader: response.headers.get('X-Free-Queue-Count') };
                 } catch (error) {
                     if (!active()) return null;
                     const expired = attempt.signal.aborted;
@@ -2941,6 +2946,8 @@ const app = createApp({
             if (requestedTag) params.set('tag', requestedTag);
             if (requestedMine) params.set('mine', '1');
             if (viewingOwnCards.value) params.set('owned', '1');
+            const queue = review ? StudioShell.studio.reviewZone : '';
+            if (queue) params.set('queue', queue);
             if (requestedAuthor) params.set('author', String(requestedAuthor));
             if (isDiscoveryList.value) {
                 applyDiscoveryFilters(params);
@@ -2949,7 +2956,7 @@ const app = createApp({
                     for (const [key,value] of Object.entries(discoveryHistoryQuery)) params.set(key,value);
                 }
             }
-            const queryKey = JSON.stringify(['cards', pageSize, requestedScope, requestedSort, requestedZone, requestedQuery, requestedTag, requestedMine, params.get('owned'), requestedAuthor, params.get('genre'), params.get('blocked'), params.get('blocked_authors'), params.get('blocked_titles'), params.get('seed')]);
+            const queryKey = JSON.stringify(['cards', pageSize, requestedScope, requestedSort, requestedZone, requestedQuery, requestedTag, requestedMine, params.get('owned'), queue, requestedAuthor, params.get('genre'), params.get('blocked'), params.get('blocked_authors'), params.get('blocked_titles'), params.get('seed')]);
             // 标签页与分区可能同一拍切换。审核只取当前页，不重复发同一请求或复用已审过的缓存。
             const reviewKey = review && queryKey + ':' + requestedPage;
             if (review && !force && cardRequestController?.reviewKey === reviewKey && !cardRequestController.signal.aborted) return;
@@ -2987,13 +2994,14 @@ const app = createApp({
                     headers: getCardRequestHeaders(viewingOwnCards.value || requestedSort === 'following'),
                     ...(review ? { cache: 'no-store' } : {})
                 }, controller, review);
-                const recordCount = review && StudioShell.beginReviewList('cards',
+                const recordCount = review && StudioShell.beginReviewList(queue === 'free' ? 'free' : 'cards',
                     requestedQuery || requestedTag || ['updated', 'featured', 'following'].includes(requestedSort), force);
                 const result = await pending;
                 if (!result || controller.signal.aborted) return;
-                const { data, totalHeader } = result;
+                const { data, totalHeader, freeHeader } = result;
                 const items = Array.isArray(data) ? data : (data.items || []);
                 const activeZone = contentSection.value === 'unreviewed' ? 'unreviewed' : 'reviewed';
+                if (queue && queue !== StudioShell.studio.reviewZone) return;
                 if (requestId !== cardsRequestId || requestedSort !== cardSort.value || requestedZone !== activeZone || requestedSection !== contentSection.value ||
                     review !== isReviewQueue.value || requestedScope !== getCatalogScope()) return;
                 if (review && (!Array.isArray(data) || !/^\d+$/.test(totalHeader))) throw new Error('待审数量读取失败');
@@ -3009,6 +3017,7 @@ const app = createApp({
                 const edition = [];
                 if (!review) cacheCatalogPage(cardPageCache, queryKey, requestedPage, { items: pageItems, total, edition });
                 if (recordCount) recordCount(totalHeader);
+                if (review) StudioShell.recordFreeCount(freeHeader);
                 editionRanked.value = edition;
                 cards.value = pageItems;
                 cardCatalogTotal.value = total;
@@ -3319,13 +3328,31 @@ const app = createApp({
                     full_data: png ? null : charData,
                     png,
                     preview: previewDisplay,
-                    previewTab: 'face'
+                    previewTab: 'face',
+                    scan: null
                 };
+                // 检查大卡要花一点时间，先让预览出来再查。服务器收到后还会自己查一遍。
+                const draft = uploadingCard.value;
+                setTimeout(() => {
+                    if (uploadingCard.value !== draft) return;
+                    draft.scan = CardScan.scan(charData, { name: draft.name, description: draft.description, creator_notes: draft.creator_notes });
+                }, 80);
             } catch (err) {
                 if (input.files[0] === file && input.isConnected) {
                     showToast('解析失败: ' + err.message, 'error');
                 }
             }
+        };
+
+        // 把文件拖进窗口，等于在当前的选文件按钮里选了它。
+        const dropUploadFile = event => {
+            uploadDragging.value = false;
+            const file = event.dataTransfer?.files?.[0], input = uploadDialog.value?.querySelector('input[type=file]');
+            if (!file || !input) return;
+            const picked = new DataTransfer();
+            picked.items.add(file);
+            input.files = picked.files;
+            input.dispatchEvent(new Event('change'));
         };
 
         const formatFileSize = (bytes) => {
@@ -4146,8 +4173,11 @@ const app = createApp({
             showUploadModal.value = false;
         };
         const continueUpload = () => {
-            if (!authorRules.state.ready || cardPauseNotice.value) return;
-            if (showUploadModal.value && uploadStep.value === 'rules' && !rulesPanel.value?.ready) return;
+            if (cardPauseNotice.value) return;
+            // 无收益区的须知写在页面里，不用等收益区那份审核标准加载。
+            const waiting = uploadPlace.zone !== 'free' && (!authorRules.state.ready
+                || (showUploadModal.value && uploadStep.value === 'rules' && !rulesPanel.value?.ready));
+            if (waiting) return;
             if (!isLoggedIn.value && !isAdmin.value) {
                 resumeCardAfterLogin = true;
                 closeUpload();
@@ -4174,17 +4204,23 @@ const app = createApp({
                 uploadStep.value = 'file';
             } else {
                 uploadingCard.value = null;
-                uploadStep.value = 'rules';
+                uploadStep.value = 'zone';
+                Object.assign(uploadPlace, UploadZone.last(currentUser.value?.id || 'admin'));
             }
             showUploadModal.value = true;
         };
-        watch([showUploadModal, uploadStep], async ([open], [wasOpen]) => {
+        const uploadOrder = ['zone', 'rules', 'quiz', 'file'];
+        watch([showUploadModal, uploadStep], async ([open, step], [wasOpen, before]) => {
             if (open) {
+                // 还在选区时就把审核标准取回来，点下一步不用等。
+                if (step === 'zone') import('/author-upload-rules.js').catch(() => {});
                 await nextTick();
                 const dialog = uploadDialog.value;
                 if (!dialog) return;
                 if (!dialog.open) dialog.showModal();
-                dialog.querySelector('.custom-scrollbar').scrollTop = 0;
+                const body = dialog.querySelector('.custom-scrollbar');
+                body.scrollTop = 0;
+                if (wasOpen && step !== before) StudioShell.glide(body, uploadOrder.indexOf(step) < uploadOrder.indexOf(before) ? 'back' : 'forward');
                 uploadTitle.value?.focus({ preventScroll: true });
             } else if (wasOpen && !resumeCardAfterLogin) {
                 await nextTick();
@@ -4401,6 +4437,8 @@ const app = createApp({
             const metadata = { name: card.name, description: card.description, creator_notes: card.creator_notes };
             if (card.card_version) metadata.card_version = card.card_version;
             if (card.reupload_replace !== undefined) metadata.reupload_replace = card.reupload_replace;
+            // 编辑时没动过的分区不传，免得把作品挪错地方。
+            for (const key of ['zone', 'audience']) if (card[key] && card[key] !== card['saved_' + key]) metadata[key] = card[key];
             if (/^(data:|https?:\/\/)/i.test(card.avatar_url || '')) metadata.avatar_url = card.avatar_url;
 
             if (card.png) {
@@ -4416,15 +4454,17 @@ const app = createApp({
         };
         const confirmUpload = async () => {
             if (!uploadingCard.value || isUploading.value || uploadStep.value !== 'file' || needsCertification.value || cardPauseNotice.value || quotaFull.value) return;
+            const free = uploadPlace.zone === 'free';
             const token = quotaToken.value;
             isUploading.value = true;
             try {
                 const headers = isLoggedIn.value ? userAuthHeaders() : (isAdmin.value ? adminAuthHeaders() : { 'Content-Type': 'application/json' });
                 const resp = await fetch(API_BASE + '/api/cards', {
                     method: 'POST',
-                    ...cardSubmissionRequest(uploadingCard.value, headers)
+                    ...cardSubmissionRequest({ ...uploadingCard.value, ...uploadPlace }, headers)
                 });
                 if (!resp.ok) throw new Error(await cardSubmissionError(resp, token, '上传失败'));
+                UploadZone.remember(currentUser.value?.id || 'admin', uploadPlace);
                 const data = await resp.json();
                 if (token && token !== userToken.value) return;
 
@@ -4438,7 +4478,9 @@ const app = createApp({
                     currentUser.value = { ...currentUser.value, download_credits: creditInfo.new_credits };
                     showToast('发布成功！获得 3 次下载机会 🎉', 'success');
                 } else if (data?.some(d => d.pending_review)) {
-                    showToast('已送审，本次占用 1 个新卡名额。', 'success', 4000);
+                    showToast(free ? (data.some(d => d.has_words) ? '有几个词要审核员看一眼，' : '') + '已送去快审，没问题就上架！占用 1 个本周名额。' : '已送审，本次占用 1 个新卡名额。', 'success', 4000);
+                } else if (free) {
+                    showToast('检查通过，已经在无收益区上架啦！', 'success', 4000);
                 } else {
                     showToast('发布成功！感谢您的无私奉献！', 'success');
                 }
@@ -4545,7 +4587,7 @@ const app = createApp({
                     if (selectedCard.value?.id === card.id) selectedCard.value = prepareCard({ ...selectedCard.value, ...data.card });
                 }
                 rejectionHistory.value?.refresh();
-                showToast(StudioShell.studio?.reviewed?.(status, 'card') || (status === 'approved' ? '已通过审核' : '已退回该作品'), status === 'approved' ? 'success' : 'warning');
+                showToast(StudioShell.studio?.reviewed?.(status, card.free_zone ? 'free' : 'card') || (status === 'approved' ? '已通过审核' : '已退回该作品'), status === 'approved' ? 'success' : 'warning');
                 front.refresh();
                 if (contentSection.value !== 'uitemplates') fetchCards({ page: currentPage.value, force: true });
             } catch (err) {
@@ -5651,6 +5693,10 @@ const app = createApp({
                 moderation_state: card.moderation_state,
                 moderation_reason: card.moderation_reason,
                 author_hidden: card.author_hidden,
+                zone: card.free_zone ? 'free' : 'revenue',
+                saved_zone: card.free_zone ? 'free' : 'revenue',
+                audience: card.audience || 'general',
+                saved_audience: card.audience || 'general',
                 reupload_replace: false
             };
             showEditModal.value = true;
@@ -5731,6 +5777,8 @@ const app = createApp({
                     : updatedCard?.moderation_state === 'needs_changes' ? '作品仍待修改，请根据下架原因修改内容。'
                     : updatedCard?.pending_revision?.status === 'pending' ? '新版已送审。审核期间广场上照常显示现在的版本，过审后自动换成新版。'
                     : updatedCard?.review_status === 'pending' ? '修改已保存，等待审核。'
+                    : updatedCard?.review_status === 'unreviewed' && editingCard.value.review_status !== 'unreviewed' ? '检查通过，已经在无收益区上架啦！'
+                    : updatedCard?.review_status === 'unreviewed' && !updatedCard.author_hidden ? '检查通过，新内容已经生效！'
                     : updatedCard?.author_hidden ? '修改已保存，作品仍处于隐藏状态。' : '修改成功';
                 showToast(message, 'success');
                 showEditModal.value = false;
@@ -6462,7 +6510,7 @@ const app = createApp({
             notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
             openNotification, notificationDestination, authorBackdropCovers, authorBackdropIndex, authorBioEditing, authorBioDraft, authorBioSaving, startAuthorBioEdit, saveAuthorBio,
             TIP_PRESETS, tipsEnabled, canTipAuthor, showTipModal, danmakuItems, removeDanmaku, tipCookies, tipMessage, tipCookiesValid, tipSubmitting, openTipModal, submitTip, receivedTips, authorHueStyle, formatJoinDate, isSelf, followBusy, toggleFollow, pickAvatar, loading, searchQuery, selectedTag, clearCardFilters, pagedCards, defaultAvatar,
-            showUploadModal, uploadSection, guide, uploadDialog, uploadTitle, uploadStep, closeUpload, continueUpload, finishCertification,
+            showUploadModal, uploadSection, guide, uploadDialog, uploadTitle, uploadStep, uploadPlace, uploadDragging, dropUploadFile, zoneName: UploadZone.zoneName, audienceName: UploadZone.audienceName, closeUpload, continueUpload, finishCertification,
             isCertifiedAuthor, needsCertification, certificationEndpoint, userAuthHeaders, rulesPanel, showSearchModal, searchTrigger, searchInput, openSearch, closeSearch,
             searchDraft, searchMode, setSearchMode, searchPlaceholder, publicAuthors: authorLookup.result, submitWorkSearch, onSearchEnter, showUserMenu, uploadingCard, uploadingTemplate, isUploading, isUploadingTemplate,
             editingTemplate, showTemplateEditModal, isTemplateEditSaving, startEditTemplate, handleEditTemplateFileSelect, confirmEditTemplate,
@@ -6679,6 +6727,11 @@ document.addEventListener('click', (event) => {
 }, true);
 app.component('st-icon', StudioShell.icon);
 app.component('work-metrics', WorkMetrics);
+app.component('scan-brief', ScanView.brief);
+app.component('scan-report', ScanView.report);
+app.component('zone-picker', UploadZone.picker);
+app.component('free-zone-rules', UploadZone.rules);
+app.component('free-zone-verdict', UploadZone.verdict);
 app.component('card-review-actions', {
     setup() { return inject('cardDetail'); },
     template: '#card-review-actions'

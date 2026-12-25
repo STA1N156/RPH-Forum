@@ -28,6 +28,7 @@ test('a bridge injected into the head observes the later body and reports expans
         parent: { postMessage(message) { messages.push({ ...message }); } },
         addEventListener() {},
         requestAnimationFrame(callback) { frames.push(callback); },
+        setTimeout() {},
         getComputedStyle: () => ({ position: 'static', marginBottom: '0px' }),
         ResizeObserver: class {
             constructor(callback) { this.callback = callback; }
@@ -87,7 +88,7 @@ test('vertical swipes that the card cannot scroll are handed to the page, other 
     const bubble = [];
     const messages = [];
     const context = {
-        document, requestAnimationFrame() {},
+        document, requestAnimationFrame() {}, setTimeout() {},
         parent: { postMessage(message) { messages.push({ ...message }); } },
         getComputedStyle: () => ({ overflowY: 'auto' }),
         addEventListener(type, handler, options) {
@@ -323,4 +324,36 @@ test('template frame styles do not force vertical clipping at the root', () => {
             assert.doesNotMatch(value.trim().split(/\s+/).at(-1), /^(hidden|clip)$/i);
         }
     }
+});
+
+test('没滑到的预览也会报高度：动画帧被浏览器暂停时由计时器量', () => {
+    const messages = [], timers = [];
+    let height = 900;
+    const bounds = () => ({ top: 0, height, bottom: height });
+    const panel = { tagName: 'DIV', getBoundingClientRect: bounds };
+    const context = {
+        document: Object.assign(new EventTarget(), {
+            body: { children: [panel], getBoundingClientRect: bounds, get offsetHeight() { return height; } }
+        }),
+        Date, innerHeight: 520,
+        parent: { postMessage(message) { messages.push({ ...message }); } },
+        listeners: {},
+        addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+        requestAnimationFrame() { /* 屏幕外：永远等不到这一帧 */ },
+        setTimeout(fn, ms) { timers.push([ms, fn]); },
+        getComputedStyle: () => ({ position: 'static', marginBottom: '0px' }),
+        ResizeObserver: class { observe() {} }
+    };
+    context.listeners = {};
+    context.addEventListener = (type, fn) => { (context.listeners[type] ||= []).push(fn); };
+    const run = () => { for (const [, fn] of timers.splice(0)) fn(); };
+    injectBridge(context);
+    run();
+    assert.deepEqual(messages, [{ type: 'rph_iframe_resize', frameId: 'opening-1', height: 900 }]);
+    // 页面脚本稍后才排完版，没有动画帧也会跟上。
+    height = 1480;
+    context.listeners.load.forEach(fn => fn());
+    run();
+    run();
+    assert.equal(messages.at(-1).height, 1480);
 });

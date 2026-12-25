@@ -62,7 +62,7 @@ function page({ width = 390, native = false } = {}) {
       markRaw: (value) => value, nextTick,
       createApp(config) { options = config; return { config: { globalProperties: {} }, component() {}, directive() {}, mount() {} }; },
     },
-    sectionsMixin: {}, hubMixin: {}, remoteMixin: {sortFromLink: () => undefined}, noticeMixin: {},
+    sectionsMixin: {}, hubMixin: {}, remoteMixin: {sortFromLink: () => undefined, catalogTabs: ["探索", "无收益区"]}, noticeMixin: {},
     SquareDraw: {}, SquareDiscussion: {}, SquareReader: {},
     SquareAPI: { api: async () => ({}), catalog: () => new Promise(() => {}) },
   });

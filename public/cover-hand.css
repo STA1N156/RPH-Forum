@@ -1,0 +1,81 @@
+/* 像手牌一样摆开的作品封面。创作中心的资料卡、作者主页和书单共用。
+   用的地方给出 --cover（每张的宽）和 --edge（封面描边的颜色）。
+   --turn、--turn3 由脚本算好：摆五张、只摆三张时，这一张离中间几张，左负右正。最后一张在最上面。 */
+.cover-hand {
+  position: relative;
+  pointer-events: none;
+}
+.cover-hand > .cover {
+  --at: var(--turn);
+  position: absolute;
+  left: var(--hand-x, 50%);
+  bottom: var(--hand-y, 0);
+  display: block;
+  width: var(--cover);
+  height: calc(var(--cover) * 1.48);
+  margin-left: calc(var(--cover) / -2);
+  padding: 0;
+  overflow: hidden;
+  border: var(--edge-width, 3px) solid var(--edge);
+  border-radius: calc(var(--cover) * 0.115);
+  background: var(--edge);
+  box-shadow: 0 5px 14px rgb(0 0 0 / 18%);
+  transform-origin: 50% 200%;
+  transform: rotate(calc(var(--at) * var(--lean, 9deg)));
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.25, 1);
+  pointer-events: auto;
+}
+.cover-hand > .cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: calc(var(--cover) * 0.09);
+  object-fit: cover;
+}
+/* 还没有作品：摆三张空白卡面。 */
+.cover-hand > .cover.blank {
+  display: grid;
+  place-items: center;
+  border: 2px dashed color-mix(in srgb, var(--c-accent, #7462ea) 42%, transparent);
+  color: var(--c-accent, #7462ea);
+  box-shadow: none;
+}
+.cover-hand > .cover.blank svg {
+  width: 34%;
+  height: auto;
+}
+.cover-hand.three > .cover {
+  --at: var(--turn3);
+}
+.cover-hand.three > .cover:nth-last-child(n + 4) {
+  display: none;
+}
+@media (hover: hover) {
+  :is(.cover-hand, .cover-fan):hover > .cover,
+  .cover-fan:hover .cover-hand > .cover {
+    transform: rotate(calc(var(--at) * (var(--lean, 9deg) + 2deg))) translateY(-6px);
+  }
+  .cover-hand > button.cover:hover {
+    transform: rotate(calc(var(--at) * (var(--lean, 9deg) + 2deg))) translateY(-18px);
+  }
+}
+.cover-hand > button.cover:focus-visible {
+  outline: 3px solid var(--c-accent, #7462ea);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cover-hand.deal > .cover {
+    animation: cover-deal 0.42s cubic-bezier(0.2, 0.8, 0.25, 1) calc((var(--at) + 2) * 45ms) backwards;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cover-hand > .cover {
+    transition: none;
+  }
+}
+@keyframes cover-deal {
+  from {
+    opacity: 0;
+    transform: translateY(70px);
+  }
+}

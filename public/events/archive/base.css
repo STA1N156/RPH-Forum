@@ -13,7 +13,6 @@
     --muted-accent: #ab9ff221;
     --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, Georgia, serif;
     --gutter: clamp(16px, 4vw, 52px);
-    --event-enter-x: 0px;
 }
 :root[data-app-theme="light"] {
     color-scheme: light;
@@ -100,22 +99,36 @@ dialog::backdrop { background: #08080cc9; }
 /* Independent event pages can carry the selected artwork into the next page. */
 @media (prefers-reduced-motion: no-preference) {
     @view-transition { navigation: auto; }
-    html[data-event-page="edition"] { --event-enter-x: 9px; }
-    html[data-event-page="directory"] { --event-enter-x: -9px; }
-    ::view-transition-group(root) { animation-duration: 180ms; }
-    ::view-transition-old(root) { animation: event-leave 150ms ease-out both; }
-    ::view-transition-new(root) { animation: event-enter 180ms cubic-bezier(.2,.75,.25,1) both; }
     ::view-transition-group(event-cover) {
-        animation-duration: 245ms;
+        animation-duration: 260ms;
         animation-timing-function: cubic-bezier(.22,.78,.28,1);
     }
     ::view-transition-old(event-cover), ::view-transition-new(event-cover) {
         height: 100%;
         object-fit: cover;
     }
-    @keyframes event-leave { to { opacity: 0; } }
-    @keyframes event-enter {
-        from { opacity: .3; transform: translateX(var(--event-enter-x)); }
-        to { opacity: 1; transform: none; }
+}
+/* 往里走从右侧滑进来，返回从左侧回来。各页面同一套方向和节奏。 */
+html[data-nav]::view-transition-group(root) { animation-duration: .24s; }
+html[data-nav]::view-transition-old(root) { animation: nav-leave .15s ease-out both; }
+html[data-nav]::view-transition-new(root) { animation: nav-enter .24s cubic-bezier(.2,.8,.25,1) both; }
+html[data-nav="forward"] { --nav-in: 26px; --nav-out: -12px; }
+html[data-nav="back"] { --nav-in: -26px; --nav-out: 12px; }
+@keyframes nav-enter { from { opacity: 0; transform: translateX(var(--nav-in)); } }
+@keyframes nav-leave { to { opacity: 0; transform: translateX(var(--nav-out)); } }
+
+/* 折叠内容展开、收起时跟着高度滑开，不再一下子弹出来（不支持的浏览器照旧直接显示）。 */
+@supports selector(::details-content) {
+    @media (prefers-reduced-motion: no-preference) {
+        :root { interpolate-size: allow-keywords; }
+        details::details-content {
+            block-size: 0; overflow: clip; opacity: 0;
+            transition: block-size .24s cubic-bezier(.2,.8,.25,1), opacity .18s ease-out, content-visibility .24s allow-discrete;
+        }
+        details[open]::details-content { block-size: auto; opacity: 1; }
     }
+}
+/* 按下去有回应 */
+@media (prefers-reduced-motion: no-preference) {
+    .masthead-inner :is(a, button):active svg, .masthead-inner .brand:active img { transform: scale(.9); }
 }

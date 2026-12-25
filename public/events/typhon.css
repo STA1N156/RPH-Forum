@@ -106,7 +106,10 @@
     position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: clamp(14px, 3vw, 40px); min-height: 60px;
     background: var(--cup-bg); border-bottom: 1px solid var(--cup-line); font-weight: 600;
 }
-.cup-nav a { display: inline-flex; align-items: center; min-height: 46px; color: var(--cup-fg); }
+.cup-nav a { position: relative; display: inline-flex; align-items: center; min-height: 46px; color: var(--cup-fg); }
+.cup-nav a::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; border-radius: 2px; background: var(--cup-link); opacity: 0; transform: scaleX(.4); }
+.cup-nav a[aria-current] { color: var(--cup-link); }
+.cup-nav a[aria-current]::after { opacity: 1; transform: none; }
 .cup-nav a:hover { color: var(--cup-link); }
 .cup-countdown { margin-left: auto; display: flex; align-items: baseline; gap: 10px; font-size: 13.5px; font-weight: 500; color: var(--cup-muted); }
 .cup-countdown b { color: var(--cup-link); font-size: 15px; }
@@ -140,7 +143,7 @@
 .cup-track-head h3 small { font-size: 14px; font-weight: 500; color: var(--cup-soft); }
 .cup-track-open { flex: none; display: inline-flex; align-items: center; min-height: 38px; padding: 0 14px; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--cup-link); background: var(--cup-tint); }
 .cup-track-open:hover { filter: brightness(1.08); }
-.cup-track-facts { display: grid; gap: 10px; margin: 14px 0 6px; }
+.cup-track-facts { display: grid; gap: 12px; margin: 16px 0 14px; }
 .cup-track-facts > div { display: grid; grid-template-columns: 5.2em minmax(0, 1fr); gap: 12px; }
 .cup-track-facts dt { font-size: 13.5px; font-weight: 600; color: var(--cup-muted); padding-top: 1px; }
 .cup-track-facts dd b { color: var(--cup-fg); font-size: 17px; }
@@ -236,7 +239,8 @@
 .cup-lightbox header button:hover { color: var(--cup-link); background: var(--cup-tint); }
 .cup-save { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; margin-right: 6px; border-radius: 9px; font-size: 13.5px; font-weight: 600; color: var(--cup-link); background: var(--cup-tint); }
 .cup-poster-body { max-height: calc(92dvh - 98px); overflow: auto; overscroll-behavior: contain; }
-.cup-poster-body button { display: block; cursor: zoom-in; width: 100%; padding: 0; }
+/* 图没到时先占好位置，换张不会塌一下 */
+.cup-poster-body button { display: block; cursor: zoom-in; width: 100%; padding: 0; background: var(--cup-field); }
 .cup-poster-body button:focus-visible { outline-offset: -4px; }
 .cup-poster-body button[aria-pressed="true"] { width: min(180%, 1200px); cursor: zoom-out; }
 .cup-poster-body img { display: block; width: 100%; height: auto; }
@@ -295,7 +299,26 @@
     .cup-hero-copy { padding-inline: 14px; }
     .cup-track-head { display: block; }
 }
+@media (prefers-reduced-motion: no-preference) {
+    .cup-track img { transition: transform .3s ease, filter .25s ease; }
+    .cup-track::after { transition: box-shadow .2s ease; }
+    .cup-nav a, .cup-nav a::after { transition: color .15s, opacity .2s, transform .24s cubic-bezier(.2,.8,.25,1); }
+    .cup-page summary::after { transition: transform .24s cubic-bezier(.2,.8,.25,1), margin .24s; }
+    /* 按下去有回应 */
+    .cup-page :is(.cup-jump, .cup-poster-link, .cup-copy, .cup-track-open, .cup-track) { transition: transform .12s ease-out; }
+    .cup-page :is(.cup-jump, .cup-poster-link, .cup-copy, .cup-track-open):active { transform: scale(.97); }
+    .cup-track:active { transform: scale(.985); }
+    /* 海报：打开时放大浮起，关上时淡出，不再一下子消失 */
+    .cup-lightbox, .cup-lightbox::backdrop {
+        opacity: 0; transition: opacity .18s ease-out, transform .24s cubic-bezier(.2,.8,.25,1), overlay .2s allow-discrete, display .2s allow-discrete;
+    }
+    .cup-lightbox { transform: translateY(10px) scale(.97); }
+    .cup-lightbox[open], .cup-lightbox[open]::backdrop { opacity: 1; transform: none; }
+    @starting-style {
+        .cup-lightbox[open], .cup-lightbox[open]::backdrop { opacity: 0; }
+        .cup-lightbox[open] { transform: translateY(10px) scale(.97); }
+    }
+}
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .cup-track img { transition: transform .3s ease, filter .3s ease; }
     .cup-track:hover img { transform: scale(1.04); filter: none; }
 }

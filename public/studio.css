@@ -340,62 +340,242 @@ html[data-space-form] .studio .modal-panel {
   max-width: 980px;
   margin: auto;
 }
-.st-profile,
-.st-me,
-.st-profile button,
 .st-tools button,
 .st-list button {
   display: flex;
   align-items: center;
 }
+/* 资料卡：左边是自己，右边像手牌一样摆开作品封面（样式在 cover-hand.css），还没有作品时由小R 站在那里。
+   按卡片自己的宽度排版：先写手机和窄窗口用的紧凑版，够宽再展开。 */
+.st-home {
+  container-type: inline-size;
+}
 .st-profile {
-  gap: 16px;
-  justify-content: space-between;
-  padding: clamp(24px, 3.7vw, 44px);
-  min-height: 180px;
-  border-radius: 21px;
-  color: white;
-  /* 个人资料用素净的深色底，不加光晕和渐变。 */
-  background: #1f1f22;
-  border: 1px solid #ffffff14;
+  --hand: 136px;
+  --cut: 26px;
+  --cover: 62px;
+  --edge: var(--c-surface);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px 10px;
+  padding: 18px 16px;
+  overflow: hidden;
+  border: 1px solid var(--st-line);
+  border-radius: 18px;
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+/* 右边一块平铺的淡色，斜着切开，给封面当桌面。 */
+.st-profile::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--hand);
+  background: var(--c-accent-soft);
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% 100%, 0 100%);
 }
 .st-me {
+  display: flex;
+  align-items: center;
+  grid-column: 1 / -1;
+  gap: 13px;
   min-width: 0;
-  gap: 20px;
+  min-height: 84px;
+  margin-right: calc(var(--hand) - 16px);
 }
 .st-me > :first-child {
-  width: 68px;
-  height: 68px;
-  border-radius: 20px;
+  width: 58px;
+  height: 58px;
+  border-radius: 17px;
   flex: none;
-  font-size: 28px;
+  font-size: 24px;
 }
 .st-me > div {
   min-width: 0;
 }
 .st-me h1 {
-  font-size: clamp(23px, 2.1vw, 30px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+  font-size: 20px;
   font-weight: 710;
+  line-height: 1.25;
   overflow-wrap: anywhere;
 }
-.st-me span {
-  display: block;
-  margin-top: 4px;
-  font-size: 14px;
-  color: #f3f0ff;
+.st-me p {
+  display: flex;
+  flex-direction: column;
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--c-text-3);
 }
-.st-profile button {
-  gap: 10px;
-  min-height: 42px;
-  padding: 0 16px;
-  background: white;
+.st-profile > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 13px;
   border-radius: 11px;
-  color: #463894;
-  font-weight: 650;
-  flex: none;
+  background: var(--c-surface);
+  color: var(--c-accent-text);
+  font-size: 13px;
+  font-weight: 620;
+  position: relative;
+  z-index: 1;
 }
-.st-profile button .st-icon {
-  width: 16px;
+.st-profile > button .st-icon {
+  width: 14px;
+}
+.st-stats {
+  display: flex;
+}
+.st-stats div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 3px;
+  padding-inline: 11px;
+  border-left: 1px solid var(--st-line);
+}
+.st-stats div:first-child {
+  padding-left: 0;
+  border: 0;
+}
+.st-stats dt {
+  font-size: 12px;
+  color: var(--c-text-3);
+}
+.st-stats dd {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.st-stats small {
+  display: none;
+  margin-left: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--c-text-3);
+}
+.st-profile .cover-hand {
+  --hand-x: 53%;
+  --lean: 10deg;
+  --edge-width: 2px;
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: var(--hand);
+  height: calc(var(--cover) * 1.48 + 16px);
+}
+/* 换封面：点封面或角上的小按钮都行。 */
+.st-profile > .st-swap {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid var(--st-line);
+  font-size: 12px;
+}
+.st-profile > .st-swap::after {
+  content: "";
+  position: absolute;
+  inset: -8px -8px -10px -14px;
+}
+.st-swap b {
+  display: none;
+  font-weight: inherit;
+}
+@container (min-width: 460px) {
+  .st-profile {
+    --hand: clamp(180px, 34cqi, 236px);
+    --cut: 40px;
+    --cover: 70px;
+    padding: 22px 24px;
+  }
+  .st-me {
+    min-height: 96px;
+  }
+  .st-stats small {
+    display: inline;
+  }
+}
+@container (min-width: 720px) {
+  .st-profile {
+    --hand: clamp(284px, 38cqi, 388px);
+    --cut: 58px;
+    --cover: calc(var(--hand) * 0.345);
+    gap: 24px 18px;
+    min-height: 222px;
+    align-content: center;
+    padding: 30px calc(var(--hand) + 10px) 30px clamp(26px, 3.8cqi, 38px);
+    border-radius: 21px;
+  }
+  .st-me {
+    gap: 20px;
+    min-height: 0;
+    margin: 0;
+  }
+  .st-me > :first-child {
+    width: 84px;
+    height: 84px;
+    border-radius: 24px;
+    font-size: 34px;
+  }
+  .st-me h1 {
+    font-size: clamp(24px, 3cqi, 30px);
+  }
+  .st-me p {
+    flex-flow: row wrap;
+    margin-top: 6px;
+    font-size: 14px;
+  }
+  .st-me p > span + span::before {
+    content: "·";
+    margin-inline: 7px;
+  }
+  .st-profile > button {
+    background: var(--c-accent-soft);
+    font-size: 14px;
+  }
+  .st-stats div {
+    padding-inline: clamp(13px, 2.6cqi, 26px);
+  }
+  .st-stats dt {
+    font-size: 13px;
+  }
+  .st-stats dd {
+    font-size: clamp(21px, 2.7cqi, 27px);
+  }
+  .st-profile .cover-hand {
+    --hand-x: 49%;
+    --hand-y: -20px;
+    --lean: 9deg;
+    --edge-width: 3px;
+    height: 100%;
+  }
+  .st-profile .cover-hand.three > .cover {
+    --at: var(--turn);
+    display: block;
+  }
+  .st-profile > .st-swap {
+    top: 13px;
+    right: 14px;
+    min-height: 30px;
+    padding: 0 10px;
+    background: var(--c-surface);
+    font-size: 12.5px;
+  }
+  .st-swap b {
+    display: inline;
+  }
 }
 .st-home h2 {
   margin: 27px 0 13px;
@@ -719,15 +899,41 @@ html[data-space-form] .studio .modal-panel {
 .studio .earn-hero :is(.earn-hero__label, .earn-hero__foot, .earn-hero__split) {
   color: var(--c-text-2);
 }
-.studio .author-upload-dialog {
-  width: min(550px, calc(100% - 24px));
-}
+/* 每一步的窗口一样大，按钮都在底部，来回切换时不跳。 */
+.studio .author-upload-dialog,
 .studio .author-upload-dialog.is-reading {
-  width: min(640px, calc(100% - 24px));
+  width: min(620px, calc(100% - 24px));
 }
 .studio .author-upload-dialog .modal-panel {
   border: 0 !important;
   box-shadow: none !important;
+}
+.studio .author-upload-dialog .modal-panel {
+  height: min(700px, 90dvh);
+}
+.st-steps li {
+  transition:
+    background 0.24s,
+    color 0.24s;
+}
+.studio .author-upload-dialog .custom-scrollbar {
+  flex: 1;
+}
+.studio .author-upload-dialog .author-upload-actions {
+  margin-top: auto;
+  padding-top: 16px;
+}
+/* 内容比窗口长时，按钮一直贴在窗口底部。收益区的审核标准除外，要让作者看完再点。 */
+.studio .author-upload-dialog .author-upload-actions.is-stuck,
+.studio .upload-submit {
+  --side: 24px;
+  position: sticky;
+  bottom: -24px;
+  z-index: 2;
+  margin: auto calc(-1 * var(--side)) -24px;
+  padding: 12px var(--side) 14px;
+  border-top: 1px solid var(--st-line);
+  background: var(--c-surface);
 }
 .st-steps {
   display: flex;
@@ -1091,13 +1297,6 @@ html[data-space-form] .studio .modal-panel {
   .st-home h2 {
     margin-top: 21px;
   }
-  .st-profile {
-    padding: 24px;
-    min-height: 153px;
-  }
-  .st-me {
-    gap: 14px;
-  }
   .st-header .notice-panel {
     position: fixed;
     inset: calc(68px + env(safe-area-inset-top)) 12px auto auto;
@@ -1140,26 +1339,6 @@ html[data-space-form] .studio .modal-panel {
   .st-find {
     background: transparent;
     color: var(--c-text-2);
-  }
-  .st-profile {
-    padding: 23px 19px;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 18px;
-    border-radius: 17px;
-  }
-  .st-profile button {
-    min-height: 39px;
-    font-size: 13px;
-    padding-inline: 14px;
-  }
-  .st-me > :first-child {
-    width: 53px;
-    height: 53px;
-    border-radius: 15px;
-  }
-  .st-me span {
-    font-size: 12px;
   }
   .st-tools {
     grid-template-columns: 1fr;
@@ -1215,12 +1394,19 @@ html[data-space-form] .studio .modal-panel {
     border-radius: 21px 21px 0 0 !important;
   }
   .studio .author-upload-dialog .modal-panel {
+    height: 92dvh;
     max-height: 95dvh;
     border-radius: 21px 21px 0 0 !important;
     padding-bottom: env(safe-area-inset-bottom);
   }
   .studio .author-upload-dialog .custom-scrollbar {
     padding: 14px 16px 20px;
+  }
+  .studio .author-upload-dialog .author-upload-actions.is-stuck,
+  .studio .upload-submit {
+    --side: 16px;
+    bottom: -20px;
+    margin-bottom: -20px;
   }
   .st-steps {
     margin: 11px 16px 0;
@@ -1284,15 +1470,6 @@ html[data-space-form] .studio .modal-panel {
   }
 }
 
-.st-me > div > span {
-  display: block;
-  margin-top: 4px;
-}
-.st-me > span:first-child {
-  display: grid;
-  place-items: center;
-  margin-top: 0;
-}
 .st-section-head {
   display: flex;
   align-items: center;
@@ -1718,7 +1895,7 @@ html[data-space-form] .studio .modal-panel {
   color: var(--c-accent-text);
   box-shadow: inset 0 -2px var(--c-accent-text);
 }
-.studio :is(.st-access, .st-edit, .st-settings, .st-rail)[tabindex="-1"]:focus {
+.studio :is(.st-access, .st-edit, .st-settings, .st-covers, .st-rail)[tabindex="-1"]:focus {
   outline: none;
 }
 @media (max-width: 380px) {
@@ -2129,18 +2306,23 @@ html[data-space-form] .studio .modal-panel {
 .studio .mod-list .catalog-cell {
   animation: mod-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
+/* 两队待审各占半行，中间三个，最后两个，正好铺满三行。 */
 @media (max-width: 1024px) {
   .studio .mod-tabs {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     width: 100%;
   }
   .studio .mod-tabs button {
+    grid-column: span 3;
     margin: 0;
     padding: 0 4px;
     gap: 5px;
     white-space: normal;
     text-wrap: balance;
+  }
+  .studio .mod-tabs button:nth-child(n + 3):nth-child(-n + 5) {
+    grid-column: span 2;
   }
   .studio .mod-tabs button .st-count {
     margin-left: 0;
@@ -2161,11 +2343,6 @@ html[data-space-form] .studio .modal-panel {
   }
   .studio .mod-tabs button svg {
     display: none;
-  }
-}
-@media (max-width: 374px) {
-  .studio .mod-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @keyframes mod-in {
@@ -2397,12 +2574,20 @@ html[data-space-form] .studio .modal-panel {
   --tw-shadow: 0 0 #0000 !important;
 }
 
-/* 和广场、赛事页之间跳转时整页淡入淡出（V12）。 */
+/* 和广场、赛事页之间跳转的整页过渡。 */
 @media (prefers-reduced-motion: no-preference) {
   @view-transition {
     navigation: auto;
   }
 }
+/* 往里走从右侧滑进来，返回从左侧回来。各页面同一套方向和节奏。 */
+html[data-nav]::view-transition-group(root) { animation-duration: .24s; }
+html[data-nav]::view-transition-old(root) { animation: nav-leave .15s ease-out both; }
+html[data-nav]::view-transition-new(root) { animation: nav-enter .24s cubic-bezier(.2,.8,.25,1) both; }
+html[data-nav="forward"] { --nav-in: 26px; --nav-out: -12px; }
+html[data-nav="back"] { --nav-in: -26px; --nav-out: 12px; }
+@keyframes nav-enter { from { opacity: 0; transform: translateX(var(--nav-in)); } }
+@keyframes nav-leave { to { opacity: 0; transform: translateX(var(--nav-out)); } }
 
 /* 待审数：侧栏「审核队列」、分页签「待审作品」、角色卡 / UI 模板切换上的小数字。 */
 .studio .st-count {
@@ -2418,6 +2603,10 @@ html[data-space-form] .studio .modal-panel {
   font-weight: 650;
   line-height: 20px;
   text-align: center;
+}
+/* 栏目标签会给里面的字统一上色，待审数字始终保持绿底白字。 */
+.studio .st-count:not(.quiet) {
+  color: #fff !important;
 }
 .studio .st-count.quiet {
   background: color-mix(in srgb, var(--c-text) 16%, transparent);
@@ -2580,6 +2769,15 @@ html[data-space-form] .studio .modal-panel {
   color: color-mix(in srgb, var(--c-text) 60%, transparent);
   font-size: 13px;
 }
+@media (min-width: 641px) {
+  .studio .upload-preview-face {
+    grid-template-columns: 150px 280px minmax(0, 1fr);
+  }
+  .studio .upload-preview-face > p {
+    grid-column: 3;
+    line-height: 1.75;
+  }
+}
 @media (max-width: 560px) {
   .studio .upload-preview-face {
     grid-template-columns: 120px minmax(0, 1fr);
@@ -2684,4 +2882,354 @@ html[data-space-form] .studio .modal-panel {
   margin-left: 5px;
   font-size: 11px;
   opacity: 0.7;
+}
+
+/* ---------- 手感与手机适配（12/25） ---------- */
+/* 各栏目用同一个底色，换栏目时背景不再跳色。广场里内嵌的表单要透出后面的广场，不能铺底。 */
+html:not([data-space-form]):has(body.studio .plaza-home),
+html:not([data-space-form]) body.studio.forum-shell:has(.plaza-home) {
+  background: var(--c-canvas) !important;
+}
+/* 排序按钮和上面的分页线留出间距。 */
+.studio .tag-filter-layout {
+  margin-top: 12px;
+}
+.studio .discovery-home .tag-filter-layout {
+  margin-top: 0;
+}
+.st-dock {
+  display: none;
+}
+@media (max-width: 820px) {
+  .st-dock {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 30;
+    display: flex;
+    padding: 4px 0 calc(4px + env(safe-area-inset-bottom));
+    background: var(--c-surface);
+    border-top: 1px solid var(--st-line);
+  }
+  .st-dock button {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 52px;
+    min-width: 0;
+    color: var(--c-text-3);
+    font-size: 11px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .st-dock span {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 54px;
+    height: 23px;
+    border-radius: 14px;
+    transition: background-color 0.16s, transform 0.16s;
+  }
+  .st-dock .st-icon {
+    width: 21px;
+    height: 21px;
+  }
+  .st-dock .on {
+    color: var(--c-accent-text);
+    font-weight: 600;
+  }
+  .st-dock .on span {
+    background: var(--c-accent-soft);
+  }
+  .st-dock .publish span {
+    width: 46px;
+    height: 32px;
+    margin-top: -9px;
+    border-radius: 12px;
+    background: var(--c-accent, #5d4fd0);
+    color: #fff;
+  }
+  .st-dock button:active span {
+    transform: scale(0.92);
+  }
+  .st-dock .st-count {
+    position: absolute;
+    top: -6px;
+    left: calc(50% + 4px);
+    min-width: 17px;
+    height: 17px;
+    margin: 0;
+    padding: 0 4px;
+    font-size: 10.5px;
+    line-height: 17px;
+  }
+  /* 有底栏时：正文别被盖住；顶上的投稿按钮和底栏重复，收起来给标题让位。 */
+  .studio:has(.st-dock) .site-main {
+    padding-bottom: calc(84px + env(safe-area-inset-bottom)) !important;
+  }
+  .studio:has(.st-dock) .st-header .st-publish {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  /* 四个入口两两一排，一屏就能看到常用工具。 */
+  .st-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .st-tools button {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 15px 14px 14px;
+  }
+  .st-tools button > .st-icon:first-child {
+    width: 38px;
+    height: 38px;
+    padding: 9px;
+    border-radius: 11px;
+  }
+  .st-tools button > .st-icon:last-child {
+    display: none;
+  }
+  .st-tools button small {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.5;
+  }
+}
+@media (max-width: 820px) {
+  .studio .work-cover-counts small {
+    font-size: 11px;
+  }
+  .studio .earn-link {
+    min-height: 40px;
+    margin-block: -9px;
+    padding-inline: 6px;
+    margin-right: -6px;
+  }
+  .studio input[aria-label="跳到指定页"] {
+    min-width: 52px;
+    min-height: 40px;
+  }
+}
+/* 弹窗统一：打开时浮起，关上时淡出，不再一下子消失。关闭过程中不接点击，下一步操作不会被它挡住。 */
+@media (prefers-reduced-motion: no-preference) {
+  .st-window-enter-active {
+    transition: opacity 0.16s ease-out;
+  }
+  .st-window-leave-active {
+    transition: opacity 0.13s ease-in;
+    pointer-events: none;
+  }
+  .st-window-enter-from,
+  .st-window-leave-to {
+    opacity: 0;
+  }
+  .st-window-enter-active > * {
+    animation: none !important;
+    transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.25, 1);
+  }
+  .st-window-leave-active > * {
+    transition: transform 0.13s ease-in;
+  }
+  .st-window-enter-from > * {
+    transform: translateY(12px) scale(0.985);
+  }
+  .st-window-leave-to > * {
+    transform: translateY(8px);
+  }
+}
+@media (max-width: 820px) and (prefers-reduced-motion: no-preference) {
+  .st-window-enter-from > * {
+    transform: translateY(36px);
+  }
+}
+/* 换主页封面 */
+.studio .st-covers {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 100%);
+  max-height: min(820px, calc(100dvh - 32px));
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+.studio .st-covers .modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+}
+.st-covers-desk {
+  --cover: 84px;
+  --edge: var(--c-surface);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex: none;
+  padding: 0 24px;
+  min-height: 132px;
+  overflow: hidden;
+  background: var(--c-accent-soft);
+}
+.st-covers-desk p {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--c-text-2);
+}
+.st-covers-desk strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 16px;
+  color: var(--c-text);
+}
+.st-covers-desk .cover-hand {
+  --hand-y: -18px;
+  --lean: 8deg;
+  flex: none;
+  align-self: stretch;
+  width: 250px;
+}
+.st-covers-note {
+  display: grid;
+  place-items: center;
+  gap: 12px;
+  min-height: 220px;
+  padding: 24px;
+  text-align: center;
+  color: var(--c-text-3);
+}
+.st-covers-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 16px 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 18px 24px 22px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.st-covers-grid button {
+  position: relative;
+  display: block;
+  min-width: 0;
+  text-align: left;
+}
+.st-covers-grid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1.42;
+  border-radius: 12px;
+  object-fit: cover;
+  background: var(--c-canvas);
+  outline: 0 solid var(--c-accent);
+  transition: transform 0.16s ease-out;
+}
+.st-covers-grid button[aria-pressed="true"] img {
+  outline-width: 3px;
+  outline-offset: 2px;
+}
+.st-covers-grid button:active img {
+  transform: scale(0.97);
+}
+.st-covers-grid b {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background: var(--c-accent);
+  color: #fff;
+  font-size: 13px;
+}
+.st-covers-grid span {
+  display: block;
+  margin-top: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--c-text-2);
+}
+.st-covers footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex: none;
+  padding: 14px 24px;
+  border-top: 1px solid var(--st-line);
+}
+.st-covers footer > :first-child:not(:nth-last-child(2)) {
+  margin-right: auto;
+}
+.st-covers footer [role="alert"] {
+  font-size: 13px;
+  color: #c84a43;
+}
+.st-covers footer button,
+.st-covers-note button {
+  min-height: 40px;
+  padding: 0 18px;
+  border: 1px solid var(--st-line);
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.st-covers footer .st-covers-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-color: transparent;
+  color: var(--c-accent-text);
+}
+.st-covers-auto .st-icon {
+  width: 15px;
+}
+.st-covers footer .primary {
+  border-color: transparent;
+  background: var(--c-accent);
+  color: #fff;
+}
+.st-covers footer button:disabled {
+  opacity: 0.5;
+}
+@media (max-width: 640px) {
+  .st-covers-desk {
+    --cover: 58px;
+    gap: 8px;
+    padding: 0 16px;
+    min-height: 104px;
+  }
+  .st-covers-desk .cover-hand {
+    --hand-y: -14px;
+    --lean: 9deg;
+    width: 146px;
+  }
+  .st-covers-desk p {
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .st-covers-grid {
+    grid-template-columns: repeat(3, 1fr);
+    padding: 14px 16px 18px;
+  }
+  .st-covers footer {
+    padding: 12px 16px;
+  }
+  .st-covers footer button {
+    padding-inline: 14px;
+  }
 }

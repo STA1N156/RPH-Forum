@@ -104,6 +104,18 @@ const SquareAPI = (() => {
     checkAccount();
     return blob;
   }
+  // 广场自己的登录框：写下的内容和工作台登录后写的一样，其他标签页据此同步。
+  function signIn(value, id) {
+    const change = Date.now() + "-" + Math.random();
+    try {
+      localStorage.setItem("user_token", value);
+    } catch {
+      return false;
+    }
+    try { localStorage.setItem(viewerKey, JSON.stringify({ change, id })); } catch {}
+    try { localStorage.setItem(changeKey, change); } catch {}
+    return true;
+  }
   async function logout() {
     checkAccount();
     if (!pageToken) return false;
@@ -456,6 +468,7 @@ const SquareAPI = (() => {
     token,
     partitionKey, readPartitions, bindViewer,
     logout,
+    signIn,
     ensureAccount, trackForm,
     href,
     isolated,
@@ -468,9 +481,13 @@ const SquareAPI = (() => {
   };
 })();
 const spaceForms = Object.freeze({
-  settings: "个人设置", blocks: "屏蔽设置", earnings: "创作收益", tags: "标签库",
-  upload: "投稿角色卡", "template-upload": "发布 UI 模板", login: "登录", register: "注册",
+  settings: "个人设置", covers: "换主页封面", blocks: "屏蔽设置", earnings: "创作收益", tags: "标签库",
+  upload: "投稿角色卡", "template-upload": "发布 UI 模板", login: "登录", register: "注册", forgot: "找回密码",
 });
+// 内嵌表单共用同一个网址，浏览器取一次就能反复用。打开哪个表单、第几次打开写在 # 后面，
+// storage 事件的来源地址带着它，仍能分清是哪一个弹窗写的。
+const formPage = (name, base) =>
+  new URL("/studio.html?form=1#open=" + name + "&dialog=" + base, location.origin).href;
 const spaceBlocksChanged = () =>
   String(SquareDiscovery.rules().params) !== String(SquareAPI.rules.params);
 const guestHintKey = "wanxiang-guest-hint-v1";
@@ -491,12 +508,13 @@ const hubMixin = {
     remoteFollows: [],
     busySync: false,
     spaceForm: null,
+    signin: { username: "", password: "", visible: false, busy: false, error: "" },
   }),
   computed: {
     offerGuestLogin() {
       return this.ready && this.adminChecked && !this.guestHintDismissed &&
         !this.user && !this.admin && !SquareAPI.token() &&
-        (this.home || this.tab === "探索") && !this.drawer && !this.suggest &&
+        (this.home || this.catalogTab) && !this.drawer && !this.suggest &&
         !this.modal && !this.noticeShown && !(this.home && this.resumeOffer);
     },
     savedIds() {
@@ -560,12 +578,110 @@ const hubMixin = {
       if (forward && spaceMenu && !this.panel.open && spaceMenu.account === (this.user?.id ?? null))
         this.openSpaceAt(spaceMenu);
       // 不同标签页操作相同时，storage 事件也要能分清来源。
-      const src = new URL("/studio.html?open=" + name + "&dialog=" + spaceBase, location.origin).href;
-      SquareAPI.trackForm(src);
-      this.spaceForm = { name, src, base: spaceBase, title: spaceForms[name], tagPosition: spaceTags, ready: false, failed: false };
+      const src = formPage(name, spaceBase);
+      // 登录最常用，由广场自己画，点开就能输入，不用等整个工作台启动。
+      const native = name === "login";
+      this.spaceForm = { name, src, base: spaceBase, title: spaceForms[name], tagPosition: spaceTags, native, ready: native, failed: false };
+      if (native) Object.assign(this.signin, { password: "", visible: false, busy: false, error: "" });
+      window.SquareMotion?.hold?.(this.main);
       this.$refs.spaceDialog.showModal();
-      this.retrySpaceForm();
+      if (native) this.prepareSignin();
+      else {
+        SquareAPI.trackForm(src);
+        this.retrySpaceForm();
+      }
       return true;
+    },
+    // 电脑直接把光标放进第一格；手机等用户点，免得键盘突然弹出来盖住说明。
+    prepareSignin() {
+      Vue.nextTick(() => {
+        if (window.innerWidth > 820) this.$refs.signinName?.focus({ preventScroll: true });
+      });
+      const view = window.visualViewport;
+      if (!view || this.signinFit) return;
+      // 键盘弹出时把底部的登录框顶上去，按钮始终露在键盘上方。
+      this.signinFit = () => {
+        const covered = Math.max(0, window.innerHeight - view.height - view.offsetTop);
+        this.$refs.spaceDialog?.style.setProperty("--keyboard", Math.round(covered) + "px");
+      };
+      view.addEventListener("resize", this.signinFit);
+    },
+    async submitSignin() {
+      const form = this.signin;
+      if (form.busy) return;
+      if (!form.username.trim() || !form.password) {
+        form.error = "请输入用户名或邮箱和密码";
+        (form.username.trim() ? this.$refs.signinPassword : this.$refs.signinName)?.focus();
+        return;
+      }
+      form.busy = true;
+      form.error = "";
+      const entry = this.spaceForm;
+      const { username, password } = form;
+      try {
+        const res = await fetch("/api/user/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (this.spaceForm !== entry || entry.result) return;
+        if (!res.ok) {
+          form.error = data.error || "登录失败，请稍后再试";
+          return;
+        }
+        // 要先换密码或绑定邮箱的账号，交给工作台原来的流程接着走，这次登录不保存。
+        if (data.must_change_password || data.user?.requires_email_binding)
+          return this.continueInStudio("login", { username, password });
+        if (!SquareAPI.signIn(data.token, data.user.id)) {
+          form.error = "浏览器没有允许保存登录状态，请检查是否禁用了网站数据";
+          return;
+        }
+        form.password = "";
+        this.closeSpaceForm();
+      } catch {
+        form.error = "网络错误，请检查连接后重试";
+      } finally {
+        form.busy = false;
+      }
+    },
+    // 注册、找回密码、换密码、绑邮箱仍用工作台的表单，在同一个弹窗里换过去。
+    continueInStudio(name, handoff = null) {
+      const form = this.spaceForm;
+      if (!form) return;
+      const src = formPage(name, form.base);
+      SquareAPI.trackForm(src);
+      Object.assign(form, { name, src, title: spaceForms[name], native: false, ready: false, failed: false });
+      history.replaceState({ ...history.state, spaceForm: name }, "");
+      this.signin.password = "";
+      this.retrySpaceForm();
+      Vue.nextTick(() => {
+        if (handoff && this.$refs.spaceFrame) this.$refs.spaceFrame.signinHandoff = handoff;
+      });
+    },
+    // 线上光取一次工作台页面就要大半秒。打开「我的空间」后趁空闲先取好，点哪个表单都直接用。
+    // 隐藏框不许运行脚本，只是把页面和样式放进浏览器缓存；页面本身半分钟过期，和直接打开一样。
+    warmForms() {
+      if (!this.user || Date.now() - (this.formsWarmAt || 0) < 25000 || window.navigator?.connection?.saveData) return;
+      this.formsWarmAt = Date.now();
+      const idle = window.requestIdleCallback || ((run) => setTimeout(run, 500));
+      idle(() => {
+        if (this.spaceForm) return;
+        const frame = document.createElement("iframe");
+        frame.hidden = true;
+        frame.setAttribute("sandbox", "allow-same-origin");
+        frame.setAttribute("aria-hidden", "true");
+        frame.onload = frame.onerror = () => frame.remove();
+        frame.src = "/studio.html?form=1";
+        document.body.append(frame);
+        // 整页进创作中心走另一份预取，浏览器认得 ?open= 不影响页面内容（服务器的 No-Vary-Search）。
+        if (!HTMLScriptElement.supports?.("speculationrules")) return;
+        this.studioRules?.remove();
+        const rules = (this.studioRules = document.createElement("script"));
+        rules.type = "speculationrules";
+        rules.textContent = JSON.stringify({ prefetch: [{ urls: ["/studio.html?open=overview"], eagerness: "immediate", expects_no_vary_search: "params" }] });
+        document.head.append(rules);
+      }, { timeout: 1500 });
     },
     retrySpaceForm() {
       const form = this.spaceForm;
@@ -603,7 +719,13 @@ const hubMixin = {
     dismissSpaceForm() {
       const { result } = this.spaceForm;
       clearTimeout(this.spaceTimeout);
+      if (this.signinFit) {
+        window.visualViewport?.removeEventListener("resize", this.signinFit);
+        this.$refs.spaceDialog.style.removeProperty("--keyboard");
+        this.signinFit = null;
+      }
       this.$refs.spaceDialog.close();
+      window.SquareMotion?.thaw?.();
       this.spaceForm = null;
       SquareAPI.trackForm("");
       const submitted = ["mine", "mytemplates", "templates"].includes(result);
@@ -925,7 +1047,11 @@ const hubMixin = {
         this.restorePartitions?.();
     });
     window.addEventListener("forum-theme-change", (e) => {
-      this.p.light = e.detail === "light";
+      // 广场默认深色，只听用户在这里选的，或 RP-Hub 传来的。手机到点自动切换深浅色时，
+      // 不能记成用户的选择，否则工作台和比赛页会跟着永久变色。
+      let chosen = null;
+      try { chosen = localStorage.getItem("forum-appearance"); } catch {}
+      if (chosen || window.ForumTheme?.followsParent) this.p.light = e.detail === "light";
       if (this.spaceForm?.ready) this.sendSpaceTheme();
     });
     try {
@@ -1140,7 +1266,7 @@ const SquareDiscussion = {
   },
   template: `<section class="wx-discuss">
     <div v-if="card.sample" class="wx-scope"><button v-for="(name,i) in ['本地讨论','原站评论']" :disabled="writing" :aria-pressed="remote===!!i" @click="remote=!!i;load(true)">{{name}}</button></div>
-    <p v-if="!remote" class="wx-earn">{{card.review_status==='unreviewed'?'无收益专区评论不奖励下载次数':'每条评论（5 字以上）可获得 2 次下载机会，每天最多 3 次'}}</p>
+    <p v-if="!remote" class="wx-earn">{{card.review_status==='unreviewed'?'无收益区的评论不奖励下载次数':'每条评论（5 字以上）可获得 2 次下载机会，每天最多 3 次'}}</p>
     <discussion-form v-if="!remote&&user&&!reply" v-model="text" :writing="writing" @post="action('post')"/>
     <button v-else-if="!remote&&!user" class="wx-log" @click="$emit('studio','login')">登录后参与讨论<ico n="ArrowRight"/></button>
     <p v-if="error&&!reply" role="alert">{{error}}</p>

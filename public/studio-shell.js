@@ -45,12 +45,15 @@ const StudioShell = (() => {
     /* Local storage can be disabled. */
   }
   const params = new URLSearchParams(location.search);
+  // 广场内嵌的表单共用一个网址，要打开哪个写在 # 后面。
+  if (params.has("form"))
+    for (const [key, value] of new URLSearchParams((location.hash || "").slice(1))) params.set(key, value);
   const intent = params.get("open") || "overview";
   // 跨域父页拿不到 frameElement。普通工作台和 RP-Hub 的外层 iframe
   // 都没有广场为本次操作写入的标记，单靠地址参数不能进入弹窗模式。
   const frame = globalThis.window?.frameElement;
   const embedded = frame?.dataset?.spaceAction === intent &&
-    ["settings", "blocks", "earnings", "upload", "template-upload", "login", "register", "tags"].includes(intent);
+    ["settings", "covers", "blocks", "earnings", "upload", "template-upload", "login", "register", "forgot", "tags"].includes(intent);
   if (embedded && document.documentElement?.dataset)
     document.documentElement.dataset.spaceForm = intent;
   let formReady = false, formDone = false;
@@ -78,6 +81,7 @@ const StudioShell = (() => {
   const itemKinds = ["card", "template", "author"];
   const protectedViews = [
     "mine",
+    "covers",
     "settings",
     "messages",
     "earnings",
@@ -244,6 +248,29 @@ const StudioShell = (() => {
       );
     },
   };
+  // 换栏目：按导航里的前后顺序从对应一侧滑进来，和广场换页是同一种手感。
+  const stops = ["overview", "mine", "mytemplates", "reviews", "templates"];
+  const calm = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+  function slideTo(name, from) {
+    if (embedded || name === from || calm?.matches) return;
+    const main = globalThis.document?.querySelector?.("main.site-main");
+    if (!main?.animate) return;
+    const side = stops.indexOf(name) < stops.indexOf(from) ? -16 : 16;
+    Vue.nextTick(() =>
+      main.animate(
+        [{ opacity: 0, transform: "translateX(" + side + "px)" }, { opacity: 1, transform: "none" }],
+        { duration: 220, easing: "cubic-bezier(.2,.8,.25,1)" },
+      ),
+    );
+  }
+  // 第一张放在最上面，也就是最后画。turn、turn3 是摆五张、三张时离中间几张，左负右正。
+  const handOf = ids => {
+    const last = ids.length - 1;
+    return [...ids].reverse().map((id, n) => ({
+      id, src: "/api/cards/" + encodeURIComponent(id) + "/thumbnail?w=240",
+      lean: { "--turn": n - last / 2, "--turn3": n - last + Math.min(2, last) / 2 },
+    }));
+  };
   const studio = Vue.reactive({
     page: "overview",
     embedded,
@@ -258,8 +285,77 @@ const StudioShell = (() => {
     localBack,
     // Review console: one tab per queue instead of a stack of folding panels.
     modTab: "queue",
+    // 待审作品分两队：revenue 是收益区，照常审；free 是无收益区，只看安全。
+    reviewZone: "revenue",
+    get modKey() {
+      return this.modTab === "queue" && this.reviewZone === "free" ? "free" : this.modTab;
+    },
     // 待审角色卡、UI 模板各几件：侧栏、分页签和类型切换上都显示，模板队列也不会被漏看。
-    reviewCounts: { cards: null, templates: null },
+    // free 是无收益区那一队，随收益区的响应一起带回来，不单独请求。
+    reviewCounts: { cards: null, templates: null, free: null },
+    // 创作中心资料卡上的数字。没取到时显示横杠，位置先占好。
+    stats: null,
+    get statList() {
+      const { followers, heat, cards, public_cards: shown } = this.stats || {};
+      const text = n => n == null ? "—" : n < 100000 ? n.toLocaleString("en-US") : (n / 10000).toFixed(1) + "万";
+      return [
+        ["关注者", text(followers), ""],
+        ["总热度", text(heat), ""],
+        ["角色卡", text(cards), shown < cards ? "公开 " + shown : ""],
+      ];
+    },
+    // 资料卡右边像手牌一样摆开的封面（样式在 cover-hand.css）。取不到图的撤掉。发牌动画只在刚进来时放一次。
+    dealt: false,
+    get hand() { return handOf(this.stats?.covers || []); },
+    dropCover(id) {
+      if (this.stats) this.stats.covers = this.stats.covers.filter(card => card !== id);
+    },
+    // 换主页封面。只列自己公开的全年龄作品，点的顺序就是摆放顺序，第一张在最上面。
+    covers: { open: false, state: "", error: "", max: 5, cards: [], chosen: [], saved: "" },
+    get coverPreview() {
+      const { chosen, cards, max } = this.covers;
+      return handOf(chosen.length ? chosen : cards.slice(0, max).map(card => card.id));
+    },
+    async openCovers() {
+      const box = this.covers;
+      Object.assign(box, { open: true, state: "loading", error: "" });
+      try {
+        const response = await fetch("/api/user/cover-cards", { headers: vm.userAuthHeaders(), cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        Object.assign(box, { state: "", max: data.max, cards: data.cards, chosen: data.chosen, saved: data.chosen.join() });
+      } catch {
+        Object.assign(box, { state: "failed", error: "作品没有读取成功，请重试。" });
+      }
+    },
+    closeCovers() {
+      if (this.covers.state !== "saving") this.covers.open = false;
+    },
+    toggleCover(id) {
+      const box = this.covers, at = box.chosen.indexOf(id);
+      box.error = "";
+      if (at >= 0) box.chosen.splice(at, 1);
+      else if (box.chosen.length < box.max) box.chosen.push(id);
+      else box.error = "最多摆 " + box.max + " 张，先取消一张再选。";
+    },
+    async saveCovers() {
+      const box = this.covers;
+      if (box.state) return;
+      Object.assign(box, { state: "saving", error: "" });
+      try {
+        const response = await fetch("/api/user/cover-cards", {
+          method: "PUT", headers: { ...vm.userAuthHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ ids: box.chosen }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "没有保存成功，请重试。");
+        if (this.stats) this.stats.covers = data.covers;
+        box.state = "";
+        if (embedded) return finishEmbedded("saved");
+        box.open = false;
+      } catch (error) {
+        Object.assign(box, { state: "", error: error instanceof TypeError ? "网络不通，请重试。" : error.message });
+      }
+    },
     reviewCountFailed: { cards: false, templates: false },
     retryReviewCounts() {
       for (const kind of ["cards", "templates"])
@@ -277,10 +373,11 @@ const StudioShell = (() => {
       studio.reviewedToday = n;
       // 详情直达或审核过程中切换队列时，没有对应的列表请求可以更新计数。
       const bucket = kind === "template" ? "templates" : "cards";
-      if (!vm?.isReviewQueue || (vm.contentSection === "uitemplates") !== (bucket === "templates"))
+      if (!vm?.isReviewQueue || (vm.contentSection === "uitemplates") !== (bucket === "templates") || (kind === "free") !== (studio.reviewZone === "free"))
         requestReviewCount(bucket);
       const what = kind === "template" ? "这个模板" : "这部作品";
-      const head = status === "approved" ? "已通过，" + what + "和大家见面了" : "已退回，作者会看到你写的原因";
+      const head = status !== "approved" ? "已退回，作者会看到你写的原因"
+        : kind === "free" ? "已通过，放进无收益区了" : "已通过，" + what + "和大家见面了";
       return [10, 20, 30, 50, 80, 100].includes(n)
         ? head + "。今天已经审了 " + n + " 件，辛苦啦！"
         : head + " · 今天第 " + n + " 件";
@@ -311,17 +408,59 @@ const StudioShell = (() => {
       const { cards, templates } = this.reviewCounts;
       return cards == null || templates == null ? null : cards + templates;
     },
+    get reviewAll() {
+      return this.reviewTotal == null ? null : this.reviewTotal + (this.reviewCounts.free || 0);
+    },
+    // 当前这一队还有几件。
+    get reviewHere() {
+      return this.reviewZone === "free" ? this.reviewCounts.free : this.reviewTotal;
+    },
     modTabs: [
-      ["queue", "待审作品", "ClipboardCheck"],
+      ["queue", "收益区待审", "ClipboardCheck"],
+      ["free", "无收益区快审", "Gift"],
       ["archives", "补档申请", "FilePlus2"],
       ["card-holds", "下架管理", "CirclePause"],
       ["rejections", "今日退回", "History"],
       ["preview-timeouts", "开场白超时", "Timer"],
     ],
     modShow(name) {
-      if (!vm?.isReviewQueue) return;
-      if (name === "queue") studio.modTab = name;
-      else return vm.openReviewInbox(name);
+      if (!vm?.isReviewQueue || name === studio.modKey) return;
+      // 分页签往右点，内容从右边进；往左点就从左边进。
+      const keys = studio.modTabs.map(([key]) => key), dir = keys.indexOf(name) < keys.indexOf(studio.modKey) ? "back" : "forward";
+      Vue.nextTick?.(() => {
+        for (const el of document.querySelectorAll?.(".catalog-navigation, #catalog-filters, .mod-list") || []) if (el.offsetParent) glide(el, dir);
+      });
+      if (name !== "queue" && name !== "free") return vm.openReviewInbox(name);
+      const zone = name === "free" ? "free" : "revenue", moved = studio.reviewZone !== zone;
+      studio.reviewZone = zone;
+      if (moved) {
+        vm.searchQuery = "";
+        vm.selectedTag = "";
+        vm.contentSection = "all";
+      }
+      studio.modTab = "queue";
+      if (moved) return vm.loadCatalog();
+    },
+    // 一张卡的脚本检查。没查过的由服务器当场查完并存下。
+    async readScan(id) {
+      const response = await fetch("/api/moderation/cards/" + encodeURIComponent(id) + "/scan", {
+        headers: vm.isAdmin ? {} : vm.userAuthHeaders(), cache: "no-store", credentials: "same-origin",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "检查结果没有取到");
+      return data;
+    },
+    // 手机底栏：一步换栏目，不用每次去开左上角的菜单。中间是最常用的投稿。
+    get dock() {
+      if (!vm) return [];
+      const templates = vm.currentTab === "all" && vm.contentSection === "uitemplates";
+      return [
+        ["overview", "创作中心", "LayoutDashboard", this.overview],
+        ["mine", "作品", "LibraryBig", !!vm.viewingOwnCards],
+        [templates || (vm.viewingOwnCards && vm.contentSection === "uitemplates") ? "template-upload" : "upload", "投稿", "Upload", false],
+        vm.canModerate ? ["reviews", "审核", "ShieldCheck", !!vm.isReviewQueue] : ["earnings", "收益", "Wallet", false],
+        ["templates", "模板", "PanelsTopLeft", templates],
+      ];
     },
     tools: [
       ["upload", "投稿角色卡", "FileUp", "阅读须知、作者认证与投稿"],
@@ -460,10 +599,11 @@ const StudioShell = (() => {
       ];
       if (pages.includes(name)) {
         entryAction = "";
+        slideTo(name, studio.page);
         studio.page = name;
         vm.searchQuery = "";
         vm.selectedTag = "";
-        if (name === "reviews") studio.modTab = "queue";
+        if (name === "reviews") Object.assign(studio, { modTab: "queue", reviewZone: "revenue" });
         if (name === "mine" || name === "reviews" || name === "mytemplates")
           vm.openMine(name !== "reviews");
         else vm.currentTab = "all";
@@ -479,6 +619,7 @@ const StudioShell = (() => {
         "template-upload": () => vm.handleUploadClick(null, "uitemplates"),
         favorites: () => vm.openFavorites(),
         settings: () => vm.openUserSettingsModal(),
+        covers: () => studio.openCovers(),
         email: () => vm.openEmailChange(),
         earnings: () => vm.openNewApiModal(),
         messages: () => Vue.nextTick(() => vm.toggleNotifications()),
@@ -538,6 +679,15 @@ const StudioShell = (() => {
     studio.reviewCountFailed[kind] = studio.reviewCounts[kind] === null;
     reviewReadAt[kind] = Date.now();
   }
+  // 和广场换页同一组参数：往前从右边进，往回从左边进。系统要求减少动态效果时不动。
+  function glide(el, dir = "forward") {
+    if (!el?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.animate([{ opacity: 0, transform: dir === "back" ? "translateX(-18px)" : "translateX(18px)" }, { opacity: 1, transform: "none" }],
+      { duration: 280, easing: "cubic-bezier(.2,.8,.2,1)" });
+  }
+  function recordFreeCount(header) {
+    if (vm?.canModerate && /^\d+$/.test(header)) studio.reviewCounts.free = Number(header);
+  }
   async function requestReviewCount(kind) {
     if (embedded || !vm?.canModerate) return;
     cancelReviewCount(kind);
@@ -546,7 +696,7 @@ const StudioShell = (() => {
     studio.reviewCounts[kind] = null;
     studio.reviewCountFailed[kind] = false;
     const path = kind === "cards"
-      ? "/api/cards?mine=1&zone=reviewed&view=list&limit=1&count_only=1"
+      ? "/api/cards?mine=1&zone=reviewed&view=list&limit=1&count_only=1&queue=revenue"
       : "/api/ui-templates?mine=1&limit=1&count_only=1";
     const timeout = setTimeout(() => controller.abort(), 15000);
     let total = null;
@@ -555,7 +705,10 @@ const StudioShell = (() => {
         headers: vm.isAdmin ? {} : vm.userAuthHeaders(), cache: "no-store",
         credentials: "same-origin", priority: "low", signal: controller.signal,
       });
-      if (response.ok) total = response.headers.get("X-Total-Count");
+      if (response.ok) {
+        total = response.headers.get("X-Total-Count");
+        if (kind === "cards" && reviewRequests.get(kind) === controller) recordFreeCount(response.headers.get("X-Free-Queue-Count"));
+      }
     } catch {
       // 未收到总数时保留未知状态，允许单独重试。
     } finally {
@@ -563,6 +716,21 @@ const StudioShell = (() => {
       if (reviewRequests.get(kind) === controller) {
         reviewRequests.delete(kind);
         if (vm.canModerate) recordReviewCount(kind, total);
+      }
+    }
+  }
+  // 以前投的卡没存检查结果。进了队列就一张张补查，不一次全发出去。
+  let scanRun = 0;
+  async function fillScans(cards) {
+    const run = ++scanRun;
+    for (const card of cards) {
+      if (card.scan !== null) continue;
+      if (run !== scanRun || !vm.isReviewQueue) return;
+      try {
+        const { kind, alerts } = await studio.readScan(card.id);
+        card.scan = { kind, alerts };
+      } catch {
+        card.scan = { failed: true };
       }
     }
   }
@@ -576,16 +744,33 @@ const StudioShell = (() => {
     }
     for (const key of ["cards", "templates"]) {
       if (key === kind && !filtered) continue;
-      if ((key === kind && force) || needsCount(key))
+      // 无收益区那一队的数随收益区一起带回来。
+      const own = key === (kind === "free" ? "cards" : kind);
+      if ((own && filtered && force) || needsCount(key))
         requestReviewCount(key);
     }
     if (!filtered) return header => recordReviewCount(kind, header);
+  }
+  // 每次回到创作中心都重新取，新数字到之前留着旧的。换了账号，旧请求的结果不能写进来。
+  let statsRequest = 0;
+  async function loadStats() {
+    const id = vm.currentUser.id, request = ++statsRequest;
+    let data = null;
+    try {
+      const response = await fetch("/api/user/creator-stats", { headers: vm.userAuthHeaders(), cache: "no-store" });
+      if (response.ok) data = await response.json();
+    } catch {
+      // 没取到就保持原样，下次回到创作中心再取。
+    }
+    if (!data || request !== statsRequest || vm.currentUser?.id !== id) return;
+    studio.stats = data;
+    if (!studio.dealt) setTimeout(() => (studio.dealt = true), 900);
   }
   function bind(instance) {
     vm = instance;
     // 只监听本次入口。关闭子层（如设置里的换绑邮箱）不影响外层。
     const field = entryPanels[intent];
-    if (field) vm.$watch(() => vm[field], (open, wasOpen) => {
+    if (field || intent === "covers") vm.$watch(() => field ? vm[field] : studio.covers.open, (open, wasOpen) => {
       if (open || !wasOpen || !entryAction) return;
       // 标签库跳探索会暂时关闭，位置已经写进历史，回到本页时还要恢复。
       if (intent === "tags" && savedTagPosition()) return;
@@ -604,7 +789,8 @@ const StudioShell = (() => {
     // 新卡看审核状态，已公开作品的新版看新版的状态（通过后新版没了，退回后变成 rejected）。
     const reviewState = (card) =>
       card?.pending_revision?.status === "pending" ? "pending"
-        : card?.review_status === "approved" && card?.pending_revision?.status === "rejected" ? "rejected"
+        : ["approved", "unreviewed"].includes(card?.review_status)
+          ? card.pending_revision?.status === "rejected" ? "rejected" : "approved"
           : card?.review_status;
     vm.$watch(
       () => [vm.selectedCard?.id, reviewState(vm.selectedCard)],
@@ -616,9 +802,19 @@ const StudioShell = (() => {
         else if (id !== oldId) studio.lastReviewed = null;
       },
     );
+    vm.$watch(() => (vm.isReviewQueue && vm.contentSection === "all" ? vm.pagedCards : null), (cards) => cards && fillScans(cards));
     vm.$watch(
       () => [vm.currentUser?.id, vm.isAdmin],
       () => (studio.reviewedToday = readReviewed()),
+      { immediate: true },
+    );
+    // 登录、回到创作中心、投完稿关掉弹窗，都更新一次资料卡上的数字。
+    vm.$watch(
+      () => [vm.currentUser?.id, !embedded && studio.page === "overview" && (studio.ready || intent === "overview"), !!vm.showUploadModal],
+      ([id, open, uploading], [before] = []) => {
+        if (id !== before) studio.stats = null;
+        if (id && open && !uploading) loadStats();
+      },
       { immediate: true },
     );
     // 换身份立即作废旧请求。列表翻页和搜索不需要重复取两个总数。
@@ -629,7 +825,7 @@ const StudioShell = (() => {
         if (previous && next.every((value, i) => value === previous[i])) return;
         vm.setReviewVisibility?.(false, false);
         for (const kind of ["cards", "templates"]) cancelReviewCount(kind);
-        studio.reviewCounts = { cards: null, templates: null };
+        studio.reviewCounts = { cards: null, templates: null, free: null };
         studio.reviewCountFailed = { cards: false, templates: false };
       },
       { flush: "sync" },
@@ -713,9 +909,11 @@ const StudioShell = (() => {
       ["showTemplateEditModal", ".st-edit"],
       ["showEditModal", ".st-edit"],
       ["showUserSettingsModal", ".st-settings"],
+      ["covers", ".st-covers"],
     ];
+    const shown = key => key === "covers" ? studio.covers.open : vm[key];
     const activePanel = () => {
-      const layer = layers.find(([key]) => vm[key]);
+      const layer = layers.find(([key]) => shown(key));
       if (layer)
         return document.querySelector(layer[1])?.closest('[role="dialog"]');
       if (studio.drawer) return document.querySelector(".st-rail.shown");
@@ -723,7 +921,7 @@ const StudioShell = (() => {
     let previousFocus;
     vm.$watch(
       () =>
-        layers.find(([key]) => vm[key])?.[0] || (studio.drawer ? "drawer" : ""),
+        layers.find(([key]) => shown(key))?.[0] || (studio.drawer ? "drawer" : ""),
       async (key, prior) => {
         if (!prior) previousFocus = document.activeElement;
         await Vue.nextTick();
@@ -782,6 +980,10 @@ const StudioShell = (() => {
       }
       if (vm.showAdminLogin) {
         vm.showAdminLogin = false;
+        return;
+      }
+      if (studio.covers.open) {
+        studio.closeCovers();
         return;
       }
       if (vm.showR18Modal) {
@@ -877,8 +1079,15 @@ const StudioShell = (() => {
       return;
     }
     if (authEntry) {
-      if (vm.isLoggedIn) finishEntry();
-      else studio.go(intent);
+      if (vm.isLoggedIn) return finishEntry();
+      studio.go(intent);
+      // 广场的登录框已经验过密码，发现还要换密码或绑邮箱才转过来，这里直接接着走。
+      const handoff = embedded && frame.signinHandoff;
+      if (handoff) {
+        delete frame.signinHandoff;
+        Object.assign(vm.userAuthForm, handoff);
+        await studio.submit();
+      }
       return;
     }
     if (!itemKinds.includes(intent)) {
@@ -935,6 +1144,6 @@ const StudioShell = (() => {
   function closeFavorites() {
     if (entryAction === "favorites") finishEntry();
   }
-  return { studio, icon, bind, start, path, url, beginReviewList, requestReviewCount, clearTagPosition,
+  return { studio, icon, bind, start, path, url, beginReviewList, requestReviewCount, recordFreeCount, glide, clearTagPosition,
     followMessage, closeFavorites, finishEmbedded };
 })();

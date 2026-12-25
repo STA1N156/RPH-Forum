@@ -62,7 +62,7 @@ function page(path, previous = null, request = async () => ({}), storage = new M
   };
   const [_, sections, hub, remote] = root.mixins;
   const app = {
-    ...sections.data(), ...sections.methods, ...hub.methods, ...root.data(), ...root.methods,
+    ...sections.data(), ...sections.methods, ...hub.methods, signin: hub.data().signin, ...root.data(), ...root.methods,
     $refs: { main: {}, panel }, reading: { views: new Map() },
     byId: new Map(), needsR18: () => false, async syncAccount() {},
     loadSiteFacts() {}, loadRecHome() {}, startNotices() {}, offerResume() {},
@@ -70,9 +70,10 @@ function page(path, previous = null, request = async () => ({}), storage = new M
     adopt(cards) { for (const c of cards) this.byId.set(c.id, c); },
   };
   for (const [key, get] of Object.entries({ detailOpen: root.computed.detailOpen, home: root.computed.home,
+    catalogTab: remote.computed.catalogTab, inFreeZone: remote.computed.inFreeZone, remoteSpec: remote.computed.remoteSpec,
     sorts: remote.computed.sortChoices, browseAddress: root.computed.browseAddress,
     activeAudience: root.computed.activeAudience, draftReady: root.computed.draftReady, localDraft: root.computed.localDraft,
-    partitionScope: root.computed.partitionScope, partitionCards: root.computed.partitionCards,
+    partitionScope: root.computed.partitionScope, mainCards: root.computed.mainCards, partitionCards: root.computed.partitionCards,
     catalogPage: sections.computed.catalogPage }))
     Object.defineProperty(app, key, { get });
   const mounted = root.mounted.call(app);
@@ -573,12 +574,21 @@ test("个人表单与标签库保持列表和菜单挂载，浏览器返回只�
     assert.equal(app.$refs.spaceDialog.open, true, open);
     assert.equal(history.state.spaceForm, open);
     assert.equal(location.pathname + location.search + location.hash, "/?v=5#saved");
-    assert.equal(new URL(app.spaceForm.src).searchParams.get("open"), open);
-    app.handleSpaceForm({ currentTarget: {}, detail: "ready" });
-    assert.equal(app.spaceForm.ready, false);
-    signal("ready");
-    assert.equal(app.spaceForm.ready, true);
-    signal("close");
+    const src = new URL(app.spaceForm.src);
+    assert.equal(src.pathname + src.search, "/studio.html?form=1", "各表单共用一个网址，取一次就能反复用");
+    assert.equal(new URLSearchParams(src.hash.slice(1)).get("open"), open);
+    if (open === "login") {
+      // 登录由广场自己画，点开就能输入，不等工作台启动。
+      assert.equal(app.spaceForm.native, true);
+      assert.equal(app.spaceForm.ready, true);
+      app.closeSpaceForm();
+    } else {
+      app.handleSpaceForm({ currentTarget: {}, detail: "ready" });
+      assert.equal(app.spaceForm.ready, false);
+      signal("ready");
+      assert.equal(app.spaceForm.ready, true);
+      signal("close");
+    }
     assert.equal(app.$refs.spaceDialog.open, false);
     assert.equal(app.panel.open, true);
     assert.equal(app.panel.scrollTop, 115);
@@ -738,4 +748,152 @@ test("收藏内按标题、作者、标签组合查找，保持收藏顺序，�
   const reload = page("/?v=5#saved", history.state);
   await reload.mounted;
   assert.equal(reload.app.savedSearch, "");
+});
+
+test("手机换页先建首屏，转场放完再分步补齐；回到半路的位置和电脑上一次建好", async () => {
+  const { app, mounted, ctx, computed } = page("/?v=5#home");
+  await mounted;
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  const timers = [], finish = [];
+  ctx.setTimeout = run => timers.push(run);
+  ctx.SquareMotion = { calm: { matches: false }, idle: () => new Promise(resolve => finish.push(resolve)) };
+  app.main = { querySelector: () => null };
+  app.pageMotion = () => {};
+  const works = Array.from({ length: 24 }, (_, i) => ({ id: "work-" + i, ratio: 0.75 }));
+  const shown = () => computed.columns.call({ ...app, workLayout: "water", results: works }).flat().length;
+  app.width = 390;
+  app.p.phone = 2;
+  app.route("探索", {});
+  assert.equal(shown(), 10);
+  finish.shift()();
+  await settled();
+  assert.equal(shown(), 16);
+  timers.shift()();
+  assert.equal(shown(), 22);
+  timers.shift()();
+  assert.equal(shown(), 24);
+  assert.equal(timers.length, 0);
+
+  // 要回到半路，得全部建好才量得出原来的地方。
+  app.reading.views.set("广场", { y: 900, page: 1 });
+  app.route("广场");
+  assert.equal(shown(), 24);
+
+  // 连着换页，只听最后一次的。
+  app.route("探索", {});
+  app.route("排行榜", {});
+  finish.shift()();
+  await settled();
+  assert.equal(app.brief, 3);
+  finish.shift()();
+  await settled();
+  assert.equal(app.brief, 2);
+
+  app.width = 1280;
+  app.route("探索", {});
+  assert.equal(shown(), 24);
+});
+
+test("打开弹窗前冻住底页屏幕外的内容，关上后才放开", async () => {
+  const { app, mounted, ctx } = page("/?v=5#home");
+  await mounted;
+  const calls = [];
+  ctx.SquareMotion = { calm: { matches: true }, hold: main => calls.push(["冻住", main, app.panel.open]), thaw: () => calls.push(["放开", app.panel.open]) };
+  ctx.SquareMotion.enter = () => {};
+  app.panel.querySelector = () => null;
+  app.main = { name: "底页" };
+  app.open("显示设置");
+  app.open("高级筛选");
+  assert.equal(calls.length, 1, "弹窗里换一页不重复冻");
+  assert.equal(calls[0][1], app.main);
+  assert.equal(calls[0][2], false, "要在弹窗出现之前");
+  app.panel.close();
+  app.closePanel();
+  assert.deepEqual(calls[1], ["放开", false]);
+});
+
+test("书单每一层都有自己的地址：刷新在原处，返回一层层退，菜单回到列表", async () => {
+  for (const [hash, tab, list] of [["lists", "书单", ""], ["lists/new", "书单", "new"], ["lists/ab-12", "书单", "ab-12"],
+    ["lists/ab-12/edit", "书单", "ab-12/edit"], ["lists/../x", "广场", ""]]) {
+    const { app, mounted } = page("/?v=5#" + hash);
+    await mounted;
+    assert.deepEqual([app.tab, app.list], [tab, list], hash);
+  }
+  const { app, mounted, location, history, entries } = page("/?v=5#home");
+  await mounted;
+  app.pageMotion = () => {};
+  app.route("书单", { list: "" });
+  app.openList("ab-12");
+  assert.equal(location.hash, "#lists/ab-12");
+  app.item = { id: "story" };
+  history.back();
+  assert.deepEqual([app.list, location.hash], ["", "#lists"]);
+
+  // 发布后顶替编辑页那一条历史，返回时不会退回空的编辑页。
+  app.openList("new");
+  const depth = entries.length;
+  app.openList("cd-34", true);
+  assert.equal(entries.length, depth);
+  assert.equal(location.hash, "#lists/cd-34");
+  history.back();
+  assert.equal(app.list, "");
+
+  // 从书单打开作品，地址里记着来处。
+  app.openList("ab-12");
+  const card = { id: "story", name: "故事" };
+  app.byId.set(card.id, card);
+  app.read(card);
+  assert.match(location.href, /from=lists%2Fab-12#card\/story$/);
+  const shared = page(location.href.replace(location.origin, ""), null, async () => ({ id: "story" }));
+  await shared.mounted;
+  assert.deepEqual([shared.app.tab, shared.app.list], ["书单", "ab-12"]);
+
+  app.go("书单");
+  assert.equal(app.list, "");
+});
+
+test("无收益区有自己的地址：刷新留在原处，搜索和点标签不离开，去别的栏目不带过去", async () => {
+  const asked = app => Object.fromEntries(new URLSearchParams(app.remoteSpec.params));
+  const linked = page("/?q=海&tag=日常#free");
+  await linked.mounted;
+  assert.deepEqual([linked.app.tab, linked.app.query, [...linked.app.filters.tags]], ["无收益区", "海", ["日常"]]);
+  assert.deepEqual([asked(linked.app).zone, asked(linked.app).q, asked(linked.app).tag], ["unreviewed", "海", "日常"]);
+
+  const { app, mounted, location, history } = page("/?v=5#home");
+  await mounted;
+  app.pageMotion = () => {};
+  app.go("无收益区");
+  assert.equal(location.hash, "#free");
+  assert.deepEqual([asked(app).zone, asked(app).sort], ["unreviewed", "newest"]);
+  assert.deepEqual([...app.sorts], ["综合排序", "最近更新", "收藏最多"], "没有榜单和热度排序");
+  app.pick("治愈");
+  assert.deepEqual([app.tab, location.hash, asked(app).tag], ["无收益区", "#free", "治愈"]);
+  app.$refs.search = { blur() {} };
+  app.term = "信";
+  app.search();
+  assert.deepEqual([app.tab, asked(app).q, asked(app).zone], ["无收益区", "信", "unreviewed"]);
+  history.back();
+  assert.deepEqual([app.tab, [...app.filters.tags]], ["无收益区", ["治愈"]]);
+
+  // 逛过的卡留在本机，也不会混进抽卡、频道计数、关注和搜索候选。
+  const { computed } = page("/?v=5#home");
+  const cards = [{ id: "a", g: "现代", labels: ["甲"], hay: "海", name: "海", uploader_user_id: 7, review_status: "approved" }, { id: "b", g: "古代", labels: ["乙"], hay: "海", name: "海", uploader_user_id: 7, review_status: "unreviewed" }];
+  const local = { cards, tab: "关注", term: "海", query: "", followedIds: [7], filters: {}, partitionScope: "", p: { history: ["b"] }, savedIds: ["b"], byId: new Map(cards.map(c => [c.id, c])) };
+  for (const key of ["mainCards", "partitionCards", "genres", "tagIndex", "scope", "matches"]) Object.defineProperty(local, key, { get: computed[key] });
+  const ids = rows => [...rows].map(c => c.id);
+  assert.deepEqual([ids(local.partitionCards), Object.keys(local.genres), [...local.tagIndex], ids(local.scope), ids(local.matches)], [["a"], ["现代"], ["甲"], ["a"], ["a"]]);
+  local.tab = "无收益区";
+  assert.deepEqual(ids(local.matches), ["b"]);
+  local.tab = "收藏";
+  local.savedSearch = "";
+  assert.deepEqual(ids(local.scope), ["b"], "自己收藏的照常看得到");
+
+  // 从这里点作者，进主页先看 TA 的无收益区；收益区的卡照旧。
+  app.author({ uploader_user_id: 7, user: "拂柳", review_status: "unreviewed" });
+  assert.deepEqual([app.tab, app.zone, asked(app).zone, asked(app).author, location.hash], ["探索", "unreviewed", "unreviewed", "7", "#author/7"]);
+  app.author({ uploader_user_id: 7, user: "拂柳", review_status: "approved" });
+  assert.equal(asked(app).zone, undefined);
+  app.go("探索");
+  app.channel("现代");
+  assert.deepEqual([app.tab, asked(app).zone, asked(app).genre], ["探索", undefined, "现代"]);
 });

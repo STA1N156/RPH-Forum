@@ -548,3 +548,52 @@ test("审核启动等待两个身份检查，公共设置慢不阻塞列表，�
   assert.deepEqual(events, ["route", "queue"]);
   assert.match(read("studio.html"), /<rejection-history v-if="[^"]*studio\.modTab === 'rejections'"/);
 });
+
+test("创作中心的数字：换账号先清空，旧账号迟到的结果不写进来，取不到时显示横杠", async () => {
+  const q = queue();
+  q.viewer.canModerate = q.viewer.isReviewQueue = false;
+  const watcher = q.watchers.find(({ source }) => String(source).includes("showUploadModal"));
+  let before;
+  const change = async () => { const next = watcher.source(); watcher.handler(next, before); before = next; await tick(); };
+  const shown = () => q.studio.statList.map(([label, value, note]) => label + value + note).join(" ");
+  const stats = () => q.calls.filter(({ url }) => url.pathname === "/api/user/creator-stats");
+
+  // 从审核入口进来时停在别的栏目，不取。
+  q.studio.page = "reviews";
+  q.studio.ready = true;
+  await change();
+  assert.equal(stats().length, 0);
+  assert.equal(shown(), "关注者— 总热度— 角色卡—");
+
+  q.studio.page = "overview";
+  await change();
+  assert.equal(stats()[0].options.headers.viewer, "moderator");
+  q.viewer.currentUser = { id: 32 };
+  await change();
+  stats()[1].finish(null, { followers: 5, heat: 12345, cards: 12, public_cards: 10 });
+  await tick();
+  stats()[0].finish(null, { followers: 999, heat: 999, cards: 999, public_cards: 999 });
+  await tick();
+  assert.equal(shown(), "关注者5 总热度12,345 角色卡12公开 10");
+
+  // 同一账号回到创作中心：新数字到之前保留旧的，失败也不清掉。
+  await change();
+  stats()[2].finish(null, {}, false);
+  await tick();
+  assert.equal(shown(), "关注者5 总热度12,345 角色卡12公开 10");
+
+  // 开着投稿弹窗时不取，关掉后更新；全部公开就不再标注。
+  q.viewer.showUploadModal = true;
+  await change();
+  assert.equal(stats().length, 3);
+  q.viewer.showUploadModal = false;
+  await change();
+  stats()[3].finish(null, { followers: 0, heat: 1234567, cards: 13, public_cards: 13 });
+  await tick();
+  assert.equal(shown(), "关注者0 总热度123.5万 角色卡13");
+
+  q.viewer.currentUser = null;
+  await change();
+  assert.equal(shown(), "关注者— 总热度— 角色卡—");
+  assert.equal(stats().length, 4);
+});

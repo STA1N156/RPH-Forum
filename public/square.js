@@ -98,10 +98,12 @@ const defaultView = () => ({
   query: "",
   genre: "",
   writer: null,
-  // 无收益区：只有作者本人在自己的作品页能切过去，和原广场一致。
+  // 作者主页上看的是哪个区："" 是收益区，"unreviewed" 是无收益区。
   zone: "",
   filters: blank(),
   sort: "综合排序",
+  // 书单栏目里看到哪一层，见 square-lists.js 的 at。
+  list: "",
 });
 const paths = {
   广场: "home",
@@ -109,6 +111,8 @@ const paths = {
   排行榜: "charts",
   赛事: "events",
   抽卡: "draw",
+  书单: "lists",
+  无收益区: "free",
   收藏: "saved",
   关注: "following",
   足迹: "history",
@@ -116,7 +120,8 @@ const paths = {
 const plainState = (value) => JSON.parse(JSON.stringify(value));
 // 公开链接只带浏览条件。个人屏蔽、未读筛选、滚动位置等仅保存在当前历史条目。
 const feeds = ["newest", "releases", "featured"];
-const tabAt = (hash) => Object.keys(paths).find((k) => paths[k] === hash);
+const listAt = (hash) => /^lists\/([A-Za-z0-9-]{1,64}(?:\/edit)?)$/.exec(hash || "")?.[1] || "";
+const tabAt = (hash) => (listAt(hash) ? "书单" : Object.keys(paths).find((k) => paths[k] === hash));
 // 只认当前标签页从工作台发起的这一次导航。分享或直接打开同一个筛选地址仍然回广场。
 function fromStudioTags() {
   try {
@@ -139,7 +144,8 @@ function linkedView(global, hash = location.hash.slice(1)) {
   const from = hash.startsWith("card/") ? p.get("from") : "";
   const tab = tabAt(hash) || (/^author\/\d+$/.test(from) ? "探索" : tabAt(from));
   if (tab === "排行榜") return { tab, ranking: charts.includes(p.get("ranking")) ? p.get("ranking") : "daily" };
-  if (tab && tab !== "探索") return { tab };
+  if (tab === "书单") return { tab, list: listAt(hash) || listAt(from) };
+  if (tab && !remoteMixin.catalogTabs.includes(tab)) return { tab };
   if (!tab && (hash || !["/", "/index.html"].includes(location.pathname))) return { tab: "广场" };
   const sort = remoteMixin.sortFromLink(p.get("sort"));
   const feed = p.get("sort") === "featured" ? "featured" : feeds.includes(p.get("feed")) ? p.get("feed") : "";
@@ -150,7 +156,7 @@ function linkedView(global, hash = location.hash.slice(1)) {
   const ratings = p.get("only_r18") === "1" ? ["r18"] : p.get("exclude_r18") === "1" ? ["ordinary"] : Object.keys(ratingNames);
   if (!tab && !sort && !feed && !genre && !query && !tags.length && audiences.length === 3 && ratings.length === 2) return { tab: "广场" };
   return {
-    tab: "探索", query, genre, feed, sort: sort || "综合排序",
+    tab: tab || "探索", query, genre, feed, sort: sort || "综合排序",
     filters: { ...blank(), tags, any: p.get("any") === "1",
       audiences: p.has("audiences") || p.has("audience") ? audiences : global.audiences,
       ratings: p.has("only_r18") || p.has("exclude_r18") ? ratings : global.ratings },
@@ -160,7 +166,7 @@ function viewAddress(view, cardId) {
   const p = new URLSearchParams(location.search);
   for (const key of ["q", "tag", "any", "genre", "audience", "audiences", "only_r18", "exclude_r18", "feed", "sort", "ranking", "from"]) p.delete(key);
   let hash = paths[view.tab];
-  if (view.tab === "探索") {
+  if (remoteMixin.catalogTabs.includes(view.tab)) {
     if (view.writer?.id) hash = "author/" + view.writer.id;
     if (view.query) p.set("q", view.query);
     for (const tag of view.filters.tags) p.append("tag", tag);
@@ -172,6 +178,7 @@ function viewAddress(view, cardId) {
     const sort = remoteMixin.sortLink?.(view.sort);
     if (sort) p.set("sort", sort);
   } else if (view.tab === "排行榜" && view.ranking !== "daily") p.set("ranking", view.ranking);
+  else if (view.tab === "书单" && view.list) hash += "/" + view.list;
   if (cardId) {
     if (view.tab !== "广场") p.set("from", hash);
     hash = "card/" + cardId;
@@ -199,6 +206,8 @@ const app = createApp({
       广场: "Compass",
       探索: "Telescope",
       排行榜: "ChartNoAxesColumn",
+      书单: "BookMarked",
+      无收益区: "Gift",
       抽卡: "Dices",
       赛事: "Trophy",
     },
@@ -331,6 +340,8 @@ const app = createApp({
     end: 1,
     target: 1,
     batch: 24,
+    // 手机换页时先只建首屏，还差几步补齐，见 frontFirst。
+    brief: 0,
     width: innerWidth,
   }),
   watch: {
@@ -341,6 +352,8 @@ const app = createApp({
     evSlide() {
       this.heroClock = Date.now();
     },
+    evFilter: "settleEvents",
+    evView: "settleEvents",
     heroHold(v) {
       if (!v) this.heroClock = Date.now();
     },
@@ -384,8 +397,12 @@ const app = createApp({
       return [ratings.length === 1 && ratingNames[ratings[0]],
         audiences.length < 3 && audiences.map(k => audienceNames[k]).join("、")].filter(Boolean).join(" · ");
     },
+    // 无收益区的卡只在那个区、作者主页、收藏和足迹里出现。逛的时候装进来过，也不能混进首页、抽卡、关注和搜索候选。
+    mainCards() {
+      return this.cards.filter((c) => c.review_status !== "unreviewed");
+    },
     partitionCards() {
-      return this.partitionScope ? this.cards.filter(c => matchesPartitions(c, this.partitions)) : this.cards;
+      return this.partitionScope ? this.mainCards.filter(c => matchesPartitions(c, this.partitions)) : this.mainCards;
     },
     localDraft() {
       const f = this.draft;
@@ -403,7 +420,7 @@ const app = createApp({
         ? this.filters.audiences[0] : "";
     },
     exploreHeader() {
-      return this.width > 820 && this.tab === "探索" && !this.writer;
+      return this.width > 820 && this.catalogTab && !this.writer;
     },
     draftReady() {
       return this.draft.audiences.length > 0 && (this.user ? this.draft.ratings.length > 0 : this.draft.ratings.includes("ordinary"));
@@ -412,7 +429,7 @@ const app = createApp({
       // 频道作品数按全站算；服务端数字到之前先用已装好的作品数。
       let tally = this.genreCounts ? { ...this.genreCounts } : {};
       if (!this.genreCounts)
-        for (const c of this.cards) tally[c.g] = (tally[c.g] || 0) + 1;
+        for (const c of this.mainCards) tally[c.g] = (tally[c.g] || 0) + 1;
       return Object.fromEntries(
         Object.entries(tally).sort((a, b) =>
           a[0] === "其他" ? 1 : b[0] === "其他" ? -1 : b[1] - a[1],
@@ -421,7 +438,7 @@ const app = createApp({
     },
     tagIndex() {
       const counts = Object.create(null);
-      for (const c of this.cards)
+      for (const c of this.mainCards)
         for (const t of c.labels) counts[t] = (counts[t] || 0) + 1;
       return Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
     },
@@ -456,11 +473,11 @@ const app = createApp({
     // 标签、作者页、无收益区按上架时间，其余按推荐规则。
     defaultSortLabel() {
       const explore =
-        this.tab !== "探索"
+        !this.catalogTab
           ? ""
           : this.query.trim()
             ? "相关度"
-            : this.filters.tags.length || this.writer || this.zone
+            : this.filters.tags.length || this.writer || this.inFreeZone
               ? "默认 · 最新上架"
               : "推荐顺序";
       return (
@@ -476,10 +493,12 @@ const app = createApp({
       return {
         广场: "广场",
         抽卡: "随机抽卡",
+        书单: "书单",
         赛事: "赛事",
         排行榜: "排行榜",
         关注: "我的关注",
         探索: "探索作品",
+        无收益区: "无收益区",
         收藏: "我的收藏",
         足迹: "浏览足迹",
       };
@@ -527,7 +546,7 @@ const app = createApp({
       const ids = { 足迹: this.p.history, 收藏: this.savedIds }[this.tab];
       let rows = ids
         ? ids.map((id) => this.byId.get(id)).filter(Boolean)
-        : this.cards;
+        : this.mainCards;
       if (this.tab === "关注")
         rows = rows.filter((c) =>
           this.followedIds.includes(c.uploader_user_id),
@@ -553,7 +572,7 @@ const app = createApp({
     // 高级筛选按钮上的件数。收藏、足迹、关注在本机数；探索按服务端总数。
     count() {
       if (!this.draftReady) return null;
-      return this.mine[this.tab] ? this.match(this.draft).length : this.tab === "探索" ? this.draftTotal : null;
+      return this.mine[this.tab] ? this.match(this.draft).length : this.catalogTab ? this.draftTotal : null;
     },
     sorts() {
       return this.sortChoices;
@@ -613,7 +632,7 @@ const app = createApp({
     matches() {
       const q = this.term.trim().toLowerCase();
       return q
-        ? this.cards
+        ? (this.tab === "无收益区" ? this.cards.filter((c) => c.review_status === "unreviewed") : this.mainCards)
             .filter((c) => c.hay.includes(q) && matchesPartitions(c, this.filters))
             .sort(
               (a, b) =>
@@ -642,11 +661,10 @@ const app = createApp({
             : this.p.cols;
       const cols = Array.from({ length: n }, () => []);
       const levels = cols.map(() => 0);
+      const start = this.p.flow ? 0 : (this.page - 1) * this.batch;
+      const end = (this.p.flow ? this.end : this.page) * this.batch;
       this.results
-        .slice(
-          this.p.flow ? 0 : (this.page - 1) * this.batch,
-          (this.p.flow ? this.end : this.page) * this.batch,
-        )
+        .slice(start, this.brief ? Math.min(end, start + Math.max(8, n * (14 - 3 * this.brief))) : end)
         .forEach((c) => {
           const i = levels.indexOf(Math.min(...levels));
           cols[i].push(c);
@@ -897,10 +915,18 @@ const app = createApp({
         this.draft = copyFilters(this.filters);
       }
       this.target = this.page;
+      this.dropGhost();
       this.modal = name;
-      if (!this.panel.open) this.panel.showModal();
-      this.panel.scrollTop = 0;
-      if (name === "我的空间") this.guideList = window.SquareOnboard?.chapters() || [];
+      if (!this.panel.open) {
+        window.SquareMotion?.hold?.(this.main);
+        this.panel.showModal();
+      }
+      // 详情页自己管滚动。在这里归零会强制整页先排一次版，正好卡在动画开头。
+      if (name !== "作品详情") this.panel.scrollTop = 0;
+      if (name === "我的空间") {
+        this.guideList = window.SquareOnboard?.chapters() || [];
+        this.warmForms?.();
+      }
       // 往里走从右边滑进，返回从左边滑进，和换页的方向一致。
       if (from && from !== name)
         nextTick(() => window.SquareMotion?.enter(this.panel.querySelector(".sheet"), returning ? "back" : "forward"));
@@ -991,8 +1017,34 @@ const app = createApp({
       );
       this.readGroup(c, key ? this.ordered[key] : [c], key || "作品详情");
     },
+    // 面板一关，里面的内容马上就清空，还在淡出的面板会先塌成一小条，看着像闪了一下。
+    // 留一份不能点的样子陪它淡出；重新打开时立刻撤掉。
+    leaveGhost() {
+      const panel = this.panel;
+      const sheet = !this.detailOpen && panel.querySelector?.(":scope > :not(.wx-ghost)");
+      if (!sheet?.cloneNode || window.SquareMotion?.calm?.matches) return;
+      this.dropGhost();
+      const ghost = document.createElement("div");
+      ghost.className = "wx-ghost";
+      ghost.inert = true;
+      ghost.setAttribute("aria-hidden", "true");
+      for (const child of panel.children) ghost.append(child.cloneNode(true));
+      for (const el of ghost.querySelectorAll("iframe,video,audio")) el.remove();
+      for (const el of ghost.querySelectorAll("[id]")) el.removeAttribute("id");
+      panel.append(ghost);
+      panel.dataset.leaving = "";
+      this.ghostTimer = setTimeout(() => this.dropGhost(), 320);
+    },
+    dropGhost() {
+      if (this.ghostTimer) clearTimeout(this.ghostTimer);
+      this.ghostTimer = 0;
+      this.panel?.querySelector?.(".wx-ghost")?.remove();
+      if (this.panel?.dataset) delete this.panel.dataset.leaving;
+    },
     closePanel() {
       if (this.panel.open) return;
+      window.SquareMotion?.thaw?.();
+      this.leaveGhost();
       this.panelTrail = [];
       const dismiss = this.detailOpen && history.state?.detail;
       this.modal = "";
@@ -1155,6 +1207,7 @@ const app = createApp({
         tab: this.tab,
         ...(this.tab === "收藏" ? { savedSearch: this.savedSearch } : {}),
         ...(this.tab === "赛事" ? { evSlide: this.evSlide, evFilter: this.evFilter, evView: this.evView } : {}),
+        ...(this.tab === "书单" ? { list: this.list } : {}),
         ...(this.home
           ? {
               editions: { ...this.editions },
@@ -1166,7 +1219,7 @@ const app = createApp({
         feed: this.feed,
         genre: this.genre,
         writer: this.writer,
-        zone: this.zone,
+        zone: this.tab === "无收益区" ? "unreviewed" : this.zone,
         query: this.query,
         sort: this.sort,
         filters: copyFilters(this.filters),
@@ -1209,12 +1262,38 @@ const app = createApp({
       }
 
       if (back) this.reading.views.set(name, stale ? null : anchor);
-      if (stale || (changes && !back)) this.reset();
+      const fromTop = stale || (changes && !back);
+      this.frontFirst(fromTop ? null : this.reading.views.get(name));
+      if (fromTop) this.reset();
       else this.restoreView();
       // 历史导航由 popstate 判断方向，侧栏、底栏由 go() 刷屏。
       if (back) return;
       if (this.swapping) this.swapping = false;
       else this.pageMotion(changes ? "forward" : "tab");
+    },
+    // 手机换页：从顶上看起的页面先只建首屏的内容，点下去马上就动；转场放完再分三小步补齐，每步都不卡手。
+    // 要回到半路位置的页面一次建好，不然找不回原来的地方。
+    frontFirst(mark) {
+      const motion = window.SquareMotion;
+      const turn = (this.briefTurn = (this.briefTurn || 0) + 1);
+      const able = motion?.idle && !motion.calm.matches && this.width <= 820;
+      this.brief = able && !(mark?.y > 1) && !(mark?.page > 1) && !document.querySelector(".ob") ? 3 : 0;
+      if (!this.brief) return;
+      const fill = () => {
+        if (turn !== this.briefTurn) return;
+        this.brief--;
+        if (this.brief) setTimeout(fill, 40);
+      };
+      motion.idle(1500).then(fill);
+    },
+    // 书单里换一层。发布、删除之后要顶替当前这一条历史，返回时不会再退回空的编辑页。
+    openList(at = "", replace = false) {
+      if (!replace) return this.route("书单", { list: at });
+      this.navigationVersion++;
+      this.list = at;
+      history.replaceState(this.pageState(), "", viewAddress(this.view()));
+      this.reset();
+      this.pageMotion(at ? "forward" : "back");
     },
     pageMotion(dir) {
       nextTick(() => window.SquareMotion?.enter(this.main?.querySelector(".wrap"), dir));
@@ -1237,6 +1316,12 @@ const app = createApp({
       if (name === "榜单") name = "排行榜";
       if (name === "我的") return this.open("我的空间");
       this.drawer = this.suggest = false;
+      // 从菜单进书单总是回到列表，不停在上次看的那一个。
+      if (name === "书单") {
+        if (this.tab === name && this.list) return this.openList("");
+        delete this.savedViews[name];
+        this.reading.views.delete(name);
+      }
       if (name === this.tab) {
         this.navigationVersion++;
         if (this.catalogPage) this.clear(true);
@@ -1264,7 +1349,11 @@ const app = createApp({
           6,
         );
       this.$refs.search.blur();
-      this.route("探索", { query: q, filters: this.view().filters });
+      this.route(this.nearTab(), { query: q, filters: this.view().filters });
+    },
+    // 在无收益区里搜索、点标签，结果仍然只看这个区。
+    nearTab() {
+      return this.tab === "无收益区" ? this.tab : "探索";
     },
     channel(g) {
       this.route("探索", { genre: g });
@@ -1273,10 +1362,10 @@ const app = createApp({
       this.route("探索", { filters: { audiences: [key] } });
     },
     author(c) {
-      this.route("探索", { writer: { id: c.uploader_user_id, user: c.user } });
+      this.route("探索", { writer: { id: c.uploader_user_id, user: c.user }, zone: c.review_status === "unreviewed" ? "unreviewed" : "" });
     },
     pick(t) {
-      this.route("探索", { filters: { tags: [t] } });
+      this.route(this.nearTab(), { filters: { tags: [t] } });
     },
     swipe(e) {
       if (!this.touch) return;
@@ -1285,6 +1374,20 @@ const app = createApp({
       this.touch = null;
       if (Math.abs(x) < 56 || Math.abs(y) > Math.abs(x) * 0.55) return;
       this.turnHero(x < 0 ? 1 : -1);
+    },
+    // 赛事头图也能左右划。
+    swipeEvents(e) {
+      if (!this.touch) return;
+      const x = e.changedTouches[0].clientX - this.touch.clientX,
+        y = e.changedTouches[0].clientY - this.touch.clientY;
+      this.touch = null;
+      if (Math.abs(x) < 56 || Math.abs(y) > Math.abs(x) * 0.55) return;
+      const n = this.events.length;
+      this.evSlide = (this.evSlide + (x < 0 ? 1 : -1) + n) % n;
+    },
+    // 筛选、换排列时，留下的赛事依次浮现，看得出内容换过。
+    settleEvents() {
+      nextTick(() => window.SquareMotion?.cascade(this.main?.querySelectorAll(".ev-item") || []));
     },
     turnHero(dir) {
       const n = this.heroSlides.length;
@@ -1373,6 +1476,16 @@ const app = createApp({
       this.canBack = true;
       history.replaceState(this.pageState(), "");
     }
+    // 鼠标在一张卡上停住，多半是要点开，先把详情取回来。触屏一按就可能是在滑动，不提前取。
+    let hover = 0;
+    const hint = (e, wait) => {
+      clearTimeout(hover);
+      if (e.pointerType !== "mouse" || this.panel?.open || typeof hintDetail !== "function") return;
+      const id = e.target.closest?.("[data-id]")?.dataset.id;
+      if (id && !this.byId?.get(id)?._r18) hover = setTimeout(() => hintDetail(id), wait);
+    };
+    document.addEventListener?.("pointerover", (e) => hint(e, 120), { passive: true });
+    document.addEventListener?.("pointerdown", (e) => hint(e, 0), { passive: true });
     window.addEventListener("popstate", (e) => {
       const state = e.state;
       if (this.spaceForm) {
@@ -1381,7 +1494,7 @@ const app = createApp({
       }
       const reopen = () => {
         if (!state?.spaceForm) return;
-        if (this.user && ["login", "register"].includes(state.spaceForm)) {
+        if (this.user && ["login", "register", "forgot"].includes(state.spaceForm)) {
           const { spaceForm, spaceMenu, spaceTags, ...base } = state;
           history.replaceState(base, "");
           return;
@@ -1422,7 +1535,9 @@ const app = createApp({
         reopen();
       };
       if (!sweep) {
+        const list = this.list;
         go();
+        if (this.list !== list && tab === previousTab && !document.querySelector(".ob")) this.pageMotion(dir === "rtl" ? "back" : "forward");
         return after();
       }
       motion
@@ -1497,6 +1612,7 @@ const app = createApp({
 app.config.globalProperties.$cover = squareCoverBinding;
 app.directive("cover", squareCoverDirective(SquareAPI));
 app.component("square-draw", SquareDraw);
+if (typeof SquareLists !== "undefined") app.component("square-lists", SquareLists);
 // 推荐卡进入屏幕时记一次曝光，推荐规则的轮换靠它，和原广场相同。
 if (typeof discoveryHistory !== "undefined")
   app.directive("rec", discoveryHistory.directive);

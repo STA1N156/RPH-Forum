@@ -31,7 +31,7 @@ test("only a full detail response can select the isolated introduction", () => {
   assert.equal(reader.computed.introBlocks.call(page), null);
   page.data.description = "<html><body><p hidden>检索用</p><main>正篇</main></body></html>";
   assert.equal(reader.computed.introBlocks.call(page)[0].html, page.data.description);
-  assert.match(reader.template, /<square-frame v-if="introBlocks" :intro="introBlocks"[^>]*><\/square-frame>\s*<template v-else>/);
+  assert.match(reader.template, /<square-frame v-else-if="introBlocks" :intro="introBlocks"[^>]*><\/square-frame>\s*<template v-else>/);
 });
 
 test("returning from a related work restores expanded text without storing its contents in history", () => {

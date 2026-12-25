@@ -32,6 +32,15 @@ function coverAt(src, width) {
     src.replace(/\/thumbnail\?w=480$/, "/thumbnail?w=" + width) : src;
 }
 
+// 把几张卡像手牌一样摆开（样式在 cover-hand.css）。第一张放在最上面，也就是最后画。
+// --turn、--turn3 是摆五张、三张时离中间几张，左负右正。
+function coverFan(list) {
+  const last = list.length - 1;
+  return [...list].reverse().map((card, n) => ({
+    card, lean: { "--turn": n - last / 2, "--turn3": n - last + Math.min(2, last) / 2 },
+  }));
+}
+
 // 在模板渲染时读取属性，让 Vue 也能跟踪同一作品的分级确认、封面和权限变化。
 function squareCoverBinding(card, width) {
   const src = coverAt(card.cover, width);

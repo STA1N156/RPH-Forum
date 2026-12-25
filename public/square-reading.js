@@ -13,7 +13,7 @@ const readingMixin = (() => {
   }
 
   function bookmark(vm, anchor, leaving = false) {
-    if (vm.tab !== "探索" || !anchor.id || (!leaving && anchor.id === vm.reading.lastId))
+    if (vm.tab !== "探索" || vm.zone === "unreviewed" || !anchor.id || (!leaving && anchor.id === vm.reading.lastId))
       return;
     vm.reading.lastId = anchor.id;
     const { id, page, end, y, offset } = anchor;
@@ -96,6 +96,8 @@ const readingMixin = (() => {
     r.pending = null;
     r.placedY = null;
     r.placedId = "";
+    // 弹窗打开时冻住的屏幕外内容要先放开，不然量出来的位置和露出来的画面都不对。
+    globalThis.SquareMotion?.letGo?.();
     return ++r.version;
   }
 

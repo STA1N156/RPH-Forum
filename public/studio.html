@@ -25,6 +25,7 @@
         })();
     </script>
     <script src="/theme.js?v=20261011-dark"></script>
+    <script>/* 跨页过渡的方向：往里走从右进，返回从左进。五个页面同一段，测试会核对一致。 */{const read=()=>{try{return JSON.parse(sessionStorage.getItem("forum-event-navigation-v2"))?.from}catch{}},came=read(),level=u=>{const p=u?new URL(u,location.href).pathname:"";return/^\/(studio|events\/archive)/.test(p)?1:p.startsWith("/events/")?2:0};addEventListener("pagereveal",e=>{const t=e.viewTransition,a=window.navigation?.activation;if(!t)return;const from=a?.from?.url||read()||came||document.referrer,moved=a?.navigationType==="traverse",step=moved&&a.from?.index>=0&&a.entry?.index>=0?a.entry.index-a.from.index:0,rise=level(location.href)-level(from),back=step?step<0:moved?rise<=0:rise<0,root=document.documentElement;root.dataset.nav=back?"back":"forward";t.finished.finally(()=>{delete root.dataset.nav})})}</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Load the large controller in parallel while keeping execution after the templates. -->
     <link rel="preload" as="script" href="/studio-core.js?v=20261219.10" fetchpriority="high">
@@ -35,7 +36,7 @@
     <link rel="stylesheet" href="/rejection-dialog.css?v=20261203-approval">
     <script src="/rejection-dialog.js?v=20261219-r7"></script>
     <script src="/vue.global.js"></script>
-    <script src="/events/page-motion.js?v=20261220-nav5" defer></script>
+    <script src="/events/page-motion.js?v=cd6e089765" defer></script>
     <script src="/ui-template-preview.js"></script>
     <script src="/preview-frame.js"></script>
     <script src="/square-frame.js?v=r9"></script>
@@ -256,6 +257,9 @@
         }
     </style>
     <link rel="stylesheet" href="/card-import.css?v=1">
+    <link rel="stylesheet" href="/cover-hand.css?v=1">
+    <link rel="stylesheet" href="/scan-view.css?v=1">
+    <link rel="stylesheet" href="/upload-zone.css?v=1">
     <link rel="stylesheet" href="/modern.css?v=20261219-plain">
     <link rel="stylesheet" href="/plaza-refresh.css?v=20261219-plain">
     <link rel="stylesheet" href="/plaza-discovery.css?v=20261219-plain">
@@ -269,6 +273,7 @@
 </head>
 <body class="forum-shell studio bg-gray-50 text-gray-900 font-sans selection:bg-primary-200 selection:text-primary-900">
     <div id="app" v-cloak class="min-h-screen flex flex-col">
+        <transition name="st-window">
         <div v-if="studio.storageWarning" class="st-screen fixed inset-0 z-[100]">
           <div class="st-access" role="alertdialog" aria-labelledby="storage-warning">
             <h2 id="storage-warning">无法保存登录状态</h2>
@@ -276,6 +281,7 @@
             <button class="st-primary" @click="studio.leave()">关闭</button>
           </div>
         </div>
+        </transition>
         <!-- Toasts -->
         <div class="toast-viewport">
             <transition-group name="toast" tag="div" class="toast-stack">
@@ -300,7 +306,7 @@
             <button @click="studio.go('mine')" :aria-current="viewingOwnCards?'page':null"><st-icon name="LibraryBig"></st-icon>我的作品</button>
             <button @click="studio.go('earnings')"><st-icon name="Wallet"></st-icon>创作收益</button>
             <button @click="studio.go('templates')" :aria-current="currentTab==='all'&&contentSection==='uitemplates'?'page':null"><st-icon name="PanelsTopLeft"></st-icon>UI 模板</button>
-            <button v-if="canModerate" @click="studio.go('reviews')" :aria-current="isReviewQueue?'page':null"><st-icon name="ShieldCheck"></st-icon>审核队列<b v-if="studio.reviewTotal" class="st-count">{{studio.reviewTotal}}</b></button>
+            <button v-if="canModerate" @click="studio.go('reviews')" :aria-current="isReviewQueue?'page':null"><st-icon name="ShieldCheck"></st-icon>审核队列<b v-if="studio.reviewAll" class="st-count">{{studio.reviewAll}}</b></button>
             <b>账号</b>
             <button @click="studio.go('favorites')"><st-icon name="Bookmark"></st-icon>我的收藏</button>
             <button @click="studio.go('settings')"><st-icon name="UserRoundCog"></st-icon>个人设置</button>
@@ -458,6 +464,13 @@
             </section>
         </dialog>
 
+        <!-- 手机底栏，和广场的底栏同一个位置、同一种样子 -->
+        <nav v-if="!studio.embedded&&(isLoggedIn||isAdmin)" v-show="!selectedCard&&!selectedTemplate" class="st-dock" aria-label="创作中心栏目">
+          <button v-for="[slug,title,icon,on] in studio.dock" :key="title" @click="studio.go(slug)" :class="{on,publish:title==='投稿'}" :aria-current="on?'page':null">
+            <span><st-icon :name="icon"></st-icon><b v-if="slug==='reviews'&&studio.reviewAll" class="st-count">{{studio.reviewAll>99?'99+':studio.reviewAll}}</b></span>{{title}}
+          </button>
+        </nav>
+
         <!-- Main Content -->
         <main v-show="!studio.embedded" :inert="Boolean(selectedCard||selectedTemplate)" :class="{ 'discovery-home': isDiscoveryList, 'author-catalog': currentTab === 'author', 'plaza-home': currentTab === 'all' }" class="site-main flex-1 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 w-full">
             <p v-if="isLoggedIn && !studio.loginStored" class="earn-note is-warn" role="alert">已登录，但浏览器未能保存登录状态。刷新或离开工作台后需要重新登录。请检查是否允许网站存储数据。</p>
@@ -466,15 +479,23 @@
                 <div class="st-me">
                   <user-avatar v-if="currentUser" :user-id="currentUser.id" :name="currentUser.username" :avatar-at="currentUser.avatar_updated_at"></user-avatar>
                   <img v-else src="/wanxiang.svg?v=3" width="60" height="60" alt="">
-                  <div><h1>{{currentUser?.username || (isAdmin?'管理员':'创作中心')}}</h1>
-                    <span v-if="currentUser">{{canModerate?'审核员':isCertifiedAuthor?'已通过投稿认证':'广场用户'}} · 剩余下载额度 {{downloadCredits ?? '—'}} 次</span>
-                    <span v-else-if="isAdmin">管理投稿与作品审核</span>
-                    <span v-else>登录后可管理角色卡和 UI 模板，查看投稿进度与收益。</span>
+                  <div><h1>{{currentUser?.username || (isAdmin?'管理员':'创作中心')}}<featured-badge v-if="studio.stats?.featured" label="精选作者"></featured-badge></h1>
+                    <p v-if="currentUser"><span>{{canModerate?'审核员':isCertifiedAuthor?'已通过投稿认证':'广场用户'}}</span><span>剩余下载额度 {{downloadCredits ?? '—'}} 次</span></p>
+                    <p v-else-if="isAdmin">管理投稿与作品审核</p>
+                    <p v-else>登录后可管理角色卡和 UI 模板，查看投稿进度与收益。</p>
                   </div>
                 </div>
+                <dl v-if="currentUser" class="st-stats" aria-label="我的数据">
+                  <div v-for="[label,value,note] in studio.statList" :key="label"><dt>{{label}}</dt><dd>{{value}}<small v-if="note">{{note}}</small></dd></div>
+                </dl>
                 <button v-if="currentUser" @click="studio.go('settings')">个人设置<st-icon name="Pencil"></st-icon></button>
                 <button v-else-if="isAdmin" @click="studio.go('reviews')">作品审核<st-icon name="ArrowRight"></st-icon></button>
                 <button v-else @click="studio.go('login')">登录或注册<st-icon name="ArrowRight"></st-icon></button>
+                <div class="cover-hand three" :class="{deal:!studio.dealt}" aria-hidden="true" @click="studio.stats&&studio.go(studio.hand.length?'covers':'upload')">
+                  <span v-for="c in studio.hand" :key="c.id" class="cover" :style="c.lean"><img :src="c.src" alt="" draggable="false" @error="studio.dropCover(c.id)"></span>
+                  <template v-if="!currentUser||studio.stats&&!studio.hand.length"><span v-for="n in 3" :key="n" class="cover blank" :style="{'--turn':n-2,'--turn3':n-2}"><st-icon v-if="n===3&&currentUser" name="Plus"></st-icon></span></template>
+                </div>
+                <button v-if="studio.hand.length" class="st-swap" @click="studio.go('covers')" aria-label="换主页封面" title="换主页封面"><st-icon name="Images"></st-icon><b>换封面</b></button>
               </div>
               <h2>投稿与管理</h2>
               <div class="st-tools">
@@ -493,7 +514,8 @@
             <header v-if="currentTab==='mine' || currentTab==='all'&&contentSection==='uitemplates'" class="st-section-head">
               <div>
                 <h1>{{isReviewQueue?'审核队列':viewingOwnCards?(contentSection==='uitemplates'?'我的 UI 模板':contentSection==='unreviewed'?'无收益区':'我的角色卡'):'UI 模板'}}</h1>
-                <p v-if="isReviewQueue">点卡面看详情，在卡面或详情里都能直接通过、留言通过或退回。补档、下架管理和超时记录在下方分页查看。</p>
+                <p v-if="isReviewQueue && studio.modKey === 'free'">没查出问题的已经自动上架啦。来到这里的，都查到了脚本、外部资源或敏感词，看看是不是真有问题，没有就放行，不用管写得好不好。封面图机器看不了，有空去<a href="/?v=5#free">无收益区</a>扫一眼新上架的。</p>
+                <p v-else-if="isReviewQueue">点卡面看详情，在卡面或详情里都能直接通过、留言通过或退回。补档、下架管理和超时记录在下方分页查看。</p>
                 <p v-if="isReviewQueue" v-show="studio.modTab === 'queue'" class="mod-today" role="status">
                   <st-icon name="ListChecks"></st-icon>
                   <span v-if="loading && reviewListRetried">队列暂时没加载出来，正在自动重试…</span>
@@ -501,16 +523,16 @@
                   <span v-else-if="reviewListError">暂时无法读取待审作品。</span>
                   <span v-else-if="studio.reviewCountFailed.cards || studio.reviewCountFailed.templates">部分待审数量未能获取。<button type="button" class="mod-ghost" @click="studio.retryReviewCounts()">重试</button></span>
                   <span v-else-if="studio.reviewTotal === null">正在统计待审数量…</span>
-                  <span v-else-if="studio.reviewedToday">今天你已经审了 <b>{{ studio.reviewedToday }}</b> 件{{ studio.reviewTotal ? '，队列里还有 ' + studio.reviewTotal + ' 件' : '，队列清空啦' }}。谢谢你！</span>
-                  <span v-else>{{ studio.reviewTotal ? '队列里有 ' + studio.reviewTotal + ' 件等你，慢慢来，不着急。' : '队列是空的，今天可以歇一歇。' }}</span>
+                  <span v-else-if="studio.reviewedToday">今天你已经审了 <b>{{ studio.reviewedToday }}</b> 件{{ studio.reviewHere ? '，这一队还有 ' + studio.reviewHere + ' 件' : '，这一队清空啦' }}。谢谢你！</span>
+                  <span v-else>{{ studio.reviewHere ? '这一队有 ' + studio.reviewHere + ' 件等你，慢慢来，不着急。' : '这一队是空的，可以歇一歇。' }}</span>
                 </p>
                 <p v-else-if="viewingOwnCards">点击作品查看详情，修改内容或管理发布状态。</p>
                 <p v-else>查看模板的预览效果与可用变量，下载到 RP-Hub 使用。</p>
               </div>
               <button v-if="!canModerate && !viewingOwnCards" @click="studio.go('mytemplates')" class="st-sign"><st-icon name="FolderOpen"></st-icon>我的模板</button>
             </header>
-            <nav v-if="isReviewQueue" class="mod-tabs" role="tablist" aria-label="审核分类" :data-tab="studio.modTab">
-              <button v-for="[key, label, icon] in studio.modTabs" :key="key" type="button" role="tab" :aria-selected="studio.modTab === key" @click="studio.modShow(key)"><st-icon :name="icon"></st-icon>{{ label }}<b v-if="key === 'queue' && studio.reviewTotal" class="st-count">{{ studio.reviewTotal }}</b></button>
+            <nav v-if="isReviewQueue" class="mod-tabs" role="tablist" aria-label="审核分类" :data-tab="studio.modKey">
+              <button v-for="[key, label, icon] in studio.modTabs" :key="key" type="button" role="tab" :aria-selected="studio.modKey === key" @click="studio.modShow(key)"><st-icon :name="icon"></st-icon>{{ label }}<b v-if="key === 'queue' && studio.reviewTotal" class="st-count">{{ studio.reviewTotal }}</b><b v-else-if="key === 'free' && studio.reviewCounts.free" class="st-count">{{ studio.reviewCounts.free }}</b></button>
               <button type="button" class="xr-help" @click="guide('review')" title="小R 讲解审核台"><st-icon name="BookOpen"></st-icon>小R 讲解</button>
             </nav>
             <details ref="archiveInbox" id="archive-inbox" v-if="isReviewQueue && studio.modTab === 'archives'" open class="quota-inbox mod-panel">
@@ -548,7 +570,7 @@
                 :auth-headers="moderationAuthHeaders" @open-card="openCardFromLink"></preview-timeouts>
             <section v-if="currentTab==='mine' && !isReviewQueue" class="st-credits" aria-label="下载额度">
               <div><st-icon name="Download"></st-icon>下载额度<strong>{{isAdmin?'∞':downloadCredits??'—'}}</strong><span v-if="!isAdmin">次</span></div>
-              <div v-if="contentSection!=='unreviewed'"><span>发布 +3</span><span>评论 +2（每日限 3 次）</span></div>
+              <div v-if="contentSection!=='unreviewed'"><span>收益区过审 +3</span><span>评论 +2（每日限 3 次）</span></div>
               <span v-if="isAdmin&&totalVisits>0">{{totalVisits}} 次访问</span>
             </section>
 
@@ -618,7 +640,7 @@
               </div>
             </header>
             <div class="catalog-navigation" v-show="!isReviewQueue || studio.modTab === 'queue'">
-            <div class="catalog-tabs mb-4 animate-fade-in">
+            <div v-if="!isReviewQueue || studio.reviewZone !== 'free'" class="catalog-tabs mb-4 animate-fade-in">
                 <div role="group" aria-label="作品类型" v-active-underline="contentSection" class="flex items-center gap-2 overflow-x-auto no-scrollbar">
                     <button @click="studio.showCards()" :aria-pressed="contentSection === 'all'"
                             class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 flex-shrink-0"
@@ -640,7 +662,6 @@
                         <span v-if="isReviewQueue && studio.reviewCounts.templates != null" class="st-count" :class="{ quiet: !studio.reviewCounts.templates }">{{ studio.reviewCounts.templates }}</span>
                         <span v-else-if="currentTab !== 'mine' || (viewingOwnCards && contentSection === 'uitemplates' && !loading)" class="text-[10px] opacity-80">{{ currentTab === 'mine' ? currentListLength : uiTemplateCardsCount }}</span>
                     </button>
-                    <!-- 无审核区（无收益专区）已于 12 月 21 日关闭，入口一并移除。 -->
                 </div>
             </div>
                 <a v-if="currentTab === 'all'" class="past-events-trigger" href="/events/archive.html">
@@ -898,7 +919,7 @@
                     <div v-if="card.review_status && card.review_status !== 'approved'" class="absolute top-2.5 z-10" :class="card.is_featured ? 'left-20' : 'left-2.5'">
                         <span class="card-badge inline-flex items-center text-white"
                               :class="card.review_status === 'pending' ? 'bg-amber-500' : (card.review_status === 'unreviewed' ? 'bg-orange-500' : 'bg-red-500')">
-                            {{ card.review_status === 'pending' ? '待审核' : (card.review_status === 'unreviewed' ? '无收益' : '已退回') }}
+                            {{ card.review_status === 'pending' ? (card.free_zone && viewingOwnCards ? '无收益区待审' : '待审核') : (card.review_status === 'unreviewed' ? '无收益区' : '已退回') }}
                         </span>
                     </div>
                     <div v-else-if="card.pending_revision" class="absolute top-2.5 z-10" :class="card.is_featured ? 'left-20' : 'left-2.5'">
@@ -973,6 +994,7 @@
                                     class="self-start rounded-lg px-3 py-1.5 text-sm font-medium text-green-600 bg-green-50">留言通过</button>
                             <p v-if="isReviewQueue && card.pending_revision?.status === 'pending'" class="mod-wait mod-update"><st-icon name="RefreshCw"></st-icon>已公开作品的更新 · {{ studio.since({ updated_at: card.pending_revision.submitted_at }) }}送审，广场上暂时仍是旧版</p>
                             <p v-else-if="isReviewQueue && card.review_status === 'pending'" class="mod-wait"><st-icon name="Clock3"></st-icon>{{ studio.since(card) }}送审</p>
+                            <scan-brief v-if="isReviewQueue" :scan="card.scan" :free="card.free_zone"></scan-brief>
                             <div v-if="isReviewQueue && canModerate" class="mod-management" @click.stop>
                                 <button type="button" v-if="isAdmin && !isPrivateCard(card) && card.review_status !== 'unreviewed'" @click="toggleFeatured(card)">{{ card.is_featured ? '取消精选' : '添加精选' }}</button>
                                 <button type="button" v-if="isAdmin" @click="openHeatEdit(card)">调整热度</button>
@@ -1379,25 +1401,31 @@
                 aria-labelledby="author-upload-title" @cancel.prevent="closeUpload">
             <div class="modal-panel bg-white rounded-[2rem] w-full max-w-md shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
                 <div class="modal-head border-b flex justify-between items-center flex-shrink-0">
-                    <h2 ref="uploadTitle" id="author-upload-title" tabindex="-1">{{ uploadSection === 'uitemplates' ? '上传 UI 模板' : uploadStep === 'rules' ? '角色卡上传须知' : uploadStep === 'quiz' ? '作者认证' : '上传角色卡' }}</h2>
+                    <h2 ref="uploadTitle" id="author-upload-title" tabindex="-1">{{ uploadSection === 'uitemplates' ? '上传 UI 模板' : ({ zone: '投稿角色卡', rules: uploadPlace.zone === 'free' ? '无收益区投稿须知' : '收益区投稿须知', quiz: '作者认证' })[uploadStep] || '上传角色卡' }}</h2>
                     <button type="button" class="xr-help" @click="guide('upload')" title="小R 讲解投稿流程"><st-icon name="BookOpen"></st-icon>讲解</button>
                     <button type="button" @click="closeUpload" class="modal-close" aria-label="关闭上传窗口">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                     </button>
                 </div>
                 <ol class="st-steps" v-if="uploadSection!=='uitemplates'" aria-label="投稿流程">
-                    <li :aria-current="uploadStep==='rules'?'step':null">1　阅读须知</li>
-                    <li v-if="!isCertifiedAuthor&&!isAdmin" :aria-current="!['rules','file'].includes(uploadStep)?'step':null">2　作者认证</li>
-                    <li :aria-current="uploadStep==='file'?'step':null">{{isCertifiedAuthor||isAdmin?'2':'3'}}　提交作品</li>
+                    <li v-for="([key, name], n) in [['zone','选分区'],['rules','读须知'],...(!isCertifiedAuthor&&!isAdmin?[['quiz','作者认证']]:[]),['file','交作品']]" :key="key" :aria-current="uploadStep===key?'step':null">{{n+1}} {{name}}</li>
                 </ol>
                 <div class="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex flex-col h-full">
                     <template v-if="uploadSection !== 'uitemplates' && uploadStep !== 'file'">
                         <p v-if="cardPauseNotice" class="author-quiz-error" role="status">{{ cardPauseNotice }}</p>
-                        <template v-if="uploadStep === 'rules'">
-                            <author-upload-rules ref="rulesPanel" :can-edit="canModerate" :auth-headers="moderationAuthHeaders"></author-upload-rules>
-                            <div v-if="!rulesPanel?.editing" class="author-upload-actions">
+                        <template v-if="uploadStep === 'zone'">
+                            <zone-picker v-model:zone="uploadPlace.zone" v-model:audience="uploadPlace.audience"></zone-picker>
+                            <div class="author-upload-actions is-stuck">
                                 <button type="button" @click="closeUpload">取消</button>
-                                <button type="button" class="btn-primary" :disabled="!rulesPanel?.ready || !!cardPauseNotice" @click="continueUpload">
+                                <button type="button" class="btn-primary" :disabled="!uploadPlace.zone || !uploadPlace.audience || !!cardPauseNotice" @click="uploadStep = 'rules'">{{ !uploadPlace.zone ? '先选一个区' : !uploadPlace.audience ? '再选写给谁看' : '下一步' }}</button>
+                            </div>
+                        </template>
+                        <template v-else-if="uploadStep === 'rules'">
+                            <free-zone-rules v-if="uploadPlace.zone === 'free'"></free-zone-rules>
+                            <author-upload-rules v-else ref="rulesPanel" :can-edit="canModerate" :auth-headers="moderationAuthHeaders"></author-upload-rules>
+                            <div v-if="uploadPlace.zone === 'free' || !rulesPanel?.editing" class="author-upload-actions" :class="{ 'is-stuck': uploadPlace.zone === 'free' }">
+                                <button type="button" @click="uploadStep = 'zone'">上一步</button>
+                                <button type="button" class="btn-primary" :disabled="(uploadPlace.zone !== 'free' && !rulesPanel?.ready) || !!cardPauseNotice" @click="continueUpload">
                                     {{ !isLoggedIn && !isAdmin ? '已阅读，登录后继续' : needsCertification ? '已阅读，开始答题' : '已阅读，继续上传' }}
                                 </button>
                             </div>
@@ -1406,8 +1434,11 @@
                             @back="uploadStep = 'rules'" @certified="finishCertification" @next="continueUpload"></author-upload-gate>
                     </template>
                     <template v-else>
-                    <div v-if="isLoggedIn" class="submission-quota" aria-live="polite">
-                        <div><strong>本周已用投稿名额</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></div>
+                    <button v-if="uploadSection !== 'uitemplates'" type="button" class="upload-place" :disabled="isUploading" @click="uploadStep = 'zone'">
+                        <st-icon :name="uploadPlace.zone === 'free' ? 'Gift' : 'Wallet'"></st-icon><b>{{ zoneName(uploadPlace.zone) }}</b><span>{{ audienceName(uploadPlace.audience) }}</span><small>换一个</small>
+                    </button>
+                    <details v-if="isLoggedIn" class="submission-quota" aria-live="polite" :open="quotaFull || quotaError || !!cardPauseNotice || !!submissionQuota?.request || !!submissionQuota?.request_paused_until">
+                        <summary><strong>本周已用投稿名额</strong><b v-if="submissionQuota">{{ submissionQuota.used }}/{{ submissionQuota.limit }}</b><small v-else>{{ quotaError ? '暂时无法读取' : '读取中…' }}</small></summary>
                         <p v-if="submissionQuota?.pending != null && submissionQuota?.approved != null">待审占用 {{ submissionQuota.pending }} 个 · 已过审 {{ submissionQuota.approved }} 个<template v-if="submissionQuota.extra"> · 含 {{ submissionQuota.extra }} 个补档名额</template></p>
                         <p>新卡、新 UI 模板送审各占 1 个名额，首次过审前被退回或删除会返还原投稿周的名额。已过审的原卡、原模板更新不再占用。每周一 00:00（北京时间）重置。</p>
                         <p v-if="quotaFull && !cardPauseNotice">本周名额已满。待审或已过审的原卡、原模板仍可修改。</p>
@@ -1427,7 +1458,7 @@
                             </form>
                         </details>
                         <button v-if="quotaError" type="button" @click="refreshQuota">重试</button>
-                    </div>
+                    </details>
                     <div v-if="uploadSection === 'uitemplates'" class="flex flex-col h-full">
                         <div v-if="!uploadingTemplate"
                              @click="$refs.templateFileInput.click()"
@@ -1481,20 +1512,25 @@
                         <button @click="closeUpload(); currentTab = 'mine'">查看我的作品</button>
                     </div>
                     <template v-else-if="!uploadingCard">
-                        <button type="button" @click="$refs.fileInput.click()"
+                        <button type="button" @click="$refs.fileInput.click()" :class="{ 'is-over': uploadDragging }"
+                         @dragenter.prevent="uploadDragging = true" @dragover.prevent @dragleave.self="uploadDragging = false" @drop.prevent="dropUploadFile"
                          class="upload-drop border-2 border-dashed p-8 sm:p-12 text-center cursor-pointer group relative overflow-hidden flex-1 flex flex-col items-center justify-center min-h-[300px]">
                         <span class="relative z-10 flex flex-col items-center">
                             <span class="w-16 h-16 sm:w-20 sm:h-20 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4 sm:mb-6 group-hover:bg-primary-100 group-hover:text-primary-600 transition-all transform group-hover:scale-110 group-hover:rotate-3">
                                 <svg class="w-8 h-8 sm:w-10 sm:h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path></svg>
                             </span>
-                            <span class="text-base sm:text-lg font-bold text-gray-700">点击上传角色卡</span>
-                            <span class="text-xs sm:text-sm text-gray-400 mt-2">支持 .png 或 .json 格式</span>
+                            <span class="text-base sm:text-lg font-bold text-gray-700">选一个角色卡文件</span>
+                            <span class="text-xs sm:text-sm text-gray-400 mt-2"><span class="drop-hint">点这里选，或者把文件拖进来。</span>支持 .png 和 .json，最大 30MB</span>
                         </span>
                         </button>
                         <input type="file" ref="fileInput" accept=".png,.json" @change="handleFileSelect" class="hidden">
                     </template>
 
                     <div v-else class="flex flex-col h-full animate-slide-up">
+                        <free-zone-verdict v-if="uploadPlace.zone === 'free'" :scan="uploadingCard.scan"></free-zone-verdict>
+                        <scan-report v-else-if="uploadingCard.scan" :result="uploadingCard.scan">
+                            <p class="scan-tip">{{ uploadingCard.scan.alerts.length ? '审核员也会看到这些。有感叹号不代表不能过，在作者备注里写清用途，审得更快。' : '审核员看到的检查结果和这里一样。' }}</p>
+                        </scan-report>
                         <!-- 成品预览：广场上的卡面和手机详情横幅怎么裁、开场白和 UI 怎么显示，提交前先看。 -->
                         <section class="upload-preview" aria-label="成品预览">
                             <div class="upload-preview-tabs" role="tablist" aria-label="预览哪一部分">
@@ -1524,31 +1560,11 @@
                                 <p v-else class="upload-preview-empty">这张卡没有内嵌 UI 模板。</p>
                             </div>
                         </section>
-                        <!-- Compact Preview -->
-                        <div v-if="false" class="flex flex-col items-center gap-4 p-4 bg-gray-50 rounded-3xl border border-gray-100 shadow-inner mb-4 flex-1 justify-center min-h-0">
-                            <!-- Image -->
-                            <div class="relative w-40 sm:w-48 flex-shrink-0 aspect-[3/4] rounded-2xl overflow-hidden shadow-lg ring-4 ring-white">
-                                <img :src="uploadingCard.avatar_url" class="w-full h-full object-cover" alt="投稿封面预览">
-                                <div class="absolute top-2 right-2 bg-green-500 text-white p-1.5 rounded-full shadow-md animate-scale-in">
-                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path></svg>
-                                </div>
-                            </div>
-
-                            <!-- Info -->
-                            <div class="text-center w-full px-4">
-                                <h4 class="font-bold text-xl text-gray-900 truncate mb-2">{{ uploadingCard.name }}</h4>
-                                <div class="text-sm text-gray-500 flex items-center justify-center bg-white/60 py-1.5 px-3 rounded-xl inline-flex">
-                                    <span class="w-2 h-2 bg-green-400 rounded-full mr-2 animate-pulse"></span>
-                                    解析成功，准备发布
-                                </div>
-                            </div>
-                        </div>
-
                         <!-- Actions -->
-                        <div class="flex flex-col gap-2 mt-auto">
+                        <div class="upload-submit flex flex-col">
                             <button @click="confirmUpload" :disabled="isUploading" class="btn-primary w-full bg-primary-600 hover:bg-primary-700 text-white py-3.5 rounded-2xl font-bold transition-all shadow-lg shadow-primary-100 disabled:opacity-50 flex items-center justify-center gap-2 active:scale-[0.98]">
                                 <span v-if="isUploading" class="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
-                                {{ isUploading ? '提交中…' : isLoggedIn ? '提交审核' : '确认发布到广场' }}
+                                {{ isUploading ? '提交中…' : !isLoggedIn ? '确认发布到广场' : uploadPlace.zone !== 'free' ? '提交审核' : uploadingCard.scan && !uploadingCard.scan.clean ? '送去快审' : '投稿！' }}
                             </button>
                             <button @click="uploadingCard = null" :disabled="isUploading" class="w-full text-gray-400 text-sm font-bold py-2 hover:text-gray-600 transition-colors">重新选择文件</button>
                         </div>
@@ -1559,6 +1575,7 @@
         </dialog>
 
         <!-- Edit UI Template Modal -->
+        <transition name="st-window">
         <div v-if="showTemplateEditModal && editingTemplate" role="dialog" aria-modal="true" aria-label="编辑 UI 模板" class="st-edit fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
             <div class="modal-panel bg-white rounded-[2rem] w-full max-w-lg shadow-2xl transform transition-all flex flex-col max-h-[90vh] overflow-hidden">
                 <div class="modal-head border-b flex justify-between items-center flex-shrink-0">
@@ -1597,8 +1614,10 @@
                 </div>
             </div>
         </div>
+        </transition>
 
         <!-- Edit Card Modal -->
+        <transition name="st-window">
         <div v-if="showEditModal && editingCard" role="dialog" aria-modal="true" aria-label="编辑角色卡" class="st-edit card-editor fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
             <div class="modal-panel bg-white rounded-[2rem] w-full max-w-md shadow-2xl transform transition-all flex flex-col max-h-[90vh] overflow-hidden">
                 <div class="modal-head border-b flex justify-between items-center flex-shrink-0">
@@ -1614,8 +1633,10 @@
                     <div v-if="editingCard.review_status === 'rejected' && editingCard.rejection_reason" class="mod-return-note" role="note">
                         <strong><st-icon name="CornerUpLeft"></st-icon>{{ isSystemRejection(editingCard.rejection_reason) ? '无审核区关闭说明' : '审核员的退回原因' }}</strong>
                         <p>{{ editingCard.rejection_reason }}</p>
-                        <small>按原因改好后提交，作品会回到审核队列，审核员会看到新版本。</small>
+                        <small v-if="isSystemRejection(editingCard.rejection_reason)">现在有无收益区啦！在下面改投过去，没有脚本和敏感内容的马上就能恢复公开。想要收益就投收益区，走完整审核。</small>
+                        <small v-else>按原因改好后提交，作品会回到审核队列，审核员会看到新版本。</small>
                     </div>
+                    <zone-picker v-if="editingAsAuthor" brief :locked="isPublishedCard(editingCard) || !!editingCard.moderation_state" v-model:zone="editingCard.zone" v-model:audience="editingCard.audience"></zone-picker>
                     <div v-if="isPrivateCard(editingCard)" class="reader-visibility is-private">
                         <template v-if="editingCard.moderation_state">
                             <strong>{{ holdLabel(editingCard) }}</strong>
@@ -1652,7 +1673,7 @@
                     <div class="st-edit-actions">
                         <p v-if="cardPauseNotice" role="status" class="text-sm text-amber-700">{{ cardPauseNotice }} 关闭窗口前可继续编辑。</p>
                         <p v-else-if="editingCard.review_status === 'rejected' && editingAsAuthor" class="text-sm text-gray-500">从未过审的卡重新送审时需占用 1 个新卡名额。<template v-if="quotaFull">本周名额已满，可在「上传」中查看补档申请。</template></p>
-                        <p v-else-if="editingCard.review_status === 'approved' && !editingCard.moderation_state && editingAsAuthor" class="st-edit-note">改名字、简介、标签或换文件，都会作为新版送审。审核期间广场上照常显示现在的版本，玩家照常看、照常下载；过审后自动换成新版，换了文件的会排进「最近更新」。<template v-if="editingCard.pending_revision?.status === 'pending'">你已经有一份新版在审，这次的改动会接着加进去。</template></p>
+                        <p v-else-if="isPublishedCard(editingCard) && !editingCard.moderation_state && editingAsAuthor" class="st-edit-note"><template v-if="editingCard.review_status === 'unreviewed'">保存后先自动检查，没问题马上生效！查到脚本、外部资源或敏感词的先进快审，审核期间照常显示现在的版本。</template><template v-else>改名字、简介、标签或换文件，都会作为新版送审。审核期间广场上照常显示现在的版本，玩家照常看、照常下载；过审后自动换成新版，换了文件的会排进「最近更新」。<template v-if="editingCard.pending_revision?.status === 'pending'">你已经有一份新版在审，这次的改动会接着加进去。</template></template></p>
                         <button @click="confirmEditCard" :disabled="!!editFileReading || isEditUploading || !!cardPauseNotice" class="btn-primary w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-bold transition-all shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
                             <span v-if="isEditUploading" class="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></span>
                             {{ editFileReading ? '读取中…' : isEditUploading ? '保存中...' : editingCard.moderation_state ? '保存修改并等待复核' : editingCard.review_status === 'rejected' ? '修改并重新送审' : (editingCard.review_status === 'approved' && editingAsAuthor) ? '保存并送审新版' : '保存修改' }}
@@ -1662,6 +1683,7 @@
                 </div>
             </div>
         </div>
+        </transition>
 
         <div v-if="previewOpening" role="dialog" aria-modal="true" :aria-label="'正在加载' + previewOpening" @keydown.esc.stop="cancelPreviewLoad" class="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-gray-900/80 backdrop-blur-xl animate-fade-in">
             <div class="relative mb-8">
@@ -1773,6 +1795,7 @@
         </transition>
 
         <!-- Admin Heat Edit Modal -->
+        <transition name="st-window">
         <div v-if="showHeatEditModal && editingHeatCard" class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in" @click.self="showHeatEditModal = false">
             <div class="st-heat-editor modal-panel bg-white rounded-2xl w-full max-w-sm shadow-2xl animate-scale-in">
                 <div class="p-5 border-b border-gray-100 flex justify-between items-center bg-gradient-to-r from-orange-50 to-amber-50">
@@ -1824,8 +1847,10 @@
                 </div>
             </div>
         </div>
+        </transition>
 
         <!-- Admin Login Modal -->
+        <transition name="st-window">
         <div v-if="showAdminLogin" class="st-screen fixed inset-0 z-[100]" @click.self="showAdminLogin=false">
           <section class="st-access" role="dialog" aria-modal="true" aria-labelledby="st-admin-title">
             <header><st-icon name="ShieldCheck"></st-icon><b>作品审核</b>
@@ -1840,7 +1865,9 @@
             <footer><button @click="showAdminLogin=false">取消</button></footer>
           </section>
         </div>
+        </transition>
         <!-- R18 Disclaimer Modal -->
+        <transition name="st-window">
         <div v-if="showR18Modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[100]" @mousedown.self="showR18Modal = false">
             <div class="modal-panel bg-white p-6 w-full max-w-sm mx-4">
                 <div class="flex flex-col items-center mb-4">
@@ -1865,8 +1892,10 @@
                 </div>
             </div>
         </div>
+        </transition>
 
         <!-- User Auth Modal -->
+        <transition name="st-window">
         <div v-if="showUserAuthModal" class="st-screen fixed inset-0 z-[100]" @mousedown.self="!studio.sending && (showUserAuthModal=false)">
           <section class="st-access" role="dialog" aria-modal="true" aria-labelledby="st-auth-title">
             <header><img src="/wanxiang.svg?v=3" alt="" width="32" height="32"><b>万相广场</b>
@@ -1963,8 +1992,10 @@
             </footer>
           </section>
         </div>
+        </transition>
 
         <!-- Required Email Binding Modal -->
+        <transition name="st-window">
         <div v-if="showEmailBindModal" class="st-screen fixed inset-0 z-[110]">
           <section class="st-access" role="dialog" aria-modal="true" aria-labelledby="st-email-title">
             <header><st-icon name="MailCheck"></st-icon><b>账号安全</b></header>
@@ -1996,8 +2027,10 @@
             </footer>
           </section>
         </div>
+        </transition>
 
         <!-- User Settings Modal -->
+        <transition name="st-window">
         <div v-if="showUserSettingsModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-[100] p-4" @click.self="!userSettingsSaving && (showUserSettingsModal = false)">
             <div class="st-settings modal-panel bg-white rounded-2xl shadow-2xl w-full max-w-md animate-scale-in overflow-hidden" role="dialog" aria-modal="true" aria-label="个人设置">
                 <header class="modal-head flex items-center justify-between">
@@ -2055,8 +2088,42 @@
                 </div>
             </div>
         </div>
+        </transition>
+
+        <!-- 换主页封面：挑几张自己的卡面，摆在创作中心和作者主页 -->
+        <transition name="st-window">
+        <div v-if="studio.covers.open" class="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] p-4" @click.self="studio.closeCovers()">
+            <div class="st-covers modal-panel" role="dialog" aria-modal="true" aria-labelledby="st-covers-title">
+                <header class="modal-head">
+                  <h2 id="st-covers-title">换主页封面</h2>
+                  <button :disabled="studio.covers.state==='saving'" @click="studio.closeCovers()" class="modal-close" aria-label="关闭"><st-icon name="X"></st-icon></button>
+                </header>
+                <div class="st-covers-desk">
+                  <p><strong>{{studio.covers.chosen.length?'自己挑的 '+studio.covers.chosen.length+' 张':'按热度自动摆'}}</strong><span>来你主页的人看到的也是这样。点的顺序就是摆放顺序，第一张在最上面。</span></p>
+                  <div class="cover-hand" aria-hidden="true"><span v-for="c in studio.coverPreview" :key="c.id" class="cover" :style="c.lean"><img :src="c.src" alt="" draggable="false"></span></div>
+                </div>
+                <p v-if="studio.covers.state==='loading'" class="st-covers-note" role="status">正在读取你的作品…</p>
+                <p v-else-if="studio.covers.state==='failed'" class="st-covers-note" role="alert">{{studio.covers.error}}<button @click="studio.openCovers()">重试</button></p>
+                <p v-else-if="!studio.covers.cards.length" class="st-covers-note">公开第一张全年龄作品后，就能摆到主页上。</p>
+                <div v-else class="st-covers-grid" role="group" aria-label="我的公开作品">
+                  <button v-for="c in studio.covers.cards" :key="c.id" :aria-pressed="studio.covers.chosen.includes(c.id)" :title="c.name" @click="studio.toggleCover(c.id)">
+                    <img :src="'/api/cards/'+encodeURIComponent(c.id)+'/thumbnail?w=240'" alt="" loading="lazy" decoding="async">
+                    <b v-if="studio.covers.chosen.includes(c.id)">{{studio.covers.chosen.indexOf(c.id)+1}}</b>
+                    <span>{{c.name}}</span>
+                  </button>
+                </div>
+                <footer>
+                  <span v-if="studio.covers.error&&studio.covers.state!=='failed'" role="alert">{{studio.covers.error}}</span>
+                  <button v-else-if="studio.covers.chosen.length" class="st-covers-auto" @click="studio.covers.chosen=[]"><st-icon name="RotateCcw"></st-icon>按热度自动摆</button>
+                  <button @click="studio.closeCovers()" :disabled="studio.covers.state==='saving'">取消</button>
+                  <button class="primary" :disabled="!!studio.covers.state||studio.covers.chosen.join()===studio.covers.saved" @click="studio.saveCovers()">{{studio.covers.state==='saving'?'保存中…':'保存'}}</button>
+                </footer>
+            </div>
+        </div>
+        </transition>
 
         <!-- Earnings: heat and tips in 🍪, withdrawn to the user's own STA1N account -->
+        <transition name="st-window">
         <div v-if="showNewApiModal" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" @click.self="showNewApiModal = false">
             <div class="modal-panel earn-panel w-full max-w-md max-h-[90vh] overflow-y-auto bg-white shadow-2xl animate-scale-in">
                 <div class="earn-head">
@@ -2119,8 +2186,10 @@
                 </div>
             </div>
         </div>
+        </transition>
 
         <!-- Tip an author in 🍪, taken from the tipper's own STA1N balance -->
+        <transition name="st-window">
         <div v-if="showTipModal" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" @click.self="showTipModal = false">
             <div class="modal-panel earn-panel w-full max-w-sm bg-white shadow-2xl animate-scale-in">
                 <div class="earn-head">
@@ -2148,8 +2217,10 @@
                 </div>
             </div>
         </div>
+        </transition>
 
         <!-- Site Announcement Modal -->
+        <transition name="st-window">
         <div v-if="showAnnouncementModal" class="fixed inset-0 z-[130] flex items-center justify-center bg-gray-900/70 backdrop-blur-md p-4 animate-fade-in">
             <div class="modal-panel st-announcement w-full max-w-2xl overflow-hidden rounded-[1.75rem] bg-white shadow-2xl ring-1 ring-black/5 animate-scale-in">
                 <div class="flex items-start justify-between gap-4 border-b border-gray-100 px-5 py-4 sm:px-7 sm:py-5">
@@ -2170,6 +2241,7 @@
                 </div>
             </div>
         </div>
+        </transition>
 
     </div>
 
@@ -2180,6 +2252,7 @@
             <button v-if="selectedCard.uploader_user_id" type="button" class="mod-note" @click="reviewCard(selectedCard, 'approved', true)" title="通过，同时给作者留一条修改建议"><st-icon name="MessageSquareText"></st-icon>留言通过</button>
             <button type="button" class="mod-approve" @click="reviewCard(selectedCard, 'approved')"><st-icon name="Check"></st-icon>通过</button>
             <p class="mod-detail-hint" v-if="selectedCard.pending_revision?.status === 'pending'">你看到的是新版。通过后替换广场上的旧版{{ selectedCard.pending_revision.file_changed ? '，换了文件的会排进最近更新' : '' }}；退回则旧版不动，作者会看到原因。</p>
+            <p class="mod-detail-hint" v-else-if="selectedCard.free_zone">无收益区快审：只看安全和违规，不看质量。通过后放进无收益区。退回要写至少 10 个字的原因，之后 30 天 TA 投无收益区都会先过快审。</p>
             <p class="mod-detail-hint" v-else>通过后立刻公开，作者得 3 次下载机会；留言通过会把建议发给作者；退回要写至少 10 个字的原因。</p>
         </div>
         <div v-else-if="canModerate && studio.lastReviewed && studio.lastReviewed.id === selectedCard.id" class="mod-actions mod-detail-actions mod-done" role="status">
@@ -2190,6 +2263,9 @@
         </div>
     </template>
     <script src="/card-import.js?v=1"></script>
+    <script src="/card-scan.js?v=1"></script>
+    <script src="/scan-view.js?v=1"></script>
+    <script src="/upload-zone.js?v=1"></script>
     <script src="/studio-core.js?v=20261219.10"></script>
 </body>
 </html>

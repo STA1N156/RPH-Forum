@@ -74,6 +74,7 @@ async function workspace(open, { square = true, logged = true, back = "/?v=5#hom
   });
   Vue.watch(() => app.showTagLibrary, show => { if (!show) shell.clearTagPosition(); }, { flush: "sync" });
   const { ref } = Vue;
+  const place = Vue.reactive({ zone: "", audience: "" });
   Object.assign(app, vm.runInNewContext([
     "let uploadOrigin, resumeCardAfterLogin = false;",
     part("saveUserSettings", "refreshUserCredits"),
@@ -83,6 +84,7 @@ async function workspace(open, { square = true, logged = true, back = "/?v=5#hom
     ...Vue.toRefs(app), StudioShell: shell, document: ctx.document,
     watch: Vue.watch, nextTick: Vue.nextTick, rulesPanel: ref({ ready: true }),
     authorRules: { state: { ready: true } }, cardPauseNotice: ref(""), needsCertification: ref(false),
+    uploadPlace: place, UploadZone: { last: () => ({ zone: "", audience: "general" }), remember: (user, at) => { place.kept = user + ":" + at.zone; } },
     uploadDialog: ref(null), quotaFull: ref(false), quotaToken: ref(null), refreshQuota() {},
     isUploading: ref(false), isUploadingTemplate: ref(false), viewingOwnCards: ref(false),
     API_BASE: "", userAuthHeaders: () => ({}), cardSubmissionRequest: () => ({}),
@@ -97,7 +99,7 @@ async function workspace(open, { square = true, logged = true, back = "/?v=5#hom
   shell.bind(app);
   await shell.start();
   await settle();
-  return { app, shell, visits, events, location, studio: shell.studio, storage, history, signals, errors,
+  return { app, shell, visits, events, location, studio: shell.studio, storage, history, signals, errors, place,
     dataset: ctx.document.documentElement.dataset };
 }
 
@@ -218,10 +220,13 @@ test("点击消息进入详情不触发返回，投稿须知转登录取消后�
 
 test("投稿须知转登录与绑定邮箱后继续，投稿成功进入本人作品，刷新不重弹", async () => {
   for (const open of ["upload", "template-upload"]) {
-    const { app, visits, location } = await workspace(open, { logged: false });
+    const { app, visits, location, place } = await workspace(open, { logged: false });
     if (open === "upload") {
       assert.ok(app.showUploadModal);
-      assert.equal(app.uploadStep, "rules");
+      assert.equal(app.uploadStep, "zone", "先选分区");
+      assert.deepEqual({ ...place }, { zone: "", audience: "general" }, "上次选的先帮着填好");
+      Object.assign(place, { zone: "free", audience: "female" });
+      app.uploadStep = "rules";
       app.continueUpload(); await settle();
     }
     assert.ok(app.showUserAuthModal);
@@ -232,8 +237,10 @@ test("投稿须知转登录与绑定邮箱后继续，投稿成功进入本人�
     assert.ok(app.showUploadModal);
     assert.equal(app.uploadStep, "file");
     if (open === "upload") {
-      app.uploadingCard = {};
+      assert.equal(place.zone, "free", "登录回来不丢刚选的分区");
+      app.uploadingCard = { scan: { clean: false } };
       await app.confirmUpload();
+      assert.equal(place.kept, "admin:free");
     } else {
       app.uploadingTemplate = { title: "示例" };
       await app.confirmTemplateUpload();

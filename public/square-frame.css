@@ -101,6 +101,13 @@ dialog.wx-frame[open] {
   color-scheme: inherit;
   transition: none;
 }
+/* 内容排好之前不露出预览框的白底，深色下打开作品不再闪一下。 */
+.wx-frame iframe[data-ready="wait"] { opacity: 0; }
+.wx-frame iframe[data-ready="yes"] { animation: wx-frame-in .2s ease-out; }
+@keyframes wx-frame-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .wx-frame iframe[data-ready="yes"] { animation: none; }
+}
 .wx-frame .wx-frame-block .wx-frame-prose { background: transparent; }
 .wx-frame .wx-frame-command {
   position: sticky;
@@ -153,11 +160,11 @@ dialog.wx-frame.wx-frame-wide[open] {
   .wx-frame-bar > button { min-width: 42px; height: 44px; }
   .wx-frame-bar > .wx-frame-text { padding-inline: 5px; }
   .wx-frame .wx-frame-select { min-height: 44px; }
-  .rd-content > div > .wx-frame:not(.wx-frame-wide) > .wx-frame-body {
+  .rd-content .wx-frame:not(.wx-frame-wide) > .wx-frame-body {
     width: calc(100% + 2 * var(--space));
     margin-inline: calc(-1 * var(--space));
   }
-  .rd-content > div > .wx-frame:not(.wx-frame-wide) :is(.wx-frame-copy, .wx-frame-block:has(.wx-frame-prose)) {
+  .rd-content .wx-frame:not(.wx-frame-wide) :is(.wx-frame-copy, .wx-frame-block:has(.wx-frame-prose)) {
     padding-inline: var(--space);
   }
 }

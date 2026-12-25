@@ -28,6 +28,9 @@ const { buildIsolatedCardDetailPreviewJson, PreviewBusyError, previewDiagnostics
 const { CARD_DETAIL_PREVIEW_VERSION, parseCardDetailPreview,
     clonePlainObject, parseStoredCardData, stripTemplateCodeFence } = require('./card-detail-preview');
 const { read: readListCopy } = require('./public/card-list-copy');
+const CardListRules = require('./public/card-list-rules');
+const CardScan = require('./public/card-scan');
+const CardWords = require('./card-words');
 const { readCardPng } = require('./public/card-file');
 const { SqliteReadPool } = require('./sqlite-read-pool');
 const { isBlockedRelayAddress } = require('./image-relay-addresses');
@@ -381,7 +384,7 @@ app.use(readJsonBody, readFormBody);
 const htmlAssetCache = new Map();
 const publicAssetCache = new Map();
 const CACHED_PUBLIC_ASSETS = new Set([
-    'card-import.js', 'card-import.css', 'forum-links.js',
+    'card-import.js', 'card-import.css', 'cover-hand.css', 'card-scan.js', 'scan-view.js', 'scan-view.css', 'upload-zone.js', 'upload-zone.css', 'card-list-rules.js', 'square-lists.js', 'square-lists.css', 'forum-links.js',
     'square-polish.css', 'square-remote.css', 'square-onboard.css', 'square-onboard.js',
     'square-remote.js', 'square-notice.js', 'square-motion.js', 'square-mate.js',
     'square-catalog.js', 'square-collections.js', 'square-discovery.js', 'square-draw.css', 'square-draw.js', 'square-frame.css', 'square-frame.js', 'square-hub.css', 'square-hub.js', 'square-reader.css', 'square-reader.js', 'square-reading.js', 'square-sections.css', 'square-sections.js', 'square-tools.css', 'square.css', 'square.js', 'studio-core.js', 'studio-shell.js', 'studio.css', 'admin-modern.css', 'lucide.min.js', 'lucide-plaza.js',
@@ -461,6 +464,8 @@ function sendCachedHtml(req, res, fileName) {
         // Only these two HTML shells are shared across accounts. Data still comes from live APIs.
         const shell = IS_PRODUCTION && (fileName === 'index.html' || fileName === 'studio.html');
         res.set('Cache-Control', shell ? 'private, max-age=30, must-revalidate' : 'no-cache, max-age=0, must-revalidate');
+        // 工作台页面的内容和网址参数无关。告诉浏览器：提前取的那一份，换个 ?open= 也能用。
+        if (fileName === 'studio.html') res.set('No-Vary-Search', 'params');
         res.set('ETag', asset.etag);
         res.set('Last-Modified', asset.lastModified);
         res.set('Vary', 'Accept-Encoding');
@@ -1888,13 +1893,14 @@ function addNotification(notification) {
 }
 
 // Resolve both subscriptions once, in the same transaction as the approval.
-function recordCardUpdate(card, approvedAt) {
+// 无收益区的卡不打扰关注作者的人，只告诉收藏了这张卡的人。
+function recordCardUpdate(card, approvedAt, tellFollowers = true) {
     const favorites = db.prepare(`UPDATE card_favorites SET last_revision = ?, unread_approval = ?
         WHERE card_id = ? AND last_revision IS NOT ? AND EXISTS (
             SELECT 1 FROM users WHERE id = card_favorites.user_id AND is_banned = 0
         ) RETURNING user_id`).all(card.revision, approvedAt, card.id, card.revision);
     const isNew = !card.follow_notified_at;
-    const notifyFollowers = isNew || Date.parse(approvedAt) - Date.parse(card.follow_notified_at) >= FOLLOW_UPDATE_NOTICE_INTERVAL_MS;
+    const notifyFollowers = tellFollowers && (isNew || Date.parse(approvedAt) - Date.parse(card.follow_notified_at) >= FOLLOW_UPDATE_NOTICE_INTERVAL_MS);
     if (notifyFollowers) {
         db.prepare('UPDATE character_cards SET follow_notified_at = ? WHERE id = ?').run(approvedAt, card.id);
     }
@@ -2755,9 +2761,8 @@ app.get('/api/user/work-summary', authenticateUserAllowUnbound, guardAsync(async
         const id = req.user.id;
         const counts = await sqliteReadPool.fastGet(`
             SELECT COUNT(*) AS card_count,
-                   COUNT(CASE WHEN cc.review_status <> 'unreviewed' AND
-                       (cc.review_status = 'pending' OR r.status = 'pending') THEN 1 END) AS waiting,
-                   COUNT(CASE WHEN cc.review_status NOT IN ('unreviewed','pending') AND
+                   COUNT(CASE WHEN cc.review_status = 'pending' OR r.status = 'pending' THEN 1 END) AS waiting,
+                   COUNT(CASE WHEN cc.review_status <> 'pending' AND
                        ((cc.review_status = 'rejected' AND COALESCE(cc.rejection_reason, '') NOT LIKE '无审核区已关闭%') OR r.status = 'rejected') AND
                        COALESCE(r.status, '') <> 'pending' THEN 1 END) AS returned,
                    (SELECT COUNT(*) FROM ui_templates WHERE uploader_user_id = ? AND review_status = 'approved') AS template_count
@@ -3138,6 +3143,70 @@ app.post('/api/user/password-renewal', guardAsync(async (req, res) => {
         targetType: 'user', targetId: String(user.id), ip, details: { email_bound: userEmailBound(user) }
     });
     res.json({ success: true });
+}));
+
+// 主页封面：摆在创作中心资料卡和作者主页上的几张卡面。作者挑过就用挑的，没挑过摆热度最高的五张。
+// 只摆公开的全年龄作品。挑过的卡后来下架或改成 R18，就自动不摆；一张都不剩时回到按热度。
+const COVER_CARDS_MAX = 5;
+const COVER_CARDS_FROM = `FROM visible_card_catalog cc WHERE cc.uploader_user_id = ? AND cc.review_status IN ('approved', 'unreviewed') AND ${NON_R18_CARD}`;
+const COVER_CARDS_ORDER = `ORDER BY ${cardHeatOrderExpr('cc')} DESC, cc.created_at DESC, cc.id`;
+function chosenCoverCards(userId) {
+    try {
+        const ids = JSON.parse(db.prepare('SELECT cover_cards FROM users WHERE id = ?').pluck().get(userId) || '[]');
+        return Array.isArray(ids) ? ids.filter(id => typeof id === 'string').slice(0, COVER_CARDS_MAX) : [];
+    } catch { return []; }
+}
+async function openCoverCards(userId, ids) {
+    const rows = await sqliteReadPool.all(`SELECT cc.id ${COVER_CARDS_FROM} AND cc.id IN (${ids.map(() => '?').join(',')})`, [userId, ...ids]);
+    const open = new Set(rows.map(row => row.id));
+    return ids.filter(id => open.has(id));
+}
+async function authorCovers(userId) {
+    const chosen = chosenCoverCards(userId);
+    const covers = chosen.length ? await openCoverCards(userId, chosen) : [];
+    if (covers.length) return covers;
+    return (await sqliteReadPool.all(`SELECT cc.id ${COVER_CARDS_FROM} ${COVER_CARDS_ORDER} LIMIT ${COVER_CARDS_MAX}`, [userId])).map(row => row.id);
+}
+
+app.get('/api/user/cover-cards', authenticateUser, guardAsync(async (req, res) => {
+    const cards = await sqliteReadPool.all(`SELECT cc.id, cc.name ${COVER_CARDS_FROM} ${COVER_CARDS_ORDER} LIMIT 300`, [req.user.id]);
+    const chosen = chosenCoverCards(req.user.id);
+    res.set('Cache-Control', 'private, no-store').json({
+        max: COVER_CARDS_MAX, cards, chosen: chosen.length ? await openCoverCards(req.user.id, chosen) : []
+    });
+}));
+
+app.put('/api/user/cover-cards', authenticateUser, guardAsync(async (req, res) => {
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length || ids.length > COVER_CARDS_MAX)
+        return res.status(400).json({ error: `最多选 ${COVER_CARDS_MAX} 张封面` });
+    if (ids.length && (await openCoverCards(req.user.id, ids)).length !== ids.length)
+        return res.status(400).json({ error: '只能选自己已经公开的全年龄作品，请重新选一下' });
+    db.prepare('UPDATE users SET cover_cards = ? WHERE id = ?').run(ids.length ? JSON.stringify(ids) : '', req.user.id);
+    logOperation({
+        userType: 'user', userId: req.user.id, username: req.user.username, action: 'update_author_covers',
+        targetType: 'user', targetId: String(req.user.id), ip: getRequestIp(req), details: { count: ids.length }
+    });
+    res.json({ success: true, covers: await authorCovers(req.user.id) });
+}));
+
+// 创作中心首页的三个数字。总热度和「创作收益」同一口径：已公开的角色卡和模板，加上删除作品时留在账号里的热度。
+// 从轻量目录取数，并放在读线程里。作品主表每行带着几 MB 的封面和正文，按作者逐张读会卡住别人的请求。
+app.get('/api/user/creator-stats', authenticateUser, guardAsync(async (req, res) => {
+    const templateHeat = `(IFNULL(t.views_count, 0) * ${VIEW_HEAT_WEIGHT}) + (${templateCommentHeatCountExpr('t')} * ${COMMENT_HEAT_WEIGHT}) + (IFNULL(t.downloads_count, 0) * ${DOWNLOAD_HEAT_WEIGHT})`;
+    const [stats, covers] = await Promise.all([sqliteReadPool.get(`SELECT
+            (SELECT COUNT(*) FROM author_follows f WHERE f.author_user_id = u.id) AS followers,
+            (SELECT COUNT(*) FROM character_card_catalog c WHERE c.uploader_user_id = u.id) AS cards,
+            (SELECT COUNT(*) FROM visible_card_catalog c WHERE c.uploader_user_id = u.id AND c.review_status IN ('approved', 'unreviewed')) AS public_cards,
+            (SELECT COUNT(*) FROM visible_card_catalog c WHERE c.uploader_user_id = u.id AND c.review_status = 'approved' AND c.is_featured = 1)
+                + (SELECT COUNT(*) FROM ui_templates t WHERE t.uploader_user_id = u.id AND t.review_status = 'approved' AND t.is_featured = 1) AS featured,
+            IFNULL(u.newapi_retained_heat, 0)
+                + (SELECT IFNULL(SUM(ROUND(${cardHeatOrderExpr('cc')})), 0) FROM character_card_catalog cc
+                    WHERE cc.uploader_user_id = u.id AND cc.review_status = 'approved')
+                + (SELECT IFNULL(SUM(ROUND(${templateHeat})), 0) FROM ui_templates t
+                    WHERE t.uploader_user_id = u.id AND t.review_status = 'approved') AS heat
+        FROM users u WHERE u.id = ?`, [req.user.id]), authorCovers(req.user.id)]);
+    res.set('Cache-Control', 'private, no-store').json({ ...stats, covers });
 }));
 
 app.get('/api/user/newapi/reward', authenticateUser, (req, res) => {
@@ -4094,7 +4163,7 @@ app.get('/api/user/favorites', authenticateUser, (req, res) => {
         cc.id IS NOT NULL AND f.unread_approval IS NOT NULL AS has_update,
         EXISTS (SELECT 1 FROM character_card_tags t WHERE t.card_id = cc.id AND t.tag_key = 'r18') AS is_r18
         FROM card_favorites f
-        LEFT JOIN visible_card_catalog cc ON cc.id = f.card_id AND cc.review_status = 'approved'
+        LEFT JOIN visible_card_catalog cc ON cc.id = f.card_id AND cc.review_status IN ('approved', 'unreviewed')
         ${DISCOVERY_JOIN}
         LEFT JOIN users u ON u.id = cc.uploader_user_id
         WHERE f.user_id = ? ORDER BY f.created_at DESC, f.card_id LIMIT ? OFFSET ?`)
@@ -4110,7 +4179,7 @@ app.get('/api/user/favorites', authenticateUser, (req, res) => {
 
 app.put('/api/user/favorites/:id', authenticateUser, (req, res) => {
     const add = db.transaction(() => {
-        const card = db.prepare("SELECT COALESCE(data_hash, updated_at, reviewed_at) AS revision FROM visible_character_cards WHERE id = ? AND review_status = 'approved'").get(req.params.id);
+        const card = db.prepare("SELECT COALESCE(data_hash, updated_at, reviewed_at) AS revision FROM visible_character_cards WHERE id = ? AND review_status IN ('approved', 'unreviewed')").get(req.params.id);
         if (!card) return null;
         return db.prepare('INSERT OR IGNORE INTO card_favorites (user_id, card_id, last_revision) VALUES (?, ?, ?)')
             .run(req.user.id, req.params.id, card.revision).changes;
@@ -4159,7 +4228,7 @@ app.get('/api/authors/search', optionalUserAuth, guardAsync(async (req, res, nex
     } catch (err) { next(err); }
 }));
 
-app.get('/api/authors/:id', optionalUserAuth, (req, res) => {
+app.get('/api/authors/:id', optionalUserAuth, guardAsync(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {
         const authorId = parseAuthorId(req.params.id);
@@ -4185,6 +4254,8 @@ app.get('/api/authors/:id', optionalUserAuth, (req, res) => {
             unreviewed_count: cards.unreviewed_count,
             template_count: templates.template_count,
             featured_count: cards.featured_count + templates.featured_count,
+            // 主页封面的编号。卡面由前端按编号取，屏蔽设置和年龄限制照常生效。
+            covers: cards.card_count + cards.unreviewed_count ? await authorCovers(authorId) : [],
             follower_count: getAuthorFollowerCount(authorId),
             following: Boolean(req.user && db.prepare(
                 'SELECT 1 FROM author_follows WHERE follower_user_id = ? AND author_user_id = ?'
@@ -4201,7 +4272,7 @@ app.get('/api/authors/:id', optionalUserAuth, (req, res) => {
         console.error('Fetch author error:', err);
         res.status(500).json({ error: '获取作者信息失败' });
     }
-});
+}));
 
 app.post('/api/authors/:id/follow', authenticateUser, (req, res) => {
     try {
@@ -4489,6 +4560,7 @@ function recommendationHistory(query) {
 }
 
 // Keep review counts subject to the queue's visibility filters without reading any work data.
+const FREE_ZONE_CARD = 'cc.id IN (SELECT card_id FROM free_zone_cards)';
 function sendReviewCount(res, row) {
     res.set('Cache-Control', 'private, no-store');
     res.set('X-Total-Count', String(row.count));
@@ -4515,6 +4587,8 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
         // The legacy moderator mine tab is the review queue. Personal cards are a separate request.
         const ownCards = mineOnly && req.query.owned === '1';
         const reviewQueue = mineOnly && !ownCards && (req.admin || isModeratorUser(req.user));
+        // 待审分两队：收益区照常审，无收益区只看安全。不写就是两队一起。
+        const queue = reviewQueue && ['free', 'revenue'].includes(req.query.queue) ? req.query.queue : '';
         const countOnly = req.query.count_only === '1';
         const drawing = sortMode === 'draw';
         const lookup = sortMode === 'lookup';
@@ -4587,6 +4661,8 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
             whereParts.push(zone === 'unreviewed' ? "cc.review_status = 'unreviewed'" : "cc.review_status = 'approved'");
             whereParts.push('cc.uploader_user_id = ?');
             params.push(authorId);
+        } else if (mineOnly && zone === 'reviewed') {
+            // 审核队列和「我的作品」由下面的条件圈定，两个区的都要看得到。
         } else if (zone === 'unreviewed') {
             whereParts.push("cc.review_status = 'unreviewed'");
         } else if (lookup) {
@@ -4613,6 +4689,7 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
                     UNION ALL
                     SELECT card_id FROM card_revisions WHERE status = 'pending'
                 )`);
+                if (queue) whereParts.push(queue === 'free' ? FREE_ZONE_CARD : `NOT (${FREE_ZONE_CARD})`);
             } else if (req.user) {
                 whereParts.push('cc.uploader_user_id = ?');
                 params.push(req.user.id);
@@ -4645,6 +4722,8 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
             if (zone === 'reviewed' && !mineOnly && !authorId) whereParts.push("cc.review_status = 'approved'");
             if (sortMode === 'featured') whereParts.push('cc.is_featured = 1');
             orderByClause = 'julianday(cc.created_at) DESC, cc.id DESC';
+            // 无收益区按进区的时间排。以前退回的旧卡改投进来，也算新上架。
+            if (zone === 'unreviewed') orderByClause = 'julianday((SELECT joined_at FROM free_zone_cards z WHERE z.card_id = cc.id)) DESC, cc.id DESC';
             if (publicNewCards) {
                 joinClause += ' LEFT JOIN recommendation_publications pub ON pub.card_id = cc.id';
                 // A later reapproval must not move an existing work back to the new-arrival shelf.
@@ -4652,8 +4731,8 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
             }
         } else if (sortMode === 'releases') {
             // Replacing a file advances latest_rank_at; editing its listing only advances updated_at.
-            whereParts.push("cc.review_status = 'approved'",
-                'julianday(cc.latest_rank_at) > julianday(cc.created_at)',
+            if (zone !== 'unreviewed') whereParts.push("cc.review_status = 'approved'");
+            whereParts.push('julianday(cc.latest_rank_at) > julianday(cc.created_at)',
                 'julianday(cc.latest_rank_at) <= julianday(cc.updated_at)');
             orderByClause = 'julianday(cc.latest_rank_at) DESC, cc.id DESC';
         } else if (sortMode === 'updated') {
@@ -4714,6 +4793,12 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
             if (idsOnly) return res.set('Cache-Control', 'no-store').json(rankedPage.map(row => row.id));
         }
 
+        // 看收益区这一队时，顺带告诉审核台无收益区还有几件，不用多发一次请求。
+        if (queue === 'revenue' && !searchQuery && !tagFilter) {
+            const other = await readGet(`SELECT COUNT(*) AS count FROM ${catalog} cc ${joinClause} ${whereClause.replace(`NOT (${FREE_ZONE_CARD})`, FREE_ZONE_CARD)}`,
+                [...joinParams, ...params]);
+            res.set('X-Free-Queue-Count', String(other.count));
+        }
         const totalQuery = rankedDeck ? Promise.resolve({ count: rankedDeck.total }) : idsOnly || homeShelf
             ? Promise.resolve({ count: 0 })
             : readGet(
@@ -4773,8 +4858,12 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
         const reasons = new Map(rankedPage.map(r => [r.id, r]));
         // 审核队列和作者自己的列表：带上新版的状态，卡面显示新版的名字和简介。
         const revisions = mineOnly ? listCardRevisions(rawCards) : null;
+        const freeZone = mineOnly ? freeZoneAmong(rawCards) : null;
+        const scans = reviewQueue ? savedCardScans(rawCards) : null;
         const cards = rawCards.map(card => {
             const revision = revisions?.get(card.id);
+            if (freeZone?.has(card.id)) card.free_zone = true;
+            if (scans) card.scan = scans.get(card.id + '/' + scanVersion(card, revision)) || null;
             if (mineOnly) attachReviewState(card, revision, req.user?.id);
             else if (card.review_status === 'pending' && (req.admin || isModeratorUser(req.user))) card.card_version = cardVersion(card);
             if (listView) {
@@ -6256,7 +6345,10 @@ app.get('/api/cards/:id', optionalUserAuth, requireVisibleCard, guardAsync(async
         }
         // 审核员和作者看到的是待审新版（审核台脚本也是在这里认卡），玩家看到的仍是公开的旧版。
         const revision = visibleRevision(req, card);
-        if (canSeeRevision(req, card.uploader_user_id)) card.card_version = cardVersion(card, revision);
+        if (canSeeRevision(req, card.uploader_user_id)) {
+            card.card_version = cardVersion(card, revision);
+            card.free_zone = inFreeZone(card.id);
+        }
         if (revision) {
             card.pending_revision = revisionSummary(revision);
             overlayRevision(card, revision);
@@ -6554,6 +6646,7 @@ app.put('/api/moderation/cards/:id/hold', requireModeration, (req, res) => {
             || (hold && active === 'needs_changes')) {
             return { status: 409, error: '卡片或下架状态已更新，请刷新后再复核' };
         }
+        if (hold) rememberReturn(id, card.uploader_user_id);
         saveCardVisibility(id, current.author_hidden, hold ? {
             moderation_state: 'needs_changes', moderation_reason: reason.trim(),
             moderated_at: new Date().toISOString(), visibility_version: crypto.randomUUID()
@@ -6669,10 +6762,85 @@ function requireCardSubmissionAccess(req, res, next) {
     next();
 }
 
+// ---------- 脚本检查和无收益区 ----------
+const SCAN_RULES = CardScan.RULES * 1000 + CardWords.VERSION;
+const inFreeZone = id => Boolean(db.prepare('SELECT 1 FROM free_zone_cards WHERE card_id = ?').get(id));
+const freeZoneAmong = cards => new Set(db.prepare('SELECT card_id FROM free_zone_cards WHERE card_id IN (SELECT value FROM json_each(?))')
+    .pluck().all(JSON.stringify(cards.map(card => card.id))));
+function setFreeZone(id, free, at) {
+    if (free) db.prepare('INSERT OR IGNORE INTO free_zone_cards (card_id, joined_at) VALUES (?, ?)').run(id, at);
+    else db.prepare('DELETE FROM free_zone_cards WHERE card_id = ?').run(id);
+}
+// 查的是哪一稿：待审新版用新版的编号，其余用作品的更新时间。
+const scanVersion = (card, revision) => revision?.status === 'pending' ? 'revision:' + revision.revision_version : 'card:' + card.updated_at;
+// 检查只是帮审核员看，出了错不能挡住投稿：记一笔，当作没查过。
+async function scanCardText(data, listing, free) {
+    try {
+        const row = await sqliteReadPool.get('SELECT scan_card(?, ?, ?) AS result',
+            [data || '{}', JSON.stringify(listing || {}), free ? extractCardTags(listing?.creator_notes).join(' ') : null]);
+        return JSON.parse(row.result);
+    } catch (err) {
+        console.error('Card scan failed:', err);
+        return null;
+    }
+}
+function saveCardScan(id, version, scan) {
+    if (scan) db.prepare(`INSERT INTO card_scans (card_id, version, rules, kind, alerts, result) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(card_id) DO UPDATE SET version = excluded.version, rules = excluded.rules, kind = excluded.kind,
+            alerts = excluded.alerts, result = excluded.result`)
+        .run(id, version, SCAN_RULES, scan.kind, scan.alerts.length, JSON.stringify(scan));
+}
+// 队列的卡面上只写有哪些动作要留意、来自哪个网站，代码在详情里看。
+// 没查过、规则改过、内容变过的都取不到，由审核台打开队列时补查。
+function savedCardScans(cards) {
+    return new Map(db.prepare('SELECT card_id, version, result FROM card_scans WHERE rules = ? AND card_id IN (SELECT value FROM json_each(?))')
+        .all(SCAN_RULES, JSON.stringify(cards.map(card => card.id)))
+        .map(row => [row.card_id + '/' + row.version, CardScan.brief(JSON.parse(row.result))]));
+}
+// 投无收益区的卡能不能不经人看就上架。查出东西的、没查成的、有前科的，都交给审核员快审，并写明原因。
+// 关无审核区时统一退回的旧卡不算前科。
+const FREE_ZONE_WATCH_DAYS = 30;
+function freeZonePasses(scan, userId, cover, card = null) {
+    if (!scan) return false;
+    // 封面写的是外面的地址，上架以后还能换成别的图。
+    const outside = /^\s*(?:https?:)?[\\/]{2}/i.test(cover || '');
+    if (outside) scan.why.unshift({ where: '封面', reason: '用了外部图片' });
+    const returned = card && (db.prepare('SELECT 1 FROM hand_reviewed_cards WHERE card_id = ?').get(card.id)
+        || (card.review_status === 'rejected' && !String(card.rejection_reason || '').startsWith('无审核区已关闭')));
+    const watched = userId != null && db.prepare('SELECT 1 FROM free_zone_watch WHERE user_id = ? AND until_at > ?').get(userId, new Date().toISOString());
+    if (returned) scan.why.unshift({ where: '这张卡', reason: '之前被审核员退回或下架过' });
+    else if (watched) scan.why.unshift({ where: '这位作者', reason: `${FREE_ZONE_WATCH_DAYS} 天内有无收益区的作品被退回或下架` });
+    return Boolean(scan.clean && !scan.words.length && !outside && !returned && !watched);
+}
+function rememberReturn(cardId, userId) {
+    db.prepare('INSERT OR IGNORE INTO hand_reviewed_cards (card_id) VALUES (?)').run(cardId);
+    if (userId != null && inFreeZone(cardId)) db.prepare(`INSERT INTO free_zone_watch (user_id, until_at) VALUES (?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET until_at = excluded.until_at`).run(userId, new Date(Date.now() + FREE_ZONE_WATCH_DAYS * 86400000).toISOString());
+}
+
+// 审核员看一张卡的脚本检查。待审新版查新版，其余查作品本身。
+app.get('/api/moderation/cards/:id/scan', requireModeration, guardAsync(async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    const card = db.prepare('SELECT id, updated_at FROM character_cards WHERE id = ?').get(req.params.id);
+    if (!card) return res.status(404).json({ error: '卡片不存在' });
+    const revision = db.prepare("SELECT revision_version, status FROM card_revisions WHERE card_id = ? AND status = 'pending'").get(card.id);
+    const version = scanVersion(card, revision);
+    const saved = db.prepare('SELECT result FROM card_scans WHERE card_id = ? AND version = ? AND rules = ?').pluck().get(card.id, version, SCAN_RULES);
+    if (saved) return res.json(JSON.parse(saved));
+    const notes = inFreeZone(card.id) && db.prepare(`SELECT creator_notes FROM ${revision ? 'card_revisions WHERE card_id' : 'character_card_catalog WHERE id'} = ?`).pluck().get(card.id);
+    const row = await sqliteReadPool.get(`SELECT scan_card(data, json_object('name', name, 'description', description, 'creator_notes', creator_notes), ?) AS result
+        FROM ${revision ? 'card_revisions WHERE card_id' : 'character_cards WHERE id'} = ?`, [notes === false ? null : extractCardTags(notes).join(' '), card.id]);
+    if (!row) return res.status(404).json({ error: '卡片不存在' });
+    const scan = JSON.parse(row.result);
+    saveCardScan(card.id, version, scan);
+    res.json(scan);
+}));
+
 async function createCharacterCard(req, res) {
     try {
         const uploaderUserId = req.user?.id ?? null;
         const { name, description, avatar_url, data, creator_notes } = req.body;
+        const free = req.body.zone === 'free';
         const audience = parseCardAudience(req.body.audience) || 'general';
         if (!name) {
             return res.status(400).json({ error: '卡片名称不能为空' });
@@ -6713,6 +6881,8 @@ async function createCharacterCard(req, res) {
 
         const id = generateId();
         const dataStr = sanitizedCardData ? JSON.stringify(sanitizedCardData) : null;
+        const scan = await scanCardText(dataStr, { name, description, creator_notes }, free);
+        const pass = free && !req.admin && freeZonePasses(scan, uploaderUserId, avatar_url);
         const uiSummary = buildCardUiTemplateSummary(dataStr);
         const detailPreview = await buildIsolatedCardDetailPreviewJson(dataStr, {
             id, name, operation: 'create', onSkipped: logSkippedOpening,
@@ -6720,8 +6890,8 @@ async function createCharacterCard(req, res) {
             description: description || ''
         });
         const safeAvatarUrl = sanitizeAvatarUrl(avatar_url, id);
-        const reviewStatus = req.admin ? 'approved' : 'pending';
-        const reviewedBy = reviewStatus === 'approved' ? req.admin.id : null;
+        const reviewStatus = free && (pass || req.admin) ? 'unreviewed' : req.admin ? 'approved' : 'pending';
+        const reviewedBy = req.admin ? req.admin.id : null;
         const uploaderIp = getRequestIp(req);
 
         const createCard = db.transaction(() => {
@@ -6729,8 +6899,8 @@ async function createCharacterCard(req, res) {
             const restriction = cardSubmissionPause(uploaderUserId, submittedAt) || publicationLimitError(uploaderUserId, id, submittedAt);
             if (restriction) return restriction;
             const now = new Date(submittedAt).toISOString();
-            const reviewedAt = reviewStatus === 'approved' ? now : null;
-            recordPublicationSlot(uploaderUserId, id, submittedAt, false);
+            const reviewedAt = reviewStatus === 'pending' ? null : now;
+            recordPublicationSlot(uploaderUserId, id, submittedAt, pass);
             db.prepare(
                 `INSERT INTO character_cards
                  (id, name, description, avatar_url, data, detail_preview, has_ui_templates, ui_template_count, ui_template_variable_count, worldbook_entry_count,
@@ -6741,6 +6911,8 @@ async function createCharacterCard(req, res) {
                 uiSummary.has_ui_templates, uiSummary.ui_template_count, uiSummary.ui_template_variable_count, uiSummary.worldbook_entry_count,
                 creator_notes || '', uploaderUserId, dataHash, reviewStatus, reviewedBy, reviewedAt, uploaderIp, now, now, now, audience
             );
+            if (free) setFreeZone(id, true, now);
+            saveCardScan(id, 'card:' + now, scan);
             if (reviewStatus === 'approved') recommendations.approve(db, id, now);
             syncCardTags(id, creator_notes || '');
             syncCardDiscovery(id, sanitizedCardData, name, description, creator_notes);
@@ -6769,11 +6941,11 @@ async function createCharacterCard(req, res) {
             targetType: 'card',
             targetId: id,
             ip: uploaderIp,
-            details: { name, review_status: reviewStatus }
+            details: { name, review_status: reviewStatus, zone: free ? (pass ? '无收益区（检查通过，直接上架）' : '无收益区') : undefined, scan_alerts: scan?.alerts.length || undefined }
         });
         if (reviewStatus === 'pending') {
             sendAdminReviewPendingEmail({
-                itemType: '角色卡',
+                itemType: free ? '无收益区角色卡' : '角色卡',
                 title: name,
                 uploader: req.user?.username || '',
                 ip: uploaderIp
@@ -6783,7 +6955,8 @@ async function createCharacterCard(req, res) {
 
         res.json([
             sanitizeCharacterCardForClient(card, { viewer: { admin: req.admin, user: req.user } }),
-            { pending_review: reviewStatus === 'pending', ...(req.user && { quota: cardSubmissionQuota(req.user.id) }) }
+            // 只说有词要人看，不说是哪个。
+            { pending_review: reviewStatus === 'pending', ...(free && scan?.words.length && { has_words: true }), ...(req.user && { quota: cardSubmissionQuota(req.user.id) }) }
         ]);
     } catch (err) {
         if (err instanceof PreviewBusyError) return res.status(503).set('Retry-After', '2').json({ error: err.message });
@@ -6967,7 +7140,7 @@ function stageCardRevision(req, res, staged) {
         const now = Date.now();
         const pause = cardSubmissionPause(staged.authorId, now);
         if (pause) return { pause };
-        const current = db.prepare(`SELECT 1 FROM character_cards WHERE id = ? AND review_status = 'approved'
+        const current = db.prepare(`SELECT 1 FROM character_cards WHERE id = ? AND review_status IN ('approved', 'unreviewed')
             AND updated_at IS ? AND data_hash IS ? AND reviewed_at IS ? AND audience IS ? AND uploader_user_id IS ?`)
             .get(published.id, published.updated_at, published.data_hash, published.reviewed_at, published.audience, published.uploader_user_id);
         const version = db.prepare('SELECT revision_version FROM card_revisions WHERE card_id = ?').pluck().get(published.id);
@@ -6996,6 +7169,8 @@ function stageCardRevision(req, res, staged) {
     const result = write.immediate();
     if (result.pause) return res.status(429).json(result.pause);
     if (result.conflict) return res.status(409).json({ error: '角色卡或审核状态已更新，请刷新后重试' });
+    const stagedVersion = db.prepare('SELECT revision_version FROM card_revisions WHERE card_id = ?').pluck().get(published.id);
+    if (stagedVersion && staged.scan) saveCardScan(published.id, 'revision:' + stagedVersion, staged.scan);
     clearCardListCache('card-revision');
     logOperation({
         userType: staged.userType, userId: staged.userId, username: staged.username,
@@ -7032,11 +7207,18 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(asy
         const fields = [];
         const values = [];
         const hasDataUpdate = data !== undefined && data !== null;
-        const hasReviewContentUpdate = hasDataUpdate || name !== undefined || description !== undefined;
+        // 换区只在公开之前：被收益区退回的，可以改投无收益区，反过来也行。
+        const wasFree = inFreeZone(published.id);
+        const free = req.body.zone === undefined ? wasFree : req.body.zone === 'free';
+        const zoneChanged = free !== wasFree;
+        if (zoneChanged && (holdVersion || isPublicCardStatus(published.review_status))) {
+            return res.status(400).json({ error: '已经公开的作品不能直接换区' });
+        }
+        const hasReviewContentUpdate = hasDataUpdate || name !== undefined || description !== undefined || zoneChanged;
         const releaseRequested = reupload_replace === true && hasDataUpdate;
         // 已公开的作品：作者的改动存成待审新版，旧版照常公开。已经有一份待审（或被退回）的新版时，接着在它上面改。
-        // 管理员直接改；未过审、无收益区、下架复核中的作品照旧流程。
-        const pendingVersion = published.review_status === 'approved' && !holdVersion
+        // 管理员直接改；未过审、下架复核中的作品照旧流程。
+        const pendingVersion = isPublicCardStatus(published.review_status) && !holdVersion
             ? cardRevision(published.id) : null;
         // Legacy editors may create a first draft, but cannot silently overwrite
         // a newer submission they never loaded. Held edits use the held original.
@@ -7045,7 +7227,7 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(asy
         if ((pendingVersion && (req.admin || expected === undefined)) || (expected !== undefined && expected !== version)) {
             return res.status(409).json({ error: '作品或送审稿已更新，请重新打开作品再编辑' });
         }
-        const staged = !req.admin && published.review_status === 'approved' && !holdVersion
+        const staged = !req.admin && isPublicCardStatus(published.review_status) && !holdVersion
             && (hasReviewContentUpdate || creator_notes !== undefined || avatar_url !== undefined || audience !== undefined);
         const card = pendingVersion ? {
             ...published,
@@ -7098,13 +7280,7 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(asy
             if (isNaN(Date.parse(created_at))) return res.status(400).json({ error: '无效的时间格式' });
             fields.push('created_at = ?'); values.push(created_at);
         }
-        if (!req.admin && hasReviewContentUpdate && !holdVersion && !staged) {
-            fields.push("review_status = 'pending'");
-            fields.push('reviewed_by_admin_id = NULL');
-            fields.push('reviewed_at = NULL');
-            fields.push('rejection_reason = NULL');
-        }
-        if (fields.length === 0) return res.status(400).json({ error: '无更新内容' });
+        if (fields.length === 0 && !zoneChanged) return res.status(400).json({ error: '无更新内容' });
         const editableDataFields = {
             name: nextName,
             description: nextDescription || '',
@@ -7143,6 +7319,10 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(asy
             || (audience !== undefined && audience !== card.audience)
             || (hasDataUpdate && nextDataHash !== previousFileHash);
         if (holdVersion && !contentChanged) return res.status(400).json({ error: '卡片内容没有变化，请修改后再提交复核' });
+        // 每次改动都重新查一遍，过审以后再改进来的内容也不能漏。
+        const scan = await scanCardText(detailPreviewDataSource, { name: nextName, description: nextDescription, creator_notes: nextCreatorNotes }, free);
+        // 无收益区没查出东西的直接生效。下架复核中的一定要人看。
+        const pass = free && !req.admin && !holdVersion && (hasReviewContentUpdate || staged) && freeZonePasses(scan, authorId, nextAvatarUrl, published);
         const nextDetailPreview = await buildIsolatedCardDetailPreviewJson(detailPreviewDataSource, {
             id: card.id, operation: 'edit', onSkipped: logSkippedOpening,
             actorType: userType, actorId: userId,
@@ -7154,26 +7334,34 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(asy
         const editTime = new Date().toISOString();
         fields.push('updated_at = ?');
         values.push(editTime);
+        if (!req.admin && hasReviewContentUpdate && !holdVersion && !staged) {
+            fields.push('review_status = ?', 'reviewed_at = ?', 'reviewed_by_admin_id = NULL', 'rejection_reason = NULL');
+            values.push(pass ? 'unreviewed' : 'pending', pass ? editTime : null);
+        }
+        // 在一份没生效的新版上接着改，直接生效时要连那一版改过的一起带上。
+        if (pass && pendingVersion) for (const [key, value] of Object.entries({ name: nextName, description: nextDescription, creator_notes: nextCreatorNotes, avatar_url: nextAvatarUrl, audience: card.audience }))
+            if (!fields.includes(key + ' = ?')) { fields.push(key + ' = ?'); values.push(value); }
         // Revisions before the first approval belong to the debut. Later replacements
         // are ranked by submission time as soon as the reviewed list can show them.
         const fileChanged = releaseRequested && nextDataHash != null && nextDataHash !== previousFileHash;
-        const shouldRefreshLatestRank = !holdVersion && fileChanged && (card.review_status === 'approved'
+        const shouldRefreshLatestRank = !holdVersion && fileChanged && (card.review_status === 'approved' || (staged && pass)
             || !!db.prepare('SELECT 1 FROM recommendation_publications WHERE card_id = ?').get(card.id));
         if (shouldRefreshLatestRank) {
             fields.push('latest_rank_at = ?');
             values.push(editTime);
         }
-        if (staged) {
+        if (staged && !pass) {
             return stageCardRevision(req, res, {
                 published, pendingVersion, editTime, authorId, userType, userId, username,
                 nextName, nextDescription, nextAvatarUrl, nextCreatorNotes,
                 nextAudience: audience !== undefined ? audience : card.audience,
                 data: detailPreviewDataSource, dataHash: nextDataHash, preview: nextDetailPreview,
-                hasDataUpdate, editableDataFields
+                hasDataUpdate, editableDataFields, scan
             });
         }
         // A concurrent edit or review during preview generation must win.
-        values.push(card.id, card.updated_at, card.data_hash, card.review_status, card.reviewed_at, card.audience, card.uploader_user_id);
+        values.push(published.id, published.updated_at, published.data_hash, published.review_status, published.reviewed_at, published.audience, published.uploader_user_id);
+        let emails = [];
         const updateCard = db.transaction(() => {
             // A reviewer may have restored this card while its new preview was rendering.
             const current = cardVisibility(card.id);
@@ -7194,8 +7382,14 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(asy
             if (holdVersion) {
                 db.prepare(`UPDATE card_visibility SET moderation_state = 'revised', revised_at = ?, visibility_version = ?
                     WHERE card_id = ?`).run(editTime, crypto.randomUUID(), card.id);
-            } else if (hasReviewContentUpdate) recordPublicationSlot(authorId, card.id, now, false);
-            if (releaseRequested && !holdVersion) {
+            } else if (hasReviewContentUpdate) recordPublicationSlot(authorId, card.id, now, pass);
+            if (staged) {
+                db.prepare('DELETE FROM card_revisions WHERE card_id = ?').run(card.id);
+                if (fileChanged && !current.author_hidden) emails = recordCardUpdate({ ...published, name: nextName, username, revision: nextDataHash || editTime }, editTime, false);
+            }
+            if (zoneChanged) setFreeZone(card.id, free, editTime);
+            saveCardScan(card.id, 'card:' + editTime, scan);
+            if (releaseRequested && !holdVersion && !free) {
                 recommendations.replace(db, card.id,
                     recommendationContentHash(card.data), recommendationContentHash(detailPreviewDataSource));
                 if (req.admin && card.review_status === 'approved') {
@@ -7221,6 +7415,8 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(asy
         clearCardImageCaches(req.params.id);
         warmCardDownloadCache(req.params.id);
         clearCardListCache('card-edit');
+        for (const email of emails) followerEmailQueue.push(email);
+        if (emails.length) drainFollowerEmails();
 
         logOperation({
             userType,
@@ -7230,7 +7426,7 @@ app.put('/api/cards/:id', requireUserOrAdmin, readCardSubmission, guardAsync(asy
             targetType: 'card',
             targetId: req.params.id,
             ip: getRequestIp(req),
-            details: { name: card.name, refreshed_latest_rank: shouldRefreshLatestRank }
+            details: { name: card.name, refreshed_latest_rank: shouldRefreshLatestRank, zone: pass ? '无收益区（检查通过，直接上架）' : undefined }
         });
 
         const updated = db.prepare('SELECT * FROM character_cards WHERE id = ?').get(req.params.id);
@@ -7262,7 +7458,7 @@ app.put('/api/cards/:id/feature', authenticateAdmin, (req, res) => {
         ).get(id);
         if (!card) return res.status(404).json({ error: '卡片不存在' });
         if (card.review_status === 'unreviewed') {
-            return res.status(400).json({ error: '无收益专区角色卡不能设为精选' });
+            return res.status(400).json({ error: '无收益区的卡不能设为精选' });
         }
 
         const newFeatured = card.is_featured ? 0 : 1;
@@ -8237,6 +8433,147 @@ app.post('/api/comments/:id/like', authenticateUser, (req, res) => {
     }
 });
 
+// ---------- 书单 ----------
+// 登录就能写，一人一周一个（周一零点起算，和投稿名额同一套）。规则在 public/card-list-rules.js，页面用的是同一份。
+// 直接公开，不排队审核：里面只有文字和已经过审的卡。审核员和管理员可以写明原因下架。
+const CARD_LIST_PAGE = 12;
+const CARD_LIST_COLUMNS = `l.id, l.user_id, l.status, l.category, l.title, l.created_at, l.updated_at, l.intro, l.removed_reason, u.username, u.avatar_updated_at`;
+const cardListView = (row, viewer) => ({
+    id: row.id, category: row.category, title: row.title, intro: row.intro, status: row.status,
+    created_at: row.created_at, updated_at: row.updated_at,
+    user: { id: row.user_id, username: row.username, avatar_updated_at: row.avatar_updated_at },
+    ...(viewer?.id === row.user_id ? { mine: true, removed_reason: row.removed_reason } : {})
+});
+const isListModerator = req => Boolean(req.admin) || isModeratorUser(req.user);
+// 这一周写没写过。写过就给出下次能写的时间。
+function cardListQuota(userId, now = Date.now()) {
+    const week = submissionWeekStart(now);
+    const written = db.prepare('SELECT id, title, status FROM card_lists WHERE user_id = ? AND week_start = ?').get(userId, week);
+    return { can_write: !written, written: written && written.status === 'public' ? { id: written.id, title: written.title } : null,
+        next_at: new Date((week + 7 * 86400) * 1000).toISOString() };
+}
+function listableCards(ids) {
+    if (!ids.length) return new Map();
+    return new Map(db.prepare(`SELECT id, uploader_user_id FROM visible_card_catalog
+        WHERE review_status = 'approved' AND id IN (${ids.map(() => '?').join(',')})`).all(...ids).map(row => [row.id, row.uploader_user_id]));
+}
+// 交上来的内容先收拾一遍再查，返回能直接存的草稿。
+function readCardListDraft(req, res) {
+    const draft = CardListRules.tidy(req.body);
+    const problems = CardListRules.problems(draft, listableCards(draft.items.map(item => item.card_id)));
+    if (!problems.length) return draft;
+    res.status(400).json({ error: problems[0].text, problems });
+}
+function saveCardListItems(listId, items) {
+    db.prepare('DELETE FROM card_list_items WHERE list_id = ?').run(listId);
+    const add = db.prepare('INSERT INTO card_list_items (list_id, position, card_id, reason) VALUES (?, ?, ?, ?)');
+    items.forEach((item, position) => add.run(listId, position, item.card_id, item.reason));
+}
+function logCardList(req, action, list, details = {}) {
+    const by = req.admin || req.user;
+    logOperation({ userType: req.admin ? 'admin' : 'user', userId: by.id, username: by.username, action,
+        targetType: 'card_list', targetId: list.id, ip: getRequestIp(req), details: { title: list.title, ...details } });
+}
+
+app.get('/api/card-lists', optionalUserAuth, guardAsync(async (req, res) => {
+    const mine = req.query.mine === '1';
+    if (mine && !req.user) return res.status(401).json({ error: '请先登录' });
+    const where = [mine ? "l.user_id = ? AND l.status <> 'deleted'" : "l.status = 'public'"];
+    const params = mine ? [req.user.id] : [];
+    if (CardListRules.categories.includes(req.query.category)) { where.push('l.category = ?'); params.push(req.query.category); }
+    const [before, beforeId] = String(req.query.before || '').split('_');
+    if (before && beforeId) { where.push('(l.created_at, l.id) < (?, ?)'); params.push(before, beforeId); }
+    const rows = await sqliteReadPool.all(`SELECT ${CARD_LIST_COLUMNS} FROM card_lists l JOIN users u ON u.id = l.user_id
+        WHERE ${where.join(' AND ')} ORDER BY l.created_at DESC, l.id DESC LIMIT ${CARD_LIST_PAGE + 1}`, params);
+    const page = rows.slice(0, CARD_LIST_PAGE), last = page.at(-1);
+    const items = page.length ? await sqliteReadPool.all(`SELECT list_id, position, card_id FROM card_list_items
+        WHERE list_id IN (${page.map(() => '?').join(',')}) ORDER BY list_id, position`, page.map(row => row.id)) : [];
+    // 封面只从前八张里挑五张还公开的，不为一页书单把每张卡都查一遍。
+    const front = [...new Set(items.filter(item => item.position < 8).map(item => item.card_id))];
+    const open = new Set(front.length ? (await sqliteReadPool.all(`SELECT cc.id FROM visible_card_catalog cc
+        WHERE cc.review_status = 'approved' ${isGuestViewer(req) ? 'AND ' + NON_R18_CARD : ''} AND cc.id IN (${front.map(() => '?').join(',')})`, front)).map(row => row.id) : []);
+    res.set('Cache-Control', 'private, no-store').json({
+        items: page.map(row => {
+            const cards = items.filter(item => item.list_id === row.id);
+            return { ...cardListView(row, req.user), count: cards.length, covers: cards.map(item => item.card_id).filter(id => open.has(id)).slice(0, 5) };
+        }),
+        next: rows.length > CARD_LIST_PAGE ? last.created_at + '_' + last.id : null,
+        me: req.user ? cardListQuota(req.user.id) : null
+    });
+}));
+
+app.get('/api/card-lists/:id', optionalUserAuth, guardAsync(async (req, res) => {
+    const row = await sqliteReadPool.get(`SELECT ${CARD_LIST_COLUMNS} FROM card_lists l JOIN users u ON u.id = l.user_id WHERE l.id = ?`, [req.params.id]);
+    const own = Boolean(req.user && row?.user_id === req.user.id);
+    if (!row || row.status === 'deleted' || (row.status === 'removed' && !own)) return res.status(404).json({ error: '这个书单不在了' });
+    const cards = await sqliteReadPool.all(`SELECT i.card_id, i.reason, cc.id IS NOT NULL AS open,
+            EXISTS (SELECT 1 FROM character_card_tags t WHERE t.card_id = i.card_id AND t.tag_key = 'r18') AS r18
+        FROM card_list_items i LEFT JOIN visible_card_catalog cc ON cc.id = i.card_id AND cc.review_status = 'approved'
+        WHERE i.list_id = ? ORDER BY i.position`, [row.id]);
+    const guest = isGuestViewer(req);
+    const shown = cards.filter(card => own || (card.open && !(guest && card.r18)));
+    res.set('Cache-Control', 'private, no-store').json({
+        ...cardListView(row, req.user), count: cards.length,
+        items: shown.map(card => ({ card_id: card.card_id, reason: card.reason, ...(card.open ? {} : { closed: true }) })),
+        // 看不到的原因分开说：下架了，还是登录后才能看。
+        closed: own ? 0 : cards.filter(card => !card.open).length,
+        locked: guest ? cards.filter(card => card.open && card.r18).length : 0
+    });
+}));
+
+app.post('/api/card-lists', authenticateUser, (req, res) => {
+    const now = Date.now(), quota = cardListQuota(req.user.id, now);
+    const full = () => res.status(409).json({ error: '一周只能写一个书单，下周一再来', ...cardListQuota(req.user.id, now) });
+    if (!quota.can_write) return full();
+    const draft = readCardListDraft(req, res);
+    if (!draft) return;
+    const list = { id: crypto.randomUUID(), title: draft.title }, at = new Date(now).toISOString();
+    try {
+        db.transaction(() => {
+            db.prepare(`INSERT INTO card_lists (id, user_id, week_start, category, title, intro, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(list.id, req.user.id, submissionWeekStart(now), draft.category, draft.title, draft.intro, at, at);
+            saveCardListItems(list.id, draft.items);
+        })();
+    } catch (err) {
+        if (String(err.code).startsWith('SQLITE_CONSTRAINT')) return full();
+        throw err;
+    }
+    logCardList(req, 'create_card_list', list, { category: draft.category, cards: draft.items.length });
+    res.status(201).json({ id: list.id });
+});
+
+app.put('/api/card-lists/:id', authenticateUser, (req, res) => {
+    const list = db.prepare("SELECT id, title FROM card_lists WHERE id = ? AND user_id = ? AND status = 'public'").get(req.params.id, req.user.id);
+    if (!list) return res.status(404).json({ error: '只能改自己公开着的书单' });
+    const draft = readCardListDraft(req, res);
+    if (!draft) return;
+    db.transaction(() => {
+        db.prepare('UPDATE card_lists SET category = ?, title = ?, intro = ?, updated_at = ? WHERE id = ?')
+            .run(draft.category, draft.title, draft.intro, new Date().toISOString(), list.id);
+        saveCardListItems(list.id, draft.items);
+    })();
+    logCardList(req, 'update_card_list', { ...list, title: draft.title }, { category: draft.category, cards: draft.items.length });
+    res.json({ id: list.id });
+});
+
+// 自己的直接删。审核员和管理员下架别人的要写原因，本人能看到。
+app.delete('/api/card-lists/:id', requireUserOrAdmin, (req, res) => {
+    const list = db.prepare("SELECT id, title, user_id FROM card_lists WHERE id = ? AND status = 'public'").get(req.params.id);
+    if (!list) return res.status(404).json({ error: '这个书单不在了' });
+    const at = new Date().toISOString();
+    if (req.user && list.user_id === req.user.id) {
+        db.prepare("UPDATE card_lists SET status = 'deleted', updated_at = ? WHERE id = ?").run(at, list.id);
+        logCardList(req, 'delete_own_card_list', list);
+        return res.json({ success: true });
+    }
+    if (!isListModerator(req)) return res.status(403).json({ error: '只能删除自己的书单' });
+    const reason = CardListRules.clean(req.body?.reason);
+    if (CardListRules.count(reason) < 4 || CardListRules.count(reason) > 200) return res.status(400).json({ error: '写明下架原因，4 到 200 个字' });
+    db.prepare("UPDATE card_lists SET status = 'removed', removed_reason = ?, updated_at = ? WHERE id = ?").run(reason, at, list.id);
+    logCardList(req, req.admin ? 'admin_remove_card_list' : 'moderator_remove_card_list', list, { reason });
+    res.json({ success: true });
+});
+
 app.delete('/api/comments/:id', requireUserOrAdmin, (req, res) => {
     try {
         const comment = db.prepare('SELECT id, card_id, user_id, content FROM character_comments WHERE id = ?').get(req.params.id);
@@ -8431,6 +8768,7 @@ function reviewCardRevision(req, res, { card, revision, status, reason, approval
         if (status === 'rejected') {
             db.prepare("UPDATE card_revisions SET status = 'rejected', rejection_reason = ?, reviewed_at = ?, revision_version = ? WHERE card_id = ?")
                 .run(reason, now, crypto.randomUUID(), card.id);
+            rememberReturn(card.id, card.uploader_user_id);
             applySubmissionPause(card.uploader_user_id, 'upload', pauseHours, reviewedAt);
             log('reject_card_revision');
             return { emails: [] };
@@ -8456,10 +8794,12 @@ function reviewCardRevision(req, res, { card, revision, status, reason, approval
             values.push(revision.submitted_at || now);
         }
         values.push(card.id);
-        const change = db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ? AND review_status = 'approved'`).run(...values);
+        const change = db.prepare(`UPDATE character_cards SET ${fields.join(', ')} WHERE id = ? AND review_status IN ('approved', 'unreviewed')`).run(...values);
         if (!change.changes) return false;
         db.prepare('DELETE FROM card_revisions WHERE card_id = ?').run(card.id);
-        if (revision.file_changed && revision.data) {
+        // 无收益区的更新不进推荐。
+        const free = card.review_status === 'unreviewed';
+        if (revision.file_changed && revision.data && !free) {
             recommendations.replace(db, card.id, recommendationContentHash(before.data), recommendationContentHash(revision.data));
             recommendations.approve(db, card.id, now);
         }
@@ -8477,7 +8817,7 @@ function reviewCardRevision(req, res, { card, revision, status, reason, approval
             emails = recordCardUpdate({
                 id: card.id, name: revision.name || card.name, uploader_user_id: card.uploader_user_id, username: card.username,
                 follow_notified_at: before.follow_notified_at, revision: revision.data_hash || now
-            }, now);
+            }, now, !free);
         }
         log('approve_card_revision');
         return { emails };
@@ -8546,26 +8886,25 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
         if (visibility.moderation_state) {
             return res.status(409).json({ error: '此卡已暂时下架，请在下架列表中复核' });
         }
-        if (card.review_status === 'unreviewed') {
-            return res.status(400).json({ error: '无收益专区角色卡无需审核' });
-        }
+        // 投无收益区的卡，通过后公开但不计收益、不进榜单和推荐、不送下载次数。
+        const free = inFreeZone(id), passed = free ? 'unreviewed' : 'approved';
 
         if (pauseHours && !card.uploader_user_id) return res.status(400).json({ error: '该卡没有关联作者，无法暂停投稿' });
         if (approvalNote && !card.username) return res.status(400).json({ error: '该卡没有关联作者，无法发送审核建议' });
         // 已公开作品的新版另走一条：作品本身一直公开，审的是那份新版。
-        const revision = card.review_status === 'approved'
+        const revision = isPublicCardStatus(card.review_status)
             ? db.prepare("SELECT * FROM card_revisions WHERE card_id = ? AND status = 'pending'").get(id) : null;
         // Previously, a late decision could review a newer submission or fall
         // through to rejecting the live original (and deducting author credits).
         const expected = req.body.card_version;
         if ((revision && expected === undefined) || (expected !== undefined && expected !== cardVersion(card, revision))
-            || (!revision && card.review_status === 'approved' && status === 'rejected')) {
+            || (!revision && isPublicCardStatus(card.review_status) && status === 'rejected')) {
             return res.status(409).json({ error: '送审内容已经变更或处理完毕，请刷新后再审核' });
         }
         if (revision) return reviewCardRevision(req, res, { card, revision, status, reason, approvalNote, pauseHours, visibility });
         if (pauseHours && card.review_status === 'rejected') return res.status(409).json({ error: '这张卡已被退回' });
         // A retried approval must not change the original approval time or send rewards again.
-        if (status === 'approved' && card.review_status === status) {
+        if (status === 'approved' && isPublicCardStatus(card.review_status)) {
             if (approvalNote) {
                 const original = db.prepare('SELECT approval_note FROM card_approval_notes WHERE card_id = ? AND created_at = ? AND user_id = ?')
                     .get(id, card.reviewed_at, card.uploader_user_id);
@@ -8573,7 +8912,7 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
                     return res.status(409).json({ error: '这张卡已经通过，这条留言未发送' });
                 }
             }
-            return res.json({ success: true, card: { id, review_status: status } });
+            return res.json({ success: true, card: { id, review_status: card.review_status } });
         }
         const reviewAndReward = db.transaction(() => {
             const reviewedAt = Date.now();
@@ -8588,24 +8927,25 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
                 `UPDATE character_cards
                  SET review_status = ?, reviewed_by_admin_id = ?, reviewed_at = ?, rejection_reason = ?
                  WHERE id = ? AND review_status = ? AND reviewed_at IS ? AND updated_at IS ?`
-            ).run(status, req.admin?.id || null, now, status === 'rejected' ? reason : null, id, card.review_status, card.reviewed_at, card.updated_at);
+            ).run(status === 'approved' ? passed : status, req.admin?.id || null, now, status === 'rejected' ? reason : null, id, card.review_status, card.reviewed_at, card.updated_at);
             if (!change.changes) return false;
             applySubmissionPause(card.uploader_user_id, 'upload', pauseHours, reviewedAt);
             let emails = [];
             if (status === 'approved') {
                 recordPublicationSlot(card.uploader_user_id, id, reviewedAt, true);
-                recommendations.approve(db, id, now);
+                if (!free) recommendations.approve(db, id, now);
                 if (approvalNote) {
                     const note = db.prepare(
                         'INSERT INTO card_approval_notes (card_id, user_id, card_name, approval_note, created_at) VALUES (?, ?, ?, ?, ?)'
                     ).run(id, card.uploader_user_id, card.name, approvalNote, now);
                     insertNotification({ userId: card.uploader_user_id, type: 'card_approval_note', cardId: id, approvalNoteId: note.lastInsertRowid });
                 }
-                if (!visibility.author_hidden) emails = recordCardUpdate(card, now);
+                if (!visibility.author_hidden) emails = recordCardUpdate(card, now, !free);
             } else {
                 db.prepare('DELETE FROM card_publication_slots WHERE card_id = ? AND approved = 0').run(id);
+                rememberReturn(id, card.uploader_user_id);
             }
-            if (status === 'approved' && card.review_status !== 'approved' && card.uploader_user_id) {
+            if (status === 'approved' && card.review_status !== 'approved' && card.uploader_user_id && !free) {
                 db.prepare('UPDATE users SET download_credits = download_credits + 3 WHERE id = ?').run(card.uploader_user_id);
             }
             if (status !== 'approved' && card.review_status === 'approved' && card.uploader_user_id) {
@@ -8650,7 +8990,7 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
             sendReviewResultEmail({
                 to: card.email,
                 username: card.username,
-                itemType: '角色卡',
+                itemType: free ? '无收益区角色卡' : '角色卡',
                 title: card.name,
                 status,
                 approvalNote,
@@ -9461,9 +9801,9 @@ const LOG_ACTION_CATEGORY = {
         'admin_delete_ui_template', 'moderator_delete_ui_template', 'ai_review_allow', 'ai_review_reject', 'pause_archive_requests',
         'feature', 'unfeature', 'feature_ui_template', 'unfeature_ui_template', 'admin_set_card_audience',
         'admin_adjust_heat', 'admin_adjust_ui_template_heat'],
-    comment: ['admin_delete_comment', 'delete_own_comment', 'admin_delete_ui_template_comment', 'delete_own_ui_template_comment'],
+    comment: ['create_card_list', 'update_card_list', 'delete_own_card_list', 'moderator_remove_card_list', 'admin_remove_card_list', 'admin_delete_comment', 'delete_own_comment', 'admin_delete_ui_template_comment', 'delete_own_ui_template_comment'],
     money: ['newapi_redeem', 'tip_author', 'bind_newapi_user', 'unbind_newapi_user', 'admin_update_user_credits', 'add_quota'],
-    account: ['register', 'login', 'change_username', 'update_author_bio', 'update_user_preferences', 'bind_email', 'reset_password_by_email', 'renew_password_by_old_password'],
+    account: ['register', 'login', 'change_username', 'update_author_bio', 'update_author_covers', 'update_user_preferences', 'bind_email', 'reset_password_by_email', 'renew_password_by_old_password'],
     system: ['admin_login', 'revoke_all_sessions', 'admin_ban_ip', 'admin_unban_ip', 'admin_ban_user', 'admin_unban_user',
         'admin_grant_moderator', 'admin_revoke_moderator', 'update_author_upload_rules', 'admin_export_database', 'admin_import_database']
 };

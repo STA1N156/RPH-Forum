@@ -98,34 +98,98 @@ const TyphonCup = {
         const posterBody = Vue.ref(null);
         const enlarged = Vue.ref(false);
         const copyStatus = Vue.ref('');
+        const copied = Vue.ref(false);
         let feedbackTimer;
 
-        const showPoster = async art => {
+        // 换赛区、换海报：内容从点的那一侧滑进来；高度不同就跟着变，下面的正文不会猛地跳一下。
+        const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const ease = 'cubic-bezier(.2,.8,.25,1)';
+        const slide = (el, step) => {
+            if (calm.matches || !el?.animate) return;
+            el.animate([{ opacity: 0, transform: 'translateX(' + 22 * step + 'px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: ease });
+        };
+        const ruleSheet = Vue.ref(null);
+        const ruleBody = Vue.ref(null);
+        const selectTrack = async track => {
+            const step = Math.sign(tracks.indexOf(track) - tracks.indexOf(selectedTrack.value));
+            if (!step) return;
+            const sheet = ruleSheet.value;
+            const before = sheet?.offsetHeight;
+            selectedTrack.value = track;
+            // 分享链接和刷新都停在当前赛区。
+            if (standalone) {
+                const url = new URL(location.href);
+                url.searchParams.set('track', track.art);
+                history.replaceState(history.state, '', url);
+            }
+            await Vue.nextTick();
+            slide(ruleBody.value, step);
+            const after = sheet?.offsetHeight;
+            if (!calm.matches && sheet?.animate && before && after && before !== after)
+                sheet.animate([{ height: before + 'px', overflow: 'clip' }, { height: after + 'px', overflow: 'clip' }], { duration: 240, easing: ease });
+        };
+        const stepTrack = step => {
+            const next = tracks[tracks.indexOf(selectedTrack.value) + step];
+            if (next) selectTrack(next);
+        };
+        // 手机上左右划：规则卡换赛区，海报换下一张。竖着滑照常滚动。
+        let touch = null;
+        const swipeStart = event => { touch = event.touches.length === 1 ? event.touches[0] : null; };
+        const swipeEnd = (event, move) => {
+            if (!touch) return;
+            const dx = event.changedTouches[0].clientX - touch.clientX;
+            const dy = event.changedTouches[0].clientY - touch.clientY;
+            touch = null;
+            if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.8) move(dx < 0 ? 1 : -1);
+        };
+
+        const preload = art => { const image = new Image(); image.decoding = 'async'; image.src = posterSrc({ art }); };
+        const neighbour = step => posters[(posters.findIndex(p => p.art === poster.value.art) + step + posters.length) % posters.length];
+        const showPoster = async (art, step = 0) => {
             poster.value = posters.find(p => p.art === art);
             enlarged.value = false;
             await Vue.nextTick();
             if (!posterDialog.value) return;
             if (!posterDialog.value.open) posterDialog.value.showModal();
             posterBody.value.scrollTo(0, 0);
+            if (step) slide(posterBody.value.querySelector('img'), step);
+            // 前后两张先取好，切过去不用等。
+            for (const near of [1, -1]) preload(neighbour(near).art);
         };
-        const stepPoster = step => {
-            const index = posters.findIndex(p => p.art === poster.value.art);
-            showPoster(posters[(index + step + posters.length) % posters.length].art);
-        };
+        const stepPoster = step => showPoster(neighbour(step).art, step);
+        // 等关闭动画放完再清空，画面不会先空一下。
+        const clearPoster = () => setTimeout(() => { if (!posterDialog.value?.open) poster.value = null; }, 220);
+        // 目录条标出正在看的那一段。
+        const section = Vue.ref('');
+        let spy;
+        Vue.onMounted(() => {
+            if (typeof IntersectionObserver !== 'function') return;
+            const seen = new Map();
+            spy = new IntersectionObserver(entries => {
+                for (const e of entries) seen.set(e.target.id, e.isIntersecting || e.boundingClientRect.top < 0);
+                const passed = [...document.querySelectorAll('.cup-page h2[id]')].filter(h => h.getBoundingClientRect().top < window.innerHeight * .42);
+                section.value = passed.sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top)[0]?.id || '';
+            }, { rootMargin: '0px 0px -58% 0px', threshold: [0, 1] });
+            document.querySelectorAll('.cup-page h2[id]').forEach(h => spy.observe(h));
+        });
+        Vue.onUnmounted(() => spy?.disconnect());
         const copyEmail = async () => {
             try {
                 await navigator.clipboard.writeText(email);
-                copyStatus.value = '邮箱已复制';
+                copied.value = true;
+                copyStatus.value = '';
             } catch {
+                copied.value = false;
                 copyStatus.value = '请选中上方邮箱复制';
             }
             clearTimeout(feedbackTimer);
-            feedbackTimer = setTimeout(() => { copyStatus.value = ''; }, 3600);
+            feedbackTimer = setTimeout(() => { copyStatus.value = ''; copied.value = false; }, 2600);
         };
         Vue.onUnmounted(() => clearTimeout(feedbackTimer));
         return {
             standalone, tracks, selectedTrack, awards, solo, phases, phaseState, leftText, open, status, art, email,
-            copyStatus, copyEmail, poster, posterDialog, posterBody, enlarged, showPoster, stepPoster, posterSrc
+            copyStatus, copied, copyEmail, poster, posterDialog, posterBody, enlarged, showPoster, stepPoster, clearPoster, posterSrc,
+            ruleSheet, ruleBody, selectTrack, stepTrack, swipeStart, swipeEnd, section
         };
     },
     template: `
@@ -145,10 +209,8 @@ const TyphonCup = {
             </div>
         </section>
         <nav class="cup-nav" aria-label="提丰杯目录">
-            <a href="#cup-rules-title">赛区与规则</a>
-            <a href="#entry-title">投稿方式</a>
-            <a href="#prize-title">奖池</a>
-            <a href="#schedule-title">赛程</a>
+            <a v-for="[id, name] in [['cup-rules-title', '赛区与规则'], ['entry-title', '投稿方式'], ['prize-title', '奖池'], ['schedule-title', '赛程']]"
+                :key="id" :href="'#' + id" :aria-current="section === id ? 'true' : null">{{ name }}</a>
             <p class="cup-countdown" v-if="open"><time datetime="2027-01-31T23:59+08:00">1 月 31 日截稿</time><b>{{ leftText }}</b></p>
         </nav>
         <div class="cup-layout">
@@ -157,12 +219,14 @@ const TyphonCup = {
                 <p class="cup-lede">每人限选一个赛区，提交一件活动期间新创的作品。三个赛区独立评审，各取前十。</p>
                 <div class="cup-rule-selector" role="group" aria-label="查看各赛区规则">
                     <button v-for="t in tracks" :key="t.art" type="button" class="cup-track" :data-track="t.art"
-                        :aria-pressed="selectedTrack.art === t.art" aria-controls="track-rules" @click="selectedTrack = t">
-                        <img :src="art(t.art)" width="630" height="788" alt="" loading="lazy">
+                        :aria-pressed="selectedTrack.art === t.art" aria-controls="track-rules" @click="selectTrack(t)">
+                        <img :src="art(t.art)" width="630" height="788" alt="" decoding="async">
                         <span class="cup-track-name"><strong>{{ t.name }}</strong><small>{{ t.theme }}</small></span>
                     </button>
                 </div>
-                <section id="track-rules" class="cup-rule-sheet" aria-labelledby="track-title">
+                <section id="track-rules" class="cup-rule-sheet" aria-labelledby="track-title" ref="ruleSheet"
+                    @touchstart.passive="swipeStart" @touchend.passive="swipeEnd($event, stepTrack)">
+                  <div ref="ruleBody">
                     <div class="cup-track-head">
                         <h3 id="track-title" aria-live="polite">{{ selectedTrack.name }}<small>{{ selectedTrack.theme }}</small></h3>
                         <button class="cup-track-open" type="button" :aria-label="'查看' + selectedTrack.name + '赛区海报'"
@@ -184,6 +248,7 @@ const TyphonCup = {
                             </tbody>
                         </table>
                     </details>
+                  </div>
                 </section>
                 <h3 class="cup-common-title">通用规则</h3>
                 <p class="cup-lede">三个赛区都适用。请在收到本批放行通知后再公开发布。</p>
@@ -206,7 +271,7 @@ const TyphonCup = {
                     <p class="cup-email">{{ email }}</p>
                     <button class="cup-copy" type="button" @click="copyEmail">
                         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
-                        复制投稿邮箱
+                        {{ copied ? '已复制' : '复制投稿邮箱' }}
                     </button>
                     <small role="status">{{ copyStatus }}</small>
                     <ol class="cup-steps">
@@ -257,7 +322,7 @@ const TyphonCup = {
         </footer>
         <dialog class="cup-lightbox" ref="posterDialog" aria-labelledby="cup-poster-title"
             @keydown.left.prevent="stepPoster(-1)" @keydown.right.prevent="stepPoster(1)"
-            @click.self="posterDialog.close()" @close="poster = null">
+            @click.self="posterDialog.close()" @close="clearPoster">
             <div v-if="poster">
                 <header>
                     <strong id="cup-poster-title" aria-live="polite">{{ poster.title }}</strong>
@@ -266,12 +331,12 @@ const TyphonCup = {
                     <button type="button" aria-label="下一张海报" @click="stepPoster(1)">›</button>
                     <button type="button" autofocus aria-label="关闭海报" @click="posterDialog.close()">×</button>
                 </header>
-                <div class="cup-poster-body" ref="posterBody">
+                <div class="cup-poster-body" ref="posterBody" @touchstart.passive="swipeStart" @touchend.passive="enlarged || swipeEnd($event, stepPoster)">
                     <button type="button" :aria-label="enlarged ? '缩小海报' : '放大海报'" :aria-pressed="enlarged" @click="enlarged = !enlarged">
                         <img :key="poster.art" :src="posterSrc(poster)" :alt="poster.title" width="1200" height="2040">
                     </button>
                 </div>
-                <p class="cup-poster-tip">点海报放大，左右键切换。四张：总海报和三个赛区。</p>
+                <p class="cup-poster-tip">点海报放大，左右滑动或按左右键切换。四张：总海报和三个赛区。</p>
             </div>
         </dialog>
     </main>`

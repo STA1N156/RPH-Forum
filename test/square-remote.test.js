@@ -79,9 +79,23 @@ test("同一关键词换分区，过期的搜索候选不会覆盖新作品", as
   assert.equal(app.suggestWorks[0].id, "new");
 });
 
+test("在无收益区里输入，候选作品也来自这个区", async () => {
+  const { mixin, methods, api } = setup();
+  const asked = [];
+  api.authors = async () => [];
+  api.page = async path => { asked.push(new URL(path, "https://example.invalid").searchParams.get("zone")); return { items: [card({ id: "a" }), card({ id: "b", review_status: "unreviewed" })] }; };
+  for (const [tab, ids] of [["探索", ["a"]], ["无收益区", ["b"]]]) {
+    const app = { tab, term: "海", filters: {}, adopt: rows => rows };
+    Object.defineProperty(app, "suggestionKey", { get: mixin.computed.suggestionKey });
+    await methods.loadSuggestions.call(app, "海");
+    assert.deepEqual(app.suggestWorks.map(c => c.id), ids, tab);
+  }
+  assert.deepEqual(asked, [null, "unreviewed"]);
+});
+
 test("筛选估数丢弃慢响应，空组选项不再发请求", async () => {
   const { methods, api } = setup({ token: "member" });
-  const app = { tab: "探索", modal: "高级筛选", panel: { open: true }, draftReady: true, view, p: {history: []},
+  const app = { tab: "探索", catalogTab: true, modal: "高级筛选", panel: { open: true }, draftReady: true, view, p: {history: []},
     draft: { audiences: ["female"] }, exploreSeed: 42 };
   const pending = Promise.withResolvers();
   const started = Promise.withResolvers();

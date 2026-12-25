@@ -233,6 +233,34 @@
     );
   }
 
+  // 同一份内容、同样宽度量过一次，下次打开（切回来、重新载入、返回）直接用上次的高度，
+  // 下面的正文不会先挤在一起再被推开。
+  // 一份前端能有几百 KB，只记长度和校验值，不把内容留在内存里。
+  const heights = new Map();
+  function digest(text) {
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+    return text.length + "." + (hash >>> 0);
+  }
+  const heightKey = (frame, width) => Math.round(width / 8) + "|" + (frame.mark ||= digest(String(frame.html)));
+  function rememberHeight(frame, width, height) {
+    const key = heightKey(frame, width);
+    heights.delete(key);
+    heights.set(key, height);
+    if (heights.size > 60) heights.delete(heights.keys().next().value);
+  }
+
+  // 正在看的位置上方有预览变高时，Safari 不会自己稳住正文，由这里补上差值。
+  const anchors = typeof CSS !== "undefined" && CSS.supports?.("overflow-anchor", "auto");
+  function keepPlace(frame, change) {
+    if (anchors || !change || typeof getComputedStyle !== "function") return;
+    for (let node = frame.parentElement; node; node = node.parentElement) {
+      if (!/(auto|scroll)/.test(getComputedStyle(node).overflowY) || node.scrollHeight <= node.clientHeight) continue;
+      if (frame.getBoundingClientRect().bottom <= node.getBoundingClientRect().top + 1) node.scrollTop += change;
+      return;
+    }
+  }
+
   const component = {
     name: "SquareFrame",
     descriptionBlocks,
@@ -285,6 +313,7 @@
             (crypto.randomUUID?.() || Math.random().toString(36).slice(2));
           return {
             id,
+            html: block.html,
             markdown: block.markdown,
             srcdoc: frameDocument(block, id, !!this.intro),
           };
@@ -315,20 +344,44 @@
     },
     mounted() {
       window.addEventListener("message", this.receive);
+      this.prepare();
+    },
+    updated() {
+      this.prepare();
     },
     beforeUnmount() {
       window.removeEventListener("message", this.receive);
       clearTimeout(this.clearCommand);
     },
     methods: {
+      // 刚放进页面的预览：量过的直接给高度；内容没好之前先不露出白底，超时也会显示。
+      prepare() {
+        for (const el of this.$refs.stage?.querySelectorAll?.("iframe[data-rph-frame-id]") || []) {
+          if (el.dataset.ready) continue;
+          el.dataset.ready = "wait";
+          const frame = this.frames.find((f) => f.id === el.dataset.rphFrameId);
+          const known = frame && heights.get(heightKey(frame, el.clientWidth));
+          if (known) el.style.height = known + "px";
+          setTimeout(() => this.reveal(el), 1500);
+        }
+      },
+      reveal(el) {
+        if (el.dataset.ready !== "yes") el.dataset.ready = "yes";
+      },
       receive(event) {
         const frame = sourceFrame(event, this.$refs.stage);
         if (!frame) return;
         const data = event.data;
         if (data.type === "rph_iframe_resize" && Number.isFinite(data.height)) {
           const height = Math.max(1, Math.min(50000, Math.ceil(data.height)));
-          if (height !== parseInt(frame.style.height))
+          const before = frame.offsetHeight;
+          if (height !== parseInt(frame.style.height)) {
             frame.style.height = height + "px";
+            keepPlace(frame, height - before);
+          }
+          const known = this.frames?.find((f) => f.id === frame.dataset.rphFrameId);
+          if (known && frame.clientWidth) rememberHeight(known, frame.clientWidth, height);
+          this.reveal?.(frame);
         } else if (
           data.type === "slash_command" &&
           typeof data.content === "string"
@@ -400,7 +453,7 @@
             <iframe class="executable-html-frame" :class="{'wx-frame-prose':frame.markdown}" :title="label+(frames.length>1?' '+(index+1):'')"
               sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-presentation allow-popups"
               referrerpolicy="no-referrer" credentialless allow="fullscreen; autoplay; encrypted-media; picture-in-picture"
-              :data-rph-frame-id="frame.id" :srcdoc="frame.srcdoc"></iframe>
+              :data-rph-frame-id="frame.id" :srcdoc="frame.srcdoc" @load="reveal($event.target)"></iframe>
           </div>
         </div>
         <output v-if="command" class="wx-frame-command" role="status">预览指令 · {{command}}</output>

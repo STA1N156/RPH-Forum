@@ -1,0 +1,357 @@
+/* 投稿：选分区、选写给谁看、无收益区的检查结论。 */
+.zone-picker {
+  display: grid;
+  gap: 20px;
+}
+.zone-picker fieldset {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  transition: opacity 0.2s;
+}
+.zone-picker fieldset:disabled {
+  opacity: 0.45;
+}
+.zone-picker legend {
+  margin-bottom: 10px;
+  padding: 0;
+  color: var(--c-text);
+  font-size: 15px;
+  font-weight: 650;
+}
+.zone-picker legend small {
+  margin-left: 8px;
+  color: var(--c-text-3);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.zone-pick {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.zone-audience {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.zone-picker label {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--c-border);
+  border-radius: 14px;
+  background: var(--c-surface);
+  color: var(--c-text-2);
+  font-size: 13px;
+  line-height: 1.6;
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    background 0.2s,
+    transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.zone-picker fieldset:enabled label:active {
+  transform: scale(0.985);
+}
+.zone-picker fieldset:disabled label {
+  cursor: default;
+}
+.zone-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.zone-picker label:has(input:focus-visible) {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
+.zone-picker label.is-on {
+  border-color: var(--c-accent);
+  background: var(--c-accent-soft);
+}
+@media (hover: hover) {
+  .zone-picker fieldset:enabled label:hover {
+    border-color: var(--c-accent-edge);
+  }
+  .zone-picker fieldset:enabled label.is-on:hover {
+    border-color: var(--c-accent);
+  }
+}
+.zone-picker b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--c-text);
+  font-size: 15px;
+  font-weight: 650;
+}
+.zone-picker b svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--c-accent-text);
+}
+.zone-pick b svg:last-child {
+  margin-left: auto;
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    opacity 0.18s,
+    transform 0.28s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.zone-pick .is-on b svg:last-child {
+  opacity: 1;
+  transform: none;
+}
+.zone-pick label > span {
+  color: var(--c-text);
+}
+.zone-pick ul {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.zone-pick li {
+  padding-left: 12px;
+  background: linear-gradient(currentColor, currentColor) 2px 0.78em / 4px 1px no-repeat;
+}
+.zone-audience label {
+  align-items: center;
+  gap: 1px;
+  padding: 11px 6px;
+  text-align: center;
+}
+.zone-audience b {
+  font-size: 14.5px;
+}
+.zone-audience span {
+  font-size: 12px;
+}
+.zone-picker.is-brief {
+  gap: 14px;
+}
+.zone-picker.is-brief legend {
+  margin-bottom: 6px;
+  font-size: 14px;
+}
+.zone-picker.is-brief label {
+  padding: 10px 12px;
+}
+.zone-picker.is-brief .zone-audience label {
+  padding: 8px 6px;
+}
+@media (max-width: 480px) {
+  .zone-picker:not(.is-brief) .zone-pick {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .zone-picker legend small {
+    display: block;
+    margin: 2px 0 0;
+  }
+}
+
+.free-zone-rules ul {
+  display: grid;
+  margin: 8px 0 0;
+  padding: 0 0 0 1.6em;
+  list-style: disc;
+}
+.studio .free-zone-rules li {
+  margin-bottom: 6px;
+}
+.free-zone-rules ol + h3 {
+  margin-top: 14px;
+}
+.free-zone-rules > p {
+  margin: 0 0 14px;
+  color: var(--c-text);
+}
+
+/* 提交作品那一步：上面一行写着投到哪、给谁看，点它能回去改。 */
+.upload-place {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: 10px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--c-accent-soft);
+  color: var(--c-text);
+  font-size: 14px;
+  text-align: left;
+}
+.upload-place svg {
+  width: 18px;
+  height: 18px;
+  color: var(--c-accent-text);
+}
+.upload-place span {
+  color: var(--c-text-2);
+}
+.upload-place small {
+  margin-left: auto;
+  color: var(--c-accent-text);
+  font-size: 13px;
+}
+details.submission-quota {
+  padding: 0;
+}
+details.submission-quota > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 14px;
+  cursor: pointer;
+  list-style: none;
+}
+details.submission-quota > summary::-webkit-details-marker {
+  display: none;
+}
+details.submission-quota > summary :is(b, small) {
+  margin: 0 0 0 auto;
+}
+details.submission-quota > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin: -3px 3px 0 2px;
+  border: solid var(--c-text-3);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  transition: transform 0.2s;
+}
+details.submission-quota[open] > summary::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+details.submission-quota > :not(summary) {
+  margin-inline: 14px;
+}
+details.submission-quota > :last-child:not(summary) {
+  margin-bottom: 12px;
+}
+@media (hover: none) {
+  .drop-hint {
+    display: none;
+  }
+}
+.studio .upload-drop {
+  transition:
+    border-color 0.2s,
+    transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.studio .upload-drop.is-over {
+  transform: scale(0.985);
+  border-style: solid !important;
+  border-color: var(--c-accent) !important;
+}
+
+.free-zone-verdict {
+  --verdict: #3a9d6b;
+  margin-bottom: 12px;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--verdict) 42%, transparent);
+  border-radius: 12px;
+  color: var(--c-text-2);
+  font-size: 13.5px;
+  line-height: 1.65;
+  transition: border-color 0.25s;
+}
+.free-zone-verdict.is-waiting {
+  --verdict: #c98a1c;
+}
+.free-zone-verdict p {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--c-text);
+}
+.free-zone-verdict svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 3px;
+  color: var(--verdict);
+}
+.free-zone-verdict ul {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0 0;
+  padding: 0 0 0 25px;
+  list-style: none;
+}
+.free-zone-verdict li {
+  overflow-wrap: anywhere;
+}
+.free-zone-verdict li b {
+  margin-right: 8px;
+  color: var(--c-text);
+  font-weight: 600;
+}
+.free-zone-verdict small {
+  display: block;
+  margin-top: 6px;
+  padding-left: 25px;
+  font-size: 12.5px;
+}
+
+.author-upload-dialog .scan-report {
+  margin: 0 0 14px;
+}
+
+/* 检查结果出来时轻轻浮上来，不是一下子跳出来。 */
+@keyframes scan-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes scan-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.free-zone-verdict > *,
+.author-upload-dialog .scan-report,
+.scan-brief > *,
+.scan-report[open] > .scan-body,
+.scan-report details[open] > div,
+details.submission-quota[open] > :not(summary) {
+  animation: scan-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.free-zone-verdict > :nth-child(2) {
+  animation-delay: 0.05s;
+}
+.free-zone-verdict > :nth-child(3) {
+  animation-delay: 0.1s;
+}
+.scan-busy svg:first-child {
+  animation: scan-spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .zone-picker *,
+  .free-zone-verdict *,
+  .scan-brief *,
+  .scan-report *,
+  .author-upload-dialog .scan-report,
+  details.submission-quota > *,
+  .studio .upload-drop,
+  .st-steps li {
+    animation: none !important;
+    transition: none !important;
+  }
+}

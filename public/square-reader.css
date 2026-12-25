@@ -12,7 +12,6 @@ dialog.rd-window {
 }
 .rd-window::backdrop {
   background: #040511c4;
-  backdrop-filter: blur(9px);
 }
 .rd,
 .rd-layout {
@@ -183,7 +182,6 @@ dialog.rd-window {
   display: flex;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(13px);
   border-radius: 22px;
   background: #0a0b197d;
   font-size: 13px;
@@ -810,13 +808,8 @@ dialog.rd-window {
 .rd-intro {
   padding-top: 18px;
 }
-/* 长篇前端简介可以在原处滚动，滑到边缘后由预览桥继续滚动整页。 */
-.rd-intro .wx-frame:not(.wx-frame-wide) > .wx-frame-body {
-  max-height: min(64 * var(--wx-vh), 680px);
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
-}
+/* 简介按作者写的完整高度显示，和开场白、模板一样，不在页面里再套一层滚动。
+   想跳过长简介，用上面的目录。 */
 .rd-summary.clamped {
   max-height: calc(1.92em * 4);
   overflow: hidden;
@@ -891,7 +884,6 @@ dialog.rd-window {
   .rd-full, .rd-strip .rd-icon {
     color: white;
     background: #090b1d85;
-    backdrop-filter: blur(10px);
   }
   .rd-visual { width: var(--rail); bottom: 0; }
   .rd-art :is(.rd-poster,.rd-print) { object-fit: cover; object-position: 50% 24%; }
@@ -1135,6 +1127,20 @@ dialog.rd-window {
   line-height: 1.6;
   background: color-mix(in srgb, #d9a23a 14%, transparent);
   color: var(--fg);
+}
+.rd-free {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 16px var(--space) 0;
+  color: var(--dim);
+  font-size: 0.88em;
+  line-height: 1.6;
+}
+.rd-free svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 .rd-revision.rejected {
   background: color-mix(in srgb, #d9655d 14%, transparent);

@@ -518,6 +518,8 @@ function initDatabase() {
     try { db.exec('ALTER TABLE users ADD COLUMN username_changed_at TEXT'); } catch (e) { /* column exists */ }
     try { db.exec("ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''"); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE users ADD COLUMN follower_email_milestone INTEGER DEFAULT 0'); } catch (e) { /* column exists */ }
+    // 作者自己挑的主页封面：角色卡编号的 JSON 数组，按摆放顺序。空着就按热度自动摆。
+    try { db.exec("ALTER TABLE users ADD COLUMN cover_cards TEXT NOT NULL DEFAULT ''"); } catch (e) { /* column exists */ }
     // In-site notifications, one row per recipient; a user has read everything up to notifications_read_id.
     db.exec(`
         CREATE TABLE IF NOT EXISTS user_notifications (
@@ -934,6 +936,62 @@ function initDatabase() {
             WHERE NOT EXISTS (SELECT 1 FROM card_visibility v WHERE v.card_id = c.id);
     `);
 
+    // 无收益区：作者只想分享、不要收益的卡。投稿时选定，待审、退回期间也靠这张表和收益区分开排队。
+    // 没查出脚本、外部资源和敏感词的直接上架，查出来的进快审。上架后 character_cards.review_status
+    // 记为 'unreviewed'，沿用原来「公开但不计收益」的那套规则。
+    // card_scans 存脚本检查的结果，version 写明查的是哪一稿，内容变了就要重查。
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS free_zone_cards (
+            card_id TEXT PRIMARY KEY REFERENCES character_cards(id) ON DELETE CASCADE,
+            joined_at TEXT NOT NULL
+        ) WITHOUT ROWID;
+        -- 被审核员退回或下架过的卡，以后每次改动都要人看，不能自动上架。
+        CREATE TABLE IF NOT EXISTS hand_reviewed_cards (
+            card_id TEXT PRIMARY KEY REFERENCES character_cards(id) ON DELETE CASCADE
+        ) WITHOUT ROWID;
+        -- 在无收益区被退回或下架过的作者，这段时间里投无收益区都先过快审。删了重投也一样。
+        CREATE TABLE IF NOT EXISTS free_zone_watch (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            until_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS card_scans (
+            card_id TEXT PRIMARY KEY REFERENCES character_cards(id) ON DELETE CASCADE,
+            version TEXT NOT NULL,
+            rules INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            alerts INTEGER NOT NULL,
+            result TEXT NOT NULL
+        );
+    `);
+
+    // 书单：一人一周一个，由 UNIQUE 保证，连点两下也只会成功一次。
+    // 自己删掉的（deleted）仍占这一周的名额；被审核下架的（removed）留给本人看原因。
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS card_lists (
+            id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            week_start INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'public' CHECK (status IN ('public', 'deleted', 'removed')),
+            category TEXT NOT NULL,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            intro TEXT NOT NULL,
+            removed_reason TEXT NOT NULL DEFAULT '',
+            UNIQUE (user_id, week_start)
+        );
+        CREATE INDEX IF NOT EXISTS idx_card_lists_open ON card_lists(status, created_at DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_card_lists_category ON card_lists(status, category, created_at DESC, id DESC);
+        CREATE TABLE IF NOT EXISTS card_list_items (
+            list_id TEXT NOT NULL REFERENCES card_lists(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            card_id TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            PRIMARY KEY (list_id, position),
+            UNIQUE (list_id, card_id)
+        ) WITHOUT ROWID;
+    `);
+
     // 已公开作品的待审新版：作者改已公开的作品时，改动先存在这里，广场上照常显示旧版；
     // 审核通过后写回 character_cards 并删掉这一行，退回则留着（status = 'rejected'）给作者看原因。
     db.exec(`
@@ -1153,6 +1211,10 @@ function initDatabase() {
             console.warn(`[Security] Unreviewed zone follow-up: ${held.length} holds released, ${slots} publication slots added.`);
         })();
     }
+
+    // 公开着的无收益卡都要在归区表里，改稿时才会排进快审。
+    db.exec(`INSERT OR IGNORE INTO free_zone_cards (card_id, joined_at)
+        SELECT id, COALESCE(created_at, '') FROM character_card_catalog WHERE review_status = 'unreviewed'`);
 
     // The column and grandfathered accounts commit together. Later restarts never
     // infer a player's role from activity that occurred after this migration.

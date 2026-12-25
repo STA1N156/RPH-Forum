@@ -24,6 +24,15 @@ if (!isMainThread && workerData?.sqliteReadWorker) {
             ? 1 : 0;
     });
     database.function('card_guess_genre', {deterministic:true}, require('./discovery-classifier').guessGenre);
+    // 检查一张卡有几兆文字，放在这里算，不占着处理请求的主线程。
+    // tags 只有投无收益区时才传，这时顺带查敏感词。
+    const CardScan = require('./public/card-scan'), CardWords = require('./card-words');
+    const parse = text => { try { return JSON.parse(text || '{}'); } catch { return {}; } };
+    database.function('scan_card', { deterministic: true }, (data, extra, tags) => {
+        const card = parse(data), more = parse(extra), result = CardScan.scan(card, more);
+        if (tags != null) result.words = CardWords.check(CardScan.texts(card, more), { r18: /(?:^| )r18(?: |$)/i.test(tags) });
+        return JSON.stringify(result);
+    });
     const rank = database.transaction(require('./recommendations').createRanker(database));
     const statements = new Map();
 
