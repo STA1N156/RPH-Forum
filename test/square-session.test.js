@@ -675,6 +675,13 @@ test("模板回复通知直达工作台评论，角色卡回复继续在广场�
   assert.equal(params.get("section"), "comments");
   app.openCardById = (id, comments) => [id, comments];
   assert.deepEqual(await app.openMessage({ type: "reply", card_id: "a" }), ["a", true]);
+  // 书单的评论和回复都打开那份书单，并翻到评论。
+  app.openList = (at) => at;
+  for (const type of ["list_comment", "reply"]) {
+    assert.equal(app.messageGo({ type, list_id: "rain", actor: { id: 3 } }), "查看评论");
+    assert.equal(await app.openMessage({ type, list_id: "rain", actor: { id: 3 } }), "rain/talk");
+  }
+  assert.equal(app.messageAction({ type: "list_comment" }), "评论了你的书单");
 });
 
 test("普通审核员没有管理权限，管理登录与广场账号可独立切换", async () => {

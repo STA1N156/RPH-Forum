@@ -1850,7 +1850,7 @@
                     comment_heat_count: '评论热度', content: '内容', email: '邮箱', users: '下线用户', admins: '下线管理员',
                     require_password_change: '要求改密码', operation: '方式', newapi_user_id: 'STA1N API 用户',
                     changed: '改了', review_reset: '重新送审', refreshed_latest_rank: '刷新排序',
-                    email_bound: '已绑邮箱'
+                    email_bound: '已绑邮箱', category: '类别', cards: '卡数'
                 };
                 function summarizeLog(log) {
                     const d = log?.details_json || {};
@@ -1864,7 +1864,7 @@
                     const skip = new Set(['reviewer_type', 'reviewer_id', 'reviewer_username', 'quota_before', 'quota_after', 'previous_state']);
                     return Object.entries(d)
                         .filter(([key, value]) => value !== undefined && value !== null && value !== '' && !skip.has(key))
-                        .map(([key, value]) => `${LOG_DETAIL_NAMES[key] || key}：${typeof value === 'boolean' ? (value ? '是' : '否')
+                        .map(([key, value]) => `${key === 'title' && /^card_list/.test(log.target_type) ? '书单' : LOG_DETAIL_NAMES[key] || key}：${typeof value === 'boolean' ? (value ? '是' : '否')
                             : Array.isArray(value) ? value.join('、') : typeof value === 'object' ? JSON.stringify(value) : value}`)
                         .join('；');
                 }
@@ -1988,6 +1988,9 @@
                         delete_own_card_list: '删除自己的书单',
                         moderator_remove_card_list: '审核员下架书单',
                         admin_remove_card_list: '管理员下架书单',
+                        delete_own_list_comment: '删除自己的书单评论',
+                        moderator_delete_list_comment: '审核员删除书单评论',
+                        admin_delete_list_comment: '管理员删除书单评论',
                         card_hold: '下架',
                         card_restore: '恢复上架',
                         card_hide: '作者隐藏作品',
@@ -2020,6 +2023,8 @@
                         ui_template: 'UI模板',
                         user: '用户',
                         comment: '评论',
+                        card_list: '书单',
+                        card_list_comment: '书单评论',
                         ip: 'IP',
                         settings: '设置'
                     };

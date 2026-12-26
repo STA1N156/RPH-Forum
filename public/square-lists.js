@@ -1,9 +1,11 @@
 // 书单：大家按主题挑好的卡，每张都写清楚为什么推荐。列表、详情、写书单都在这一个栏目里。
-// at 是现在看到哪一层：空是列表，new 是写书单，编号是详情，编号/edit 是修改。
+// at 是现在看到哪一层：空是列表，new 是写书单，编号是详情，编号/edit 是修改，编号/talk 是打开后翻到评论。
 // 它由外层写进地址和历史，所以刷新、分享、返回都能回到原处。规则在 card-list-rules.js。
 const SquareLists = (() => {
   const draftKey = "wanxiang-list-draft-v1";
   const blank = () => ({ title: "", category: "", intro: "", items: [] });
+  // 每份书单的评论翻开了多少楼。去别人主页转一圈回来，一次读回这么多，才回得到刚才那条。
+  const floors = new Map();
   const day = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", year: "numeric", month: "numeric", day: "numeric" });
   const send = (path, body, method, admin) => (admin ? SquareAPI.adminApi(path, body, method) : SquareAPI.api(path, body, method));
 
@@ -19,11 +21,11 @@ const SquareLists = (() => {
       saved: { type: Array, default: () => [] },
       seen: { type: Array, default: () => [] },
     },
-    emits: ["open", "read", "login", "author", "notify"],
+    emits: ["open", "read", "login", "author", "notify", "landed"],
     data: () => ({
       rules: CardListRules,
       category: "", mine: false, rows: null, next: null, me: null, busy: false, failed: false,
-      detail: null, lost: "",
+      detail: null, lost: "", talks: 0, round: 0,
       draft: blank(), tried: false, sending: false, error: "",
       source: "search", term: "", found: null, finding: false,
       ending: null,
@@ -31,7 +33,7 @@ const SquareLists = (() => {
     computed: {
       page() {
         const [id, action] = this.at.split("/");
-        return id === "new" ? { name: "write" } : action === "edit" ? { name: "write", id } : id ? { name: "read", id } : { name: "index" };
+        return id === "new" ? { name: "write" } : action === "edit" ? { name: "write", id } : id ? { name: "read", id, talk: action === "talk" } : { name: "index" };
       },
       // 现在能选的卡和它的作者。下架的、待审的不在里面。
       authorOf() {
@@ -64,13 +66,26 @@ const SquareLists = (() => {
       openCards() {
         return (this.detail?.items || []).map((i) => this.cards.get(i.card_id)).filter(Boolean);
       },
+      // 评论区认的是“作品”，把书单包成它要的样子。
+      subject() {
+        return { id: this.detail.id, uploader_user_id: this.detail.user.id };
+      },
+      opened: () => floors,
       nextDay() {
         return this.me?.next_at ? day.format(new Date(this.me.next_at)).slice(5) : "";
       },
     },
     watch: {
-      at: { immediate: true, handler() { this.arrive(); } },
-      "user.id"() { this.rows = null; this.detail = null; this.arrive(); },
+      // 翻到评论以后地址里的 /talk 会收掉，还是同一页，不用重来。
+      at: { immediate: true, handler(now, was) { if (was !== now + "/talk") this.arrive(); } },
+      "user.id"() {
+        this.rows = null;
+        this.shown?.clear();
+        // 正看着书单时登录、退出：原地重读，不把页面撤掉再来，人还停在刚才的评论那里。
+        if (this.page.name !== "read" || !this.detail) return this.arrive();
+        this.$refs.discuss?.load(true);
+        this.show(this.page.id, true);
+      },
       category() { this.load(); },
       mine() { this.load(); },
       source() { this.gather(); },
@@ -93,8 +108,10 @@ const SquareLists = (() => {
       arrive() {
         this.error = "";
         this.tried = false;
-        if (this.page.name === "index") return this.rows || this.load();
-        if (this.page.name === "read") return this.show(this.page.id);
+        // settled 给外层用：从别的页面返回时，等内容摆好了再回到原来的位置。
+        this.settled = null;
+        if (this.page.name === "index") return this.rows || (this.settled = this.load());
+        if (this.page.name === "read") return (this.settled = this.show(this.page.id));
         this.draft = blank();
         if (this.page.id) return this.edit(this.page.id);
         try {
@@ -128,19 +145,44 @@ const SquareLists = (() => {
           if (request === this.request) this.busy = false;
         }
       },
-      async show(id) {
+      async show(id, again = false) {
         this.lost = "";
         this.shown ||= new Map();
-        this.detail = this.shown.get(id) || null;
+        // 评论也读到了页面才够长。评论一直读不到就不等了。
+        const heard = again || new Promise((done) => { this.heard = done; setTimeout(done, 1500); });
+        if (!again) {
+          this.round++;
+          this.talks = 0;
+          this.detail = this.shown.get(id) || null;
+        }
         try {
           const list = await SquareAPI.api("/api/card-lists/" + encodeURIComponent(id));
           if (this.page.id !== id) return;
           this.shown.set(id, list);
           await this.ensure(list.items.map((i) => i.card_id));
           if (this.page.id === id) this.detail = list;
+          if (list.status === "public") await heard;
         } catch (e) {
-          if (this.page.id === id && !this.detail) this.lost = e.message;
+          if (this.page.id !== id) return;
+          if (again && e.status === 404) this.detail = null;
+          if (!this.detail) this.lost = e.message;
         }
+      },
+      // 评论读到了：记下条数，列表里的数字一起改。从消息点进来的，翻到评论这里。
+      async counted(n) {
+        const { id, talk } = this.page;
+        this.talks = n;
+        floors.set(id, this.$refs.discuss?.next);
+        const row = this.rows?.find((l) => l.id === id);
+        if (row) row.comments = n;
+        await this.$nextTick();
+        this.heard();
+        if (!talk || this.page.id !== id) return;
+        this.toTalk();
+        this.$emit("landed", id);
+      },
+      toTalk() {
+        this.$refs.talk?.scrollIntoView({ block: "start", behavior: window.SquareMotion?.calm?.matches ? "auto" : "smooth" });
       },
       async edit(id) {
         try {
@@ -291,7 +333,7 @@ const SquareLists = (() => {
                 <h2><button @click="$emit('open',l.id)">{{l.title}}</button></h2>
                 <p v-if="l.status==='removed'" class="wl-removed">已被审核下架：{{l.removed_reason}}</p>
                 <p v-else>{{l.intro}}</p>
-                <div class="wl-foot"><square-avatar :uid="l.user.id" :at="l.user.avatar_updated_at" :name="l.user.username"></square-avatar><b>{{l.user.username}}</b><span>{{l.count}} 张卡</span><time :datetime="l.created_at">{{date(l.created_at)}}</time></div>
+                <div class="wl-foot"><square-avatar :uid="l.user.id" :at="l.user.avatar_updated_at" :name="l.user.username"></square-avatar><b>{{l.user.username}}</b><span>{{l.count}} 张卡</span><span v-if="l.comments&&l.status==='public'" class="wl-said" role="img" :aria-label="l.comments+' 条评论'"><ico n="MessageCircle"></ico>{{l.comments}}</span><time :datetime="l.created_at">{{date(l.created_at)}}</time></div>
               </div>
             </article>
           </div>
@@ -312,6 +354,7 @@ const SquareLists = (() => {
               <p class="wl-intro">{{detail.intro}}</p>
               <div class="wl-by"><button @click="$emit('author',detail.user)"><square-avatar :uid="detail.user.id" :at="detail.user.avatar_updated_at" :name="detail.user.username" eager></square-avatar><b>{{detail.user.username}}</b></button><span>{{detail.count}} 张卡</span><time :datetime="detail.created_at">{{date(detail.created_at)}}</time><span v-if="detail.updated_at!==detail.created_at">{{date(detail.updated_at)}} 改过</span></div>
               <div class="wl-acts">
+                <button v-if="detail.status==='public'" @click="toTalk"><ico n="MessageCircle"></ico>评论{{talks?' '+talks:''}}</button>
                 <button @click="share"><ico n="Link"></ico>复制链接</button>
                 <button v-if="detail.mine&&detail.status==='public'" @click="$emit('open',detail.id+'/edit')"><ico n="Pencil"></ico>修改</button>
                 <button v-if="(detail.mine||moderator)&&detail.status==='public'" @click="ending={reason:'',busy:false,error:''}"><ico :n="detail.mine?'Trash2':'CirclePause'"></ico>{{detail.mine?'删除':'下架'}}</button>
@@ -341,6 +384,10 @@ const SquareLists = (() => {
           </ol>
           <p v-if="detail.locked" class="wl-tail">还有 {{detail.locked}} 张登录后才能看。<button @click="$emit('login')">登录</button></p>
           <p v-if="detail.closed" class="wl-tail">有 {{detail.closed}} 张卡已经下架。</p>
+          <div v-if="detail.status==='public'" ref="talk" class="wl-talk">
+            <h2>评论<small v-if="talks">{{talks}}</small></h2>
+            <square-discussion ref="discuss" :key="round" kind="list" :first="opened.get(detail.id)" :card="subject" :user="user" :admin="!!admin" :moderator="moderator" @total="counted" @studio="$emit('login')" @notify="t=>$emit('notify',t)" @author="a=>$emit('author',{id:a.uploader_user_id,username:a.user})"></square-discussion>
+          </div>
         </template>
       </template>
 

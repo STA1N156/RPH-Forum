@@ -167,6 +167,24 @@ test("评论跳转等待加载时换卡，旧跳转不会滚动新作品", async
   assert.equal(calls, 1);
 });
 
+test("工作台里点书单的消息，去广场打开那份书单并翻到评论", async () => {
+  const went = [];
+  const ctx = {
+    StudioShell: { followMessage() {} }, showNotifications: { value: true }, location: { assign: (to) => went.push(to) },
+    openAuthor: () => went.push("主页"), openCardFromLink: () => went.push("作品"), openTemplateDetail: () => went.push("模板"),
+    selectedCard: { value: null }, selectedTemplate: { value: null },
+  };
+  const code = source.slice(source.indexOf("const NOTIFICATION_ACTIONS ="), source.indexOf("watch([canBrowseR18, () => currentUser.value?.id]"));
+  const { open, go, says } = vm.runInNewContext(code + "({ open: openNotification, go: notificationDestination, says: notificationAction })", ctx);
+  for (const type of ["list_comment", "reply"]) {
+    assert.equal(go({ type, list_id: "rain", actor: { id: 3 } }), "查看评论");
+    await open({ type, list_id: "rain", actor: { id: 3 } });
+  }
+  assert.deepEqual(went, ["/?v=5#lists/rain/talk", "/?v=5#lists/rain/talk"]);
+  assert.equal(ctx.showNotifications.value, false);
+  assert.equal(says({ type: "list_comment" }), "评论了你的书单");
+});
+
 test("工作台从列表进详情、直达和修改后都显示当前版本的标签与附言，不污染列表", () => {
   const CardListCopy = require("../public/card-list-copy");
   const { prepareCard, WorkTags } = vm.runInNewContext([

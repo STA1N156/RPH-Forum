@@ -205,7 +205,7 @@ const SquareAPI = (() => {
       location.assign("/studio.html?" + new URLSearchParams({ back }));
     }
     if (!res.ok || data === null)
-      throw Error(data?.error || "请求未完成，请稍后重试");
+      throw Object.assign(Error(data?.error || "请求未完成，请稍后重试"), { status: res.status });
     return data;
   }
   // 管理员与广场账号可同时登录。管理操作只使用服务端核验的管理会话。
@@ -1064,8 +1064,11 @@ const hubMixin = {
   },
 };
 
+// 评论区，作品详情和书单共用。书单传 kind="list"：读写书单的接口，不奖励下载次数，也没有精选。
+// moderator 只有书单会传：审核员能下架书单，底下的评论也能删。作品评论仍然只有管理员能删别人的。
+// first 是第一次读多少楼，不传就是 8。
 const SquareDiscussion = {
-  props: ["card", "user", "admin"],
+  props: ["card", "user", "admin", "kind", "moderator", "first"],
   emits: ["studio", "notify", "total", "metrics", "credits", "author"],
   components: {
     DiscussionForm: {
@@ -1091,8 +1094,11 @@ const SquareDiscussion = {
     busy: false,
     writing: false,
     reply: null,
+    // 写评论和写回复是两个框，各写各的。wrong 是出错的那条回复，空着就是最上面那个框或读取出错。
     text: "",
+    answer: "",
     error: "",
+    wrong: null,
     deleting: null,
     remote: false,
     request: null,
@@ -1104,7 +1110,17 @@ const SquareDiscussion = {
   beforeUnmount() {
     this.request?.abort();
   },
+  watch: {
+    text() { this.error = ""; },
+    answer() { this.error = ""; },
+  },
   computed: {
+    // all 是整个评论区的地址，one 后面接一条评论的编号。
+    urls() {
+      return this.kind === "list"
+        ? { all: "/api/card-lists/" + this.card.id + "/comments", one: "/api/card-list-comments/" }
+        : { all: "/api/cards/" + this.card.id + "/comments", one: "/api/comments/" };
+    },
     byId() {
       return new Map(this.list.map((c) => [c.id, c]));
     },
@@ -1149,31 +1165,31 @@ const SquareDiscussion = {
     },
     // 评论的删除权归发言本人和管理员。作品作者的精选权、审核员的审卡权都不包含删评。
     canDelete(c) {
-      return !this.remote && !!c?.id && (this.admin === true || (!!this.user?.id && this.user.id === c.user_id));
+      return !this.remote && !!c?.id && (this.admin === true || this.moderator === true || (!!this.user?.id && this.user.id === c.user_id));
     },
     toggleReplies({ root, replies }) {
       if (!this.expanded.delete(root.id)) this.expanded.add(root.id);
-      else if (this.reply && replies.slice(2).includes(this.reply)) this.reply = null;
+      else if (replies.slice(2).some((c) => c.id === this.reply?.id)) this.reply = null;
     },
     async load(reset = false) {
       if (this.busy && !reset) return;
       const version = ++this.version;
       this.request?.abort();
       this.request = Vue.markRaw(new AbortController());
+      // 发完、删完重读时，已经翻开多少就一次读回多少，旧的先留着，读到了再换。页面不会忽短忽长。
+      const limit = Math.min(50, Math.max(8, reset ? this.next : this.next ? 0 : this.first || 0));
       if (reset) {
-        this.list = [];
-        this.expanded.clear();
         this.next = 0;
         this.more = true;
-        this.reply = null;
         this.deleting = null;
       }
       this.busy = true;
       this.error = "";
+      this.wrong = null;
       try {
         const url = this.remote
           ? "/lab/public/" + this.card.id + "/comments?offset="
-          : "/api/cards/" + this.card.id + "/comments?limit=8&offset=";
+          : this.urls.all + "?limit=" + limit + "&offset=";
         const data = await SquareAPI.api(
           url + this.next,
           undefined,
@@ -1181,7 +1197,9 @@ const SquareDiscussion = {
           this.request.signal,
         );
         if (version !== this.version) return;
-        this.list.push(...data.comments);
+        // 从头读的整份换掉，接着读的续在后面。读一半失败再点重试，也不会留下已经删掉的。
+        this.list = this.next ? [...this.list, ...data.comments] : data.comments;
+        if (!this.byId.has(this.reply?.id)) this.reply = null;
         this.more = data.has_more;
         this.next = data.next_offset;
         if (!this.remote) this.$emit("total", (this.total = data.total));
@@ -1202,16 +1220,18 @@ const SquareDiscussion = {
       this.deleting = null;
       this.writing = true;
       this.error = "";
+      this.wrong = type === "post" && c ? c.id : null;
       try {
         if (type === "post") {
-          const content = this.text.trim();
+          const content = (c ? this.answer : this.text).trim();
           if (content.length < 5) throw Error("评论至少需要 5 个字");
-          const data = await SquareAPI.api("/api/cards/" + this.card.id + "/comments", {
+          const data = await SquareAPI.api(this.urls.all, {
             content,
-            reply_to_id: this.reply?.id || null,
+            reply_to_id: c?.id || null,
           });
-          this.text = "";
-          this.reply = null;
+          if (c) this.answer = "";
+          else this.text = "";
+          if (c) this.reply = null;
           if (data.card_metrics) this.$emit("metrics", data.card_metrics);
           if (Number.isInteger(data?.new_credits)) this.$emit("credits", data.new_credits);
           // 和原广场一样告诉读者这条评论有没有换到下载次数。
@@ -1219,7 +1239,7 @@ const SquareDiscussion = {
             "notify",
             data?.credits_earned
               ? "评论发布成功！获得 2 次下载机会"
-              : this.card.review_status === "unreviewed"
+              : this.kind === "list" || this.card.review_status === "unreviewed"
                 ? "评论发布成功"
                 : "评论发布成功！今日评论获取下载机会已达上限",
           );
@@ -1240,17 +1260,16 @@ const SquareDiscussion = {
           this.$emit("notify", result.featured ? "评论已精选置顶" : "已取消精选");
           await this.load(true);
         } else if (type === "like") {
-          const result = await SquareAPI.api(
-            "/api/comments/" + c.id + "/like",
-            {},
-          );
+          const result = await SquareAPI.api(this.urls.one + c.id + "/like", {});
           c.user_liked = result.liked;
           c.likes_count = result.likes_count;
         } else if (type === "delete") {
           const remove = this.admin ? SquareAPI.adminApi : SquareAPI.api;
-          const data = await remove("/api/comments/" + encodeURIComponent(c.id), undefined, "DELETE");
+          const data = await remove(this.urls.one + encodeURIComponent(c.id), undefined, "DELETE");
           if (data.card_metrics) this.$emit("metrics", data.card_metrics);
           this.$emit("notify", "评论已删除");
+          // 没人回复过的马上拿走。有回复的等读回来再一起换，免得底下的回复先跳出来再消失。
+          if (!this.list.some((x) => x.reply_to_id === c.id)) this.list = this.list.filter((x) => x.id !== c.id);
           await this.load(true);
         }
       } catch (e) {
@@ -1265,12 +1284,12 @@ const SquareDiscussion = {
     },
   },
   template: `<section class="wx-discuss">
-    <div v-if="card.sample" class="wx-scope"><button v-for="(name,i) in ['本地讨论','原站评论']" :disabled="writing" :aria-pressed="remote===!!i" @click="remote=!!i;load(true)">{{name}}</button></div>
-    <p v-if="!remote" class="wx-earn">{{card.review_status==='unreviewed'?'无收益区的评论不奖励下载次数':'每条评论（5 字以上）可获得 2 次下载机会，每天最多 3 次'}}</p>
-    <discussion-form v-if="!remote&&user&&!reply" v-model="text" :writing="writing" @post="action('post')"/>
+    <div v-if="card.sample" class="wx-scope"><button v-for="(name,i) in ['本地讨论','原站评论']" :disabled="writing" :aria-pressed="remote===!!i" @click="remote=!!i;list=[];next=0;reply=null;expanded.clear();load(true)">{{name}}</button></div>
+    <p v-if="!remote" class="wx-earn">{{kind==='list'?'书单下的评论不奖励下载次数':card.review_status==='unreviewed'?'无收益区的评论不奖励下载次数':'每条评论（5 字以上）可获得 2 次下载机会，每天最多 3 次'}}</p>
+    <discussion-form v-if="!remote&&user" v-model="text" :writing="writing" @post="action('post')"/>
     <button v-else-if="!remote&&!user" class="wx-log" @click="$emit('studio','login')">登录后参与讨论<ico n="ArrowRight"/></button>
-    <p v-if="error&&!reply" role="alert">{{error}}</p>
-    <div class="wx-thread" v-for="thread in threads" :key="thread.root.id">
+    <p v-if="error&&!wrong" role="alert">{{error}}</p>
+    <transition-group tag="div" class="wx-threads" name="wx-say"><div class="wx-thread" v-for="thread in threads" :key="thread.root.id">
       <div v-for="c in [thread.root].concat(expanded.has(thread.root.id)?thread.replies:thread.replies.slice(0,2))"
            :key="c.id" class="rd-comment" :class="{sub:c.id!==thread.root.id}">
         <i aria-hidden="true">{{Array.from(name(c))[0]}}</i>
@@ -1278,7 +1297,7 @@ const SquareDiscussion = {
           <div class="wx-comment-by">
             <button v-if="c.user_id&&!remote" @click="$emit('author',{uploader_user_id:c.user_id,user:name(c)})">{{name(c)}}</button>
             <b v-else>{{name(c)}}</b>
-            <small v-if="owner(c,c.user_id)">作者</small>
+            <small v-if="owner(c,c.user_id)">{{kind==='list'?'书单作者':'作者'}}</small>
             <small v-if="c.featured_at">作者精选</small>
             <span v-if="c.reply_to_id&&recipient(c)">回复 {{recipient(c)}}</span>
             <time>{{date(c.created_at)}}</time>
@@ -1286,8 +1305,8 @@ const SquareDiscussion = {
           <p>{{c.content}}</p>
           <div class="wx-comment-controls" v-if="!remote">
             <button :aria-pressed="!!c.user_liked" :aria-label="'点赞，'+(c.likes_count||0)+' 人'" @click="action('like',c)"><ico n="Heart"/>{{c.likes_count||0}}</button>
-            <button :disabled="writing" @click="user?(reply=c,error='',deleting=null):$emit('studio','login')">回复</button>
-            <button v-if="owner(c,user?.id)" :disabled="writing" @click="action('feature',c)">{{c.featured_at?'取消精选':'精选'}}</button>
+            <button :disabled="writing" @click="user?(reply=c,deleting=null):$emit('studio','login')">回复</button>
+            <button v-if="kind!=='list'&&owner(c,user?.id)" :disabled="writing" @click="action('feature',c)">{{c.featured_at?'取消精选':'精选'}}</button>
             <template v-if="canDelete(c)">
               <button v-if="deleting!==c.id" :disabled="writing" @click="deleting=c.id">删除</button>
               <template v-else>
@@ -1297,15 +1316,15 @@ const SquareDiscussion = {
             </template>
           </div>
           <template v-if="!remote&&user&&reply?.id===c.id">
-            <discussion-form v-model="text" :writing="writing" :reply-name="name(c)" @post="action('post')" @cancel="reply=null;error=''"/>
-            <p v-if="error" role="alert">{{error}}</p>
+            <discussion-form v-model="answer" :writing="writing" :reply-name="name(c)" @post="action('post',c)" @cancel="reply=null"/>
+            <p v-if="error&&wrong===c.id" role="alert">{{error}}</p>
           </template>
         </div>
       </div>
       <button class="wx-thread-toggle" v-if="thread.replies.length>2" :aria-expanded="expanded.has(thread.root.id)" @click="toggleReplies(thread)">
         {{expanded.has(thread.root.id)?'收起回复':'展开更多 '+(thread.replies.length-2)+' 条回复'}}
       </button>
-    </div>
+    </div></transition-group>
     <p class="rd-status" v-if="busy">正在读取评论…</p>
     <button v-else-if="more" class="rd-load" @click="load()">{{error?'重试':'加载更多评论'}}</button>
     <p v-else-if="!list.length" class="rd-status">暂无评论</p>

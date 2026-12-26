@@ -991,6 +991,29 @@ function initDatabase() {
             UNIQUE (list_id, card_id)
         ) WITHOUT ROWID;
     `);
+    // 书单的评论。列名和作品评论一样，读评论的代码是同一份；不奖励下载次数，也不算进热度和收益。
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS card_list_comments (
+            id TEXT PRIMARY KEY,
+            list_id TEXT NOT NULL REFERENCES card_lists(id) ON DELETE CASCADE,
+            user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            nickname TEXT NOT NULL,
+            content TEXT NOT NULL,
+            likes_count INTEGER NOT NULL DEFAULT 0,
+            reply_to_id TEXT,
+            reply_to_name TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_card_list_comments_list ON card_list_comments(list_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_card_list_comments_user ON card_list_comments(user_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_card_list_comments_reply ON card_list_comments(reply_to_id);
+        CREATE TABLE IF NOT EXISTS card_list_comment_likes (
+            comment_id TEXT NOT NULL REFERENCES card_list_comments(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            PRIMARY KEY (comment_id, user_id)
+        ) WITHOUT ROWID;
+    `);
+    try { db.exec('ALTER TABLE user_notifications ADD COLUMN list_id TEXT'); } catch (e) { /* column exists */ }
 
     // 已公开作品的待审新版：作者改已公开的作品时，改动先存在这里，广场上照常显示旧版；
     // 审核通过后写回 character_cards 并删掉这一行，退回则留着（status = 'rejected'）给作者看原因。

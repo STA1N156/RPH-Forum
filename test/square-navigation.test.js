@@ -814,7 +814,7 @@ test("打开弹窗前冻住底页屏幕外的内容，关上后才放开", async
 
 test("书单每一层都有自己的地址：刷新在原处，返回一层层退，菜单回到列表", async () => {
   for (const [hash, tab, list] of [["lists", "书单", ""], ["lists/new", "书单", "new"], ["lists/ab-12", "书单", "ab-12"],
-    ["lists/ab-12/edit", "书单", "ab-12/edit"], ["lists/../x", "广场", ""]]) {
+    ["lists/ab-12/edit", "书单", "ab-12/edit"], ["lists/ab-12/talk", "书单", "ab-12/talk"], ["lists/ab-12/drop", "广场", ""], ["lists/../x", "广场", ""]]) {
     const { app, mounted } = page("/?v=5#" + hash);
     await mounted;
     assert.deepEqual([app.tab, app.list], [tab, list], hash);
@@ -835,6 +835,15 @@ test("书单每一层都有自己的地址：刷新在原处，返回一层层�
   app.openList("cd-34", true);
   assert.equal(entries.length, depth);
   assert.equal(location.hash, "#lists/cd-34");
+  history.back();
+  assert.equal(app.list, "");
+
+  // 从消息点进来带着“翻到评论”，翻过去以后收回成普通地址，返回还是回到来的地方。
+  app.openList("ab-12/talk");
+  assert.equal(location.hash, "#lists/ab-12/talk");
+  const steps = entries.length;
+  app.settleList("ab-12");
+  assert.deepEqual([app.list, location.hash, entries.length, history.state.view.list], ["ab-12", "#lists/ab-12", steps, "ab-12"]);
   history.back();
   assert.equal(app.list, "");
 

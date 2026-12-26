@@ -1869,13 +1869,13 @@ async function drainFollowerEmails() {
 const NOTIFICATIONS_KEPT_PER_USER = 200;
 function insertNotification({
     userId, type, actorUserId = null, cardId = null, templateId = null, tipId = null,
-    approvalNoteId = null
+    approvalNoteId = null, listId = null
 }) {
     db.prepare(
         `INSERT INTO user_notifications
-            (user_id, type, actor_user_id, card_id, template_id, tip_id, approval_note_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(userId, type, actorUserId, cardId, templateId, tipId, approvalNoteId, new Date().toISOString());
+            (user_id, type, actor_user_id, card_id, template_id, tip_id, approval_note_id, list_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(userId, type, actorUserId, cardId, templateId, tipId, approvalNoteId, listId, new Date().toISOString());
     db.prepare(
         `DELETE FROM user_notifications WHERE user_id = ? AND id <= (
             SELECT id FROM user_notifications WHERE user_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?
@@ -4308,17 +4308,19 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
     try {
         const readId = Number(db.prepare('SELECT notifications_read_id FROM users WHERE id = ?').get(req.user.id)?.notifications_read_id || 0);
         const rows = db.prepare(
-            `SELECT n.id, n.type, n.card_id, n.template_id, n.created_at, tip.cookies AS tip_cookies, tip.message AS tip_message,
+            `SELECT n.id, n.type, n.card_id, n.template_id, n.list_id, n.created_at, tip.cookies AS tip_cookies, tip.message AS tip_message,
                     note.approval_note, note.card_name AS approval_card_name,
                     u.id AS actor_id, u.username AS actor_name, u.avatar_updated_at AS actor_avatar_at,
                     cc.name AS card_name, cc.review_status AS card_status, cc.uploader_user_id AS card_owner_id,
                     v.card_id AS restricted_id, v.moderation_reason,
-                    t.title AS template_title, t.review_status AS template_status
+                    t.title AS template_title, t.review_status AS template_status,
+                    l.title AS list_title, l.status AS list_status
              FROM user_notifications n
              LEFT JOIN users u ON u.id = n.actor_user_id
              LEFT JOIN character_cards cc ON cc.id = n.card_id
              LEFT JOIN card_visibility v ON v.card_id = n.card_id
              LEFT JOIN ui_templates t ON t.id = n.template_id
+             LEFT JOIN card_lists l ON l.id = n.list_id
              LEFT JOIN author_tips tip ON tip.id = n.tip_id
              LEFT JOIN card_approval_notes note ON note.id = n.approval_note_id AND note.user_id = n.user_id
              WHERE n.user_id = ?
@@ -4332,7 +4334,8 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
                 if (row.type === 'card_hold') return row.card_owner_id === req.user.id && row.moderation_reason;
                 return row.actor_id && !row.restricted_id
                     && (!row.card_id || (row.card_name && isPublicCardStatus(row.card_status)))
-                    && (!row.template_id || (row.template_title && row.template_status === 'approved'));
+                    && (!row.template_id || (row.template_title && row.template_status === 'approved'))
+                    && (!row.list_id || row.list_status === 'public');
             })
             .map(row => ({
                 id: row.id,
@@ -4343,7 +4346,8 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
                 actor: { id: row.actor_id, username: row.actor_name ?? '广场审核', avatar_updated_at: row.actor_avatar_at },
                 card_id: row.type === 'card_approval_note' && row.card_owner_id !== req.user.id ? null : row.card_id,
                 template_id: row.template_id,
-                target_name: row.approval_card_name || row.card_name || row.template_title || '',
+                list_id: row.list_id,
+                target_name: row.approval_card_name || row.card_name || row.template_title || row.list_title || '',
                 ...(row.type === 'card_approval_note' && { approval_note: row.approval_note }),
                 ...(row.type === 'card_hold' && { moderation_reason: row.moderation_reason }),
                 tip_cookies: row.tip_cookies,
@@ -7853,6 +7857,8 @@ function getCommentRateRetryAfter(userId) {
         ...db.prepare('SELECT created_at FROM character_comments WHERE user_id = ? ORDER BY created_at DESC LIMIT ?')
             .all(userId, COMMENT_RATE_MAX_PER_WINDOW),
         ...db.prepare('SELECT created_at FROM ui_template_comments WHERE user_id = ? ORDER BY created_at DESC LIMIT ?')
+            .all(userId, COMMENT_RATE_MAX_PER_WINDOW),
+        ...db.prepare('SELECT created_at FROM card_list_comments WHERE user_id = ? ORDER BY created_at DESC LIMIT ?')
             .all(userId, COMMENT_RATE_MAX_PER_WINDOW)
     ]
         .map((row) => {
@@ -7911,7 +7917,7 @@ app.put('/api/cards/:cardId/comments/:id/feature', authenticateUser, (req, res) 
 async function getVisibleComments(req, options) {
     const {
         commentTable, likesTable, targetColumn, targetId,
-        ownerTable, ownerAlias, userId
+        ownerTable, ownerColumn = 'uploader_user_id', ownerAlias, userId
     } = options;
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
@@ -7945,7 +7951,7 @@ async function getVisibleComments(req, options) {
                 WHERE child.${targetColumn} = ?
                   ${pins.length ? 'AND child.id NOT IN (SELECT value FROM json_each(?))' : ''}
              )
-             SELECT c.*, u.username AS author_name, owner.uploader_user_id AS ${ownerAlias}
+             SELECT c.*, u.username AS author_name, owner.${ownerColumn} AS ${ownerAlias}
              FROM comment_tree tree
              JOIN ${commentTable} c ON c.id = tree.id
              LEFT JOIN users u ON c.user_id = u.id
@@ -8488,6 +8494,8 @@ app.get('/api/card-lists', optionalUserAuth, guardAsync(async (req, res) => {
     const page = rows.slice(0, CARD_LIST_PAGE), last = page.at(-1);
     const items = page.length ? await sqliteReadPool.all(`SELECT list_id, position, card_id FROM card_list_items
         WHERE list_id IN (${page.map(() => '?').join(',')}) ORDER BY list_id, position`, page.map(row => row.id)) : [];
+    const talks = new Map(page.length ? (await sqliteReadPool.all(`SELECT list_id, COUNT(*) AS n FROM card_list_comments
+        WHERE list_id IN (${page.map(() => '?').join(',')}) GROUP BY list_id`, page.map(row => row.id))).map(row => [row.list_id, row.n]) : []);
     // 封面只从前八张里挑五张还公开的，不为一页书单把每张卡都查一遍。
     const front = [...new Set(items.filter(item => item.position < 8).map(item => item.card_id))];
     const open = new Set(front.length ? (await sqliteReadPool.all(`SELECT cc.id FROM visible_card_catalog cc
@@ -8495,7 +8503,8 @@ app.get('/api/card-lists', optionalUserAuth, guardAsync(async (req, res) => {
     res.set('Cache-Control', 'private, no-store').json({
         items: page.map(row => {
             const cards = items.filter(item => item.list_id === row.id);
-            return { ...cardListView(row, req.user), count: cards.length, covers: cards.map(item => item.card_id).filter(id => open.has(id)).slice(0, 5) };
+            return { ...cardListView(row, req.user), count: cards.length, comments: talks.get(row.id) || 0,
+                covers: cards.map(item => item.card_id).filter(id => open.has(id)).slice(0, 5) };
         }),
         next: rows.length > CARD_LIST_PAGE ? last.created_at + '_' + last.id : null,
         me: req.user ? cardListQuota(req.user.id) : null
@@ -8571,6 +8580,84 @@ app.delete('/api/card-lists/:id', requireUserOrAdmin, (req, res) => {
     if (CardListRules.count(reason) < 4 || CardListRules.count(reason) > 200) return res.status(400).json({ error: '写明下架原因，4 到 200 个字' });
     db.prepare("UPDATE card_lists SET status = 'removed', removed_reason = ?, updated_at = ? WHERE id = ?").run(reason, at, list.id);
     logCardList(req, req.admin ? 'admin_remove_card_list' : 'moderator_remove_card_list', list, { reason });
+    res.json({ success: true });
+});
+
+// 书单的评论：字数、频率、重复、屏蔽词都和作品评论一样，不奖励下载次数。
+// 只有公开着的书单能看能评，下架或删掉以后评论跟着看不到。
+const openCardList = id => db.prepare("SELECT id, title, user_id FROM card_lists WHERE id = ? AND status = 'public'").get(id);
+
+app.get('/api/card-lists/:id/comments', optionalUserAuth, guardAsync(async (req, res) => {
+    const list = openCardList(req.params.id);
+    if (!list) return res.status(404).json({ error: '这个书单不在了' });
+    const page = await getVisibleComments(req, {
+        commentTable: 'card_list_comments', likesTable: 'card_list_comment_likes', targetColumn: 'list_id', targetId: list.id,
+        ownerTable: 'card_lists', ownerColumn: 'user_id', ownerAlias: 'list_user_id', userId: req.user?.id || null
+    });
+    res.set('Cache-Control', 'private, no-store').json(page);
+}));
+
+app.post('/api/card-lists/:id/comments', authenticateUser, (req, res) => {
+    const { user } = req, list = openCardList(req.params.id);
+    if (!list) return res.status(404).json({ error: '这个书单不在了' });
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    if (content.length < 5) return res.status(400).json({ error: '评论至少需要 5 个字' });
+    if (content.length > 5000) return res.status(400).json({ error: '评论内容过长（最多5000字）' });
+    if (/(.)\1{4,}/.test(content)) return res.status(400).json({ error: '评论内容包含过多连续重复字符，请修改后再提交' });
+    const wait = getCommentRateRetryAfter(user.id);
+    if (wait > 0) return res.set('Retry-After', String(wait)).status(429).json({ error: `评论太频繁，请 ${wait} 秒后再试`, retry_after_seconds: wait });
+    if (hasDuplicateCommentContent({ table: 'card_list_comments', itemColumn: 'list_id', itemId: list.id, userId: user.id, content }))
+        return res.status(409).json({ error: '你已经在这个书单下发布过相同内容的评论' });
+    const parent = req.body.reply_to_id ? db.prepare(`SELECT c.id, c.user_id, COALESCE(u.username, c.nickname) AS name
+        FROM card_list_comments c LEFT JOIN users u ON u.id = c.user_id WHERE c.id = ? AND c.list_id = ?`).get(String(req.body.reply_to_id), list.id) : null;
+    if (req.body.reply_to_id && !parent) return res.status(404).json({ error: '你回复的评论已经删掉了' });
+
+    const id = generateId();
+    db.prepare(`INSERT INTO card_list_comments (id, list_id, user_id, nickname, content, reply_to_id, reply_to_name, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, list.id, user.id, user.username, content, parent?.id || null, parent?.name || null, new Date().toISOString());
+    // 会被屏蔽词藏起来的评论不发消息，免得点进来什么也看不到。
+    if (!isCommentHiddenFromDisplay(content)) {
+        if (parent?.user_id) addNotification({ userId: parent.user_id, type: 'reply', actorUserId: user.id, listId: list.id });
+        // 同一个书单只给作者留最新一条，评论多了也不会把别的消息挤掉。
+        if (![user.id, parent?.user_id].includes(list.user_id)) {
+            db.prepare("DELETE FROM user_notifications WHERE user_id = ? AND type = 'list_comment' AND list_id = ?").run(list.user_id, list.id);
+            addNotification({ userId: list.user_id, type: 'list_comment', actorUserId: user.id, listId: list.id });
+        }
+    }
+    res.status(201).json({
+        comment: { ...db.prepare('SELECT * FROM card_list_comments WHERE id = ?').get(id), author_name: user.username, list_user_id: list.user_id, user_liked: false },
+        comment_hidden: isCommentHiddenFromDisplay(content, commentWordsForViewer(user.id))
+    });
+});
+
+app.post('/api/card-list-comments/:id/like', authenticateUser, (req, res) => {
+    const comment = db.prepare(`SELECT c.id FROM card_list_comments c JOIN card_lists l ON l.id = c.list_id
+        WHERE c.id = ? AND l.status = 'public'`).get(req.params.id);
+    if (!comment) return res.status(404).json({ error: '评论不存在' });
+    res.json(db.transaction(() => {
+        const undone = db.prepare('DELETE FROM card_list_comment_likes WHERE comment_id = ? AND user_id = ?').run(comment.id, req.user.id).changes > 0;
+        if (!undone) db.prepare('INSERT INTO card_list_comment_likes (comment_id, user_id) VALUES (?, ?)').run(comment.id, req.user.id);
+        const likes = db.prepare('SELECT COUNT(*) AS n FROM card_list_comment_likes WHERE comment_id = ?').get(comment.id).n;
+        db.prepare('UPDATE card_list_comments SET likes_count = ? WHERE id = ?').run(likes, comment.id);
+        return { liked: !undone, likes_count: likes };
+    })());
+});
+
+// 自己的能删，审核员和管理员能删别人的。底下别人的回复留着，往上挂一层。
+app.delete('/api/card-list-comments/:id', requireUserOrAdmin, (req, res) => {
+    const comment = db.prepare(`SELECT c.id, c.user_id, c.content, c.reply_to_id, l.title FROM card_list_comments c
+        JOIN card_lists l ON l.id = c.list_id WHERE c.id = ?`).get(req.params.id);
+    if (!comment) return res.status(404).json({ error: '评论不存在' });
+    const own = Boolean(req.user && comment.user_id === req.user.id);
+    if (!own && !isListModerator(req)) return res.status(403).json({ error: '只能删除自己发布的评论' });
+    db.transaction(() => {
+        db.prepare('UPDATE card_list_comments SET reply_to_id = ? WHERE reply_to_id = ?').run(comment.reply_to_id, comment.id);
+        db.prepare('DELETE FROM card_list_comments WHERE id = ?').run(comment.id);
+    })();
+    const by = req.admin || req.user;
+    logOperation({ userType: req.admin ? 'admin' : 'user', userId: by.id, username: by.username,
+        action: own ? 'delete_own_list_comment' : req.admin ? 'admin_delete_list_comment' : 'moderator_delete_list_comment',
+        targetType: 'card_list_comment', targetId: comment.id, ip: getRequestIp(req), details: { title: comment.title, content: comment.content.slice(0, 50) } });
     res.json({ success: true });
 });
 
@@ -9801,7 +9888,8 @@ const LOG_ACTION_CATEGORY = {
         'admin_delete_ui_template', 'moderator_delete_ui_template', 'ai_review_allow', 'ai_review_reject', 'pause_archive_requests',
         'feature', 'unfeature', 'feature_ui_template', 'unfeature_ui_template', 'admin_set_card_audience',
         'admin_adjust_heat', 'admin_adjust_ui_template_heat'],
-    comment: ['create_card_list', 'update_card_list', 'delete_own_card_list', 'moderator_remove_card_list', 'admin_remove_card_list', 'admin_delete_comment', 'delete_own_comment', 'admin_delete_ui_template_comment', 'delete_own_ui_template_comment'],
+    comment: ['create_card_list', 'update_card_list', 'delete_own_card_list', 'moderator_remove_card_list', 'admin_remove_card_list',
+        'delete_own_list_comment', 'moderator_delete_list_comment', 'admin_delete_list_comment', 'admin_delete_comment', 'delete_own_comment', 'admin_delete_ui_template_comment', 'delete_own_ui_template_comment'],
     money: ['newapi_redeem', 'tip_author', 'bind_newapi_user', 'unbind_newapi_user', 'admin_update_user_credits', 'add_quota'],
     account: ['register', 'login', 'change_username', 'update_author_bio', 'update_author_covers', 'update_user_preferences', 'bind_email', 'reset_password_by_email', 'renew_password_by_old_password'],
     system: ['admin_login', 'revoke_all_sessions', 'admin_ban_ip', 'admin_unban_ip', 'admin_ban_user', 'admin_unban_user',
@@ -9928,7 +10016,9 @@ app.get('/api/admin/logs', authenticateAdmin, (req, res) => {
                 targetLabel = (log.target_id && db.prepare('SELECT username FROM users WHERE id = ?').get(log.target_id)?.username)
                     || details.username || details.author
                     || (log.target_id === String(log.user_id) ? log.username : '') || '';
-            } else if (log.target_type === 'comment') {
+            } else if (log.target_type === 'card_list') {
+                targetLabel = details.title || '';
+            } else if (log.target_type === 'comment' || log.target_type === 'card_list_comment') {
                 targetLabel = details.content || '';
             }
             const reviewerType = details.reviewer_type || '';

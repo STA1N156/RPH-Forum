@@ -591,6 +591,39 @@ dialog.hub-layer::backdrop {
   margin-top: 14px;
   border-top: 1px solid var(--line);
 }
+.wx-threads {
+  position: relative;
+}
+/* 新评论浮上来，删掉的淡出，其余的平滑让位。 */
+@media (prefers-reduced-motion: no-preference) {
+  .wx-say-enter-active,
+  .wx-say-leave-active,
+  .wx-say-move {
+    transition: opacity .28s ease, transform .28s cubic-bezier(.2, .8, .2, 1);
+  }
+  .wx-say-enter-from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  .wx-say-leave-to {
+    opacity: 0;
+  }
+  .wx-say-leave-active {
+    position: absolute;
+    width: 100%;
+    pointer-events: none;
+  }
+  .wx-discuss .rd-comment.sub,
+  .rd-comment form {
+    animation: wx-say .28s cubic-bezier(.2, .8, .2, 1);
+  }
+  @keyframes wx-say {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+}
 .wx-comment-by,
 .wx-comment-controls {
   display: flex;

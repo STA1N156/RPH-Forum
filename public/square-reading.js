@@ -113,7 +113,8 @@ const readingMixin = (() => {
         vm.remoteEnsure(Math.max(mark.end || 1, mark.page || 1) * vm.batch),
         vm.writerBusy,
       ]);
-    } else if (vm.collectionBusy) await vm.collectionBusy;
+    } else if (vm.tab === "书单") await vm.$refs.lists?.settled;
+    else if (vm.collectionBusy) await vm.collectionBusy;
     if (r.version !== version) return;
     // 目标页可能一开始还没有下载。现在才有它的首张卡。
     if (jump) mark.id = vm.results[(Math.min(mark.page, vm.pages) - 1) * vm.batch]?.id;

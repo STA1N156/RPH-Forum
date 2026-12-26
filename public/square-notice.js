@@ -38,6 +38,7 @@ const noticeMixin = (() => {
     card_update: "更新了角色卡",
     follow: "关注了你",
     reply: "回复了你在",
+    list_comment: "评论了你的书单",
     tip: "打赏了你 ",
   };
   const announcementKey = "rph_announcement_seen_version";
@@ -315,7 +316,7 @@ const noticeMixin = (() => {
       messageGo(item) {
         if (item.type === "card_hold") return item.card_id ? "查看下架原因" : "";
         if (item.type === "card_approval_note") return item.card_id ? "查看审核建议" : "";
-        if (item.type === "reply" && (item.card_id || item.template_id)) return "查看评论";
+        if (item.list_id || (item.type === "reply" && (item.card_id || item.template_id))) return "查看评论";
         if (item.card_id) return "查看作品";
         return item.actor?.id ? "进入 " + item.actor.username + " 的主页" : "";
       },
@@ -323,6 +324,7 @@ const noticeMixin = (() => {
         if (!this.messageGo(item)) return;
         if (item.type === "card_hold" || item.type === "card_approval_note")
           return this.studio("card", item.card_id);
+        if (item.list_id) return this.openList(item.list_id + "/talk");
         if (item.template_id && !item.card_id)
           return this.studio("template", item.template_id, item.type === "reply" ? "comments" : "");
         if (item.card_id) return this.openCardById(item.card_id, item.type === "reply");

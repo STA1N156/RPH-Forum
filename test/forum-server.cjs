@@ -52,7 +52,18 @@ async function startForum(t) {
         return { status: res.status, cache: res.headers.get('cache-control'), total: res.headers.get('x-total-count'), free: res.headers.get('x-free-queue-count'), body: await res.json() };
     };
     const read = (endpoint, username) => call('GET', endpoint, username);
-    return { db, user, read, call };
+    // 管理员的登录放在 cookie 里，和用户的令牌是两套。
+    let cookie = '';
+    const asAdmin = async (method, endpoint, data) => {
+        const headers = { Origin: base, 'Content-Type': 'application/json' };
+        if (!cookie) {
+            const login = await fetch(base + '/api/auth/login', { method: 'POST', headers, body: JSON.stringify({ username: 'admin', password: 'fixture-password' }) });
+            cookie = login.headers.get('set-cookie').split(';')[0];
+        }
+        const res = await fetch(base + endpoint, { method, headers: { ...headers, Cookie: cookie }, body: data && JSON.stringify(data) });
+        return { status: res.status, body: await res.json() };
+    };
+    return { db, user, read, call, asAdmin };
 }
 
 module.exports = { startForum };

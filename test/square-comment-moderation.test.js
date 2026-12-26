@@ -24,6 +24,7 @@ function setup(user, admin = false, remove = async () => ({ card_metrics: metric
   const component = vm.runInNewContext(source, { Vue, SquareAPI, AbortController });
   const render = Vue.compile(component.template, { decodeEntities: (s) => s, hoistStatic: false });
   const ctx = {
+    ...Object.fromEntries(component.props.map((name) => [name, undefined])),
     ...component.data(), user, admin, card: { id: "work", uploader_user_id: 1 },
     list: [root, reply], $emit: (...args) => events.push(args),
   };
@@ -33,7 +34,8 @@ function setup(user, admin = false, remove = async () => ({ card_metrics: metric
     const result = [];
     function visit(node) {
       if (node.type === "button" && node.children === label) result.push(node.props.onClick);
-      if (Array.isArray(node.children)) node.children.forEach(visit);
+      const kids = Array.isArray(node.children) ? node.children : node.children?.default?.();
+      if (Array.isArray(kids)) kids.forEach(visit);
     }
     visit(render(ctx, []));
     return result;

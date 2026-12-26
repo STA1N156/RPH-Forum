@@ -439,8 +439,8 @@
               </template>
             </div>
             <square-draw v-else-if="tab==='抽卡'" :cards="partitionCards" :partition-scope="partitionScope" :images="p.images" :fetch-draw="drawFetch" :load-pool="drawPool" :viewer="user?.id" :site-tags="popularTags" :summary="p.summary" @channel="channel" @tag="pick" @author="author" @read="readGroup"></square-draw>
-            <square-lists v-else-if="tab==='书单'" :at="list" :user="user" :admin="admin" :moderator="moderator" :images="p.images" :cards="byId" :ensure="ensureCards" :find="findCards" :saved="savedIds" :seen="p.history"
-              @open="openList" @read="readGroup" @login="studio('login')" @notify="notify" @author="u=>u.id&&route('探索',{writer:{id:u.id,user:u.username}})"></square-lists>
+            <square-lists v-else-if="tab==='书单'" ref="lists" :at="list" :user="user" :admin="admin" :moderator="moderator" :images="p.images" :cards="byId" :ensure="ensureCards" :find="findCards" :saved="savedIds" :seen="p.history"
+              @open="openList" @landed="settleList" @read="readGroup" @login="studio('login')" @notify="notify" @author="u=>u.id&&route('探索',{writer:{id:u.id,user:u.username}})"></square-lists>
             <section class="ev" v-else-if="tab==='赛事'" aria-label="赛事">
               <div class="ev-hero" @mouseenter="heroHold=true" @mouseleave="heroHold=false"
                 @touchstart.passive="touch=$event.touches.length===1?$event.touches[0]:null" @touchend.passive="swipeEvents">

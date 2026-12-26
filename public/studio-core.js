@@ -5832,7 +5832,7 @@ const app = createApp({
             unreadNotifications.value = 0;
             fetch(API_BASE + '/api/notifications/read', { method: 'POST', headers: userAuthHeaders() }).catch(() => {});
         };
-        const NOTIFICATION_ACTIONS = { card_new: '发布了新角色卡', card_update: '更新了角色卡', follow: '关注了你', reply: '回复了你在', tip: '打赏了你 ' };
+        const NOTIFICATION_ACTIONS = { card_new: '发布了新角色卡', card_update: '更新了角色卡', follow: '关注了你', reply: '回复了你在', list_comment: '评论了你的书单', tip: '打赏了你 ' };
         const notificationAction = item => NOTIFICATION_ACTIONS[item.type] || '';
         const formatNoticeTime = (value) => {
             const minutes = Math.floor((Date.now() - new Date(value).getTime()) / 60000);
@@ -5847,7 +5847,7 @@ const app = createApp({
         const notificationDestination = item => {
             if (item.type === 'card_hold') return item.card_id ? '查看下架原因和作品详情' : '';
             if (item.type === 'card_approval_note') return item.card_id ? '查看卡内审核建议' : '';
-            if (opensComments(item)) return '查看评论';
+            if (item.list_id || opensComments(item)) return '查看评论';
             return item.actor?.id ? '进入 ' + item.actor.username + ' 的主页' : '';
         };
         // The comment section appears once the detail has loaded, so wait for it (about five seconds at most).
@@ -5873,6 +5873,8 @@ const app = createApp({
             StudioShell.followMessage();
             showNotifications.value = false;
             if (item.type === 'card_approval_note' || item.type === 'card_hold') return openCardFromLink(item.card_id);
+            // 书单在广场那一页，打开后会自己翻到评论。
+            if (item.list_id) return location.assign('/?v=5#lists/' + item.list_id + '/talk');
             if (!opensComments(item)) {
                 if (item.actor?.id) openAuthor(item.actor.id);
                 return;

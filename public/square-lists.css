@@ -458,6 +458,33 @@
 #app .wl-tail button {
   margin-left: 10px;
 }
+#app .wl-said {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+#app .wl-said svg {
+  width: 14px;
+  height: 14px;
+}
+#app .wl-talk {
+  max-width: 980px;
+  margin: 36px auto 0;
+  scroll-margin-top: 16px;
+}
+#app .wl-talk > h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 19px;
+  font-weight: 720;
+}
+#app .wl-talk > h2 small {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
 
 /* ---------- 写书单 ---------- */
 #app .wl-form {
@@ -496,7 +523,7 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-#app .wl :is(input:not([type="search"]), textarea) {
+#app :is(.wl-form, .wl-end) :is(input:not([type="search"]), textarea) {
   width: 100%;
   padding: 11px 14px;
   border: 1px solid var(--line);
@@ -507,11 +534,11 @@
   line-height: 1.65;
   resize: vertical;
 }
-#app .wl :is(input, textarea):focus {
+#app :is(.wl-form, .wl-end) :is(input, textarea):focus {
   border-color: var(--ac);
   outline: none;
 }
-#app .wl .bad :is(input:not([type="search"]), textarea) {
+#app .wl-form .bad :is(input:not([type="search"]), textarea) {
   border-color: #d4524b;
 }
 #app .wl-form em {
@@ -769,5 +796,10 @@
     flex: 1;
     justify-content: center;
     padding-inline: 8px;
+    white-space: nowrap;
+  }
+  /* 自己的书单有四个按钮，一行放不下，排成两行两列。 */
+  #app .wl-acts:has(> :nth-child(4)) button {
+    flex-basis: 40%;
   }
 }

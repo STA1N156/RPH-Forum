@@ -120,7 +120,7 @@ const paths = {
 const plainState = (value) => JSON.parse(JSON.stringify(value));
 // 公开链接只带浏览条件。个人屏蔽、未读筛选、滚动位置等仅保存在当前历史条目。
 const feeds = ["newest", "releases", "featured"];
-const listAt = (hash) => /^lists\/([A-Za-z0-9-]{1,64}(?:\/edit)?)$/.exec(hash || "")?.[1] || "";
+const listAt = (hash) => /^lists\/([A-Za-z0-9-]{1,64}(?:\/(?:edit|talk))?)$/.exec(hash || "")?.[1] || "";
 const tabAt = (hash) => (listAt(hash) ? "书单" : Object.keys(paths).find((k) => paths[k] === hash));
 // 只认当前标签页从工作台发起的这一次导航。分享或直接打开同一个筛选地址仍然回广场。
 function fromStudioTags() {
@@ -1294,6 +1294,11 @@ const app = createApp({
       history.replaceState(this.pageState(), "", viewAddress(this.view()));
       this.reset();
       this.pageMotion(at ? "forward" : "back");
+    },
+    // 从消息点进来的书单已经翻到评论了，地址收回成普通的书单地址：返回、刷新、分享都不会再翻一次。
+    settleList(id) {
+      this.list = id;
+      history.replaceState(this.pageState(), "", viewAddress(this.view()));
     },
     pageMotion(dir) {
       nextTick(() => window.SquareMotion?.enter(this.main?.querySelector(".wrap"), dir));
