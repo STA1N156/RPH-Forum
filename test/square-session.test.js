@@ -750,23 +750,42 @@ test("首页先取最新和更新，慢请求不阻塞下一组，首屏不要�
   ctx.clearTimeout = fn => timers.delete(fn);
   ctx.fetch = async (url, options) => {
     const key = url.searchParams.get("sort");
-    requests.push([key, options.priority, url.searchParams.get("shelf")]);
+    requests.push([key || url.pathname + "?" + url.searchParams.get("sorts"), options.priority]);
     if (key === "newest") await first.promise;
     if (key === "releases") await late.promise;
-    if (key === "weekly") throw Error("offline");
-    return response([]);
+    return response(key ? [] : { daily: [], featured: [], weekly: [], monthly: [] });
   };
   const all = api.catalog((key, rows) => groups.push([key, rows !== null]));
-  assert.deepEqual(requests, [["newest","high","1"], ["releases","high","1"]]);
+  assert.deepEqual(requests, [["newest","high"], ["releases","high"]]);
   [...timers].find(([, ms]) => ms === 250)[0]();
   await new Promise(setImmediate);
-  assert.deepEqual(requests.slice(2).map(([key]) => key), ["daily","featured","weekly","monthly"]);
-  assert.ok(requests.slice(2).every(([, priority]) => priority === "low"));
-  assert.equal(groups.length, 4);
-  assert.deepEqual(groups.find(([key]) => key === "weekly"), ["weekly", false]);
+  // 首屏以外的四栏合成一次取，不用等首屏。
+  assert.deepEqual(requests.slice(2), [["/api/card-shelves?daily,featured,weekly,monthly", "low"]]);
+  assert.deepEqual(groups, [["daily", true], ["featured", true], ["weekly", true], ["monthly", true]]);
   first.resolve(); late.resolve();
-  assert.deepEqual(Array.from((await all).failed), ["weekly"]);
+  assert.deepEqual(Array.from((await all).failed), []);
   assert.equal(timers.size, 0);
+});
+
+test("首页下面几栏合起来取不到时，改成一栏一栏地取，坏一栏不影响别的", async () => {
+  const { ctx, api, response } = setup();
+  await new Promise(setImmediate);
+  ctx.sectionNames = { newest: "", releases: "", daily: "", weekly: "", monthly: "", featured: "" };
+  for (const merged of [() => { throw Error("offline"); }, () => ({ ok: false, status: 404, headers: new Headers(), json: async () => ({}) }),
+    () => response({ daily: [], monthly: null })]) {
+    const requests = [];
+    ctx.fetch = async url => {
+      const key = url.searchParams.get("sort");
+      requests.push(key || "合并");
+      if (!key) return merged();
+      if (key === "weekly") throw Error("offline");
+      return response([]);
+    };
+    const shelves = await api.catalog();
+    assert.deepEqual(Array.from(shelves.failed), ["weekly"]);
+    assert.equal(requests.filter(key => key === "合并").length, 1);
+    assert.equal(new Set(requests).size, requests.length, "每栏最多再取一次");
+  }
 });
 
 test("列表读响应头和正文都有时限，筛选取消与超时分开处理，写操作不重试", async () => {

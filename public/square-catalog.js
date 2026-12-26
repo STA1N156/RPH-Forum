@@ -244,8 +244,8 @@ function prepareCatalog(data) {
       )
       .replace(/\s+/g, " ")
       .trim();
-    const sentences = clean
-      .split(/(?<=[。！？])/u)
+    // 按句末标点断句。不用后行断言：iOS 16.4 以前的 Safari 不认识，整个脚本都会失效。
+    const sentences = (clean.match(/[^。！？]*[。！？]|[^。！？]+$/gu) || [])
       .map((s) => s.trim())
       .filter(
         (s) =>

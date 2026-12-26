@@ -296,11 +296,19 @@ const SquareAPI = (() => {
       const keys = Object.keys(sectionNames);
       const newest = partitions ? null : firstShelf;
       firstShelf = null;
+      // 首屏两栏各取各的，谁先到谁先显示。下面几栏一次取齐，取不到再一栏一栏地取。
+      const order = ["newest", "releases", "daily", "featured", "weekly", "monthly"];
+      keys.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+      const lower = keys.slice(2);
+      let together;
       const load = async (key) => {
         if (signal?.aborted) return;
         let list;
         try {
-          list = await (key === "newest" && newest ? newest : shelf(key, partitions, signal));
+          if (lower.length > 1 && lower.includes(key))
+            list = (await (together ||= shelves(lower, partitions, signal).catch(() => null)))?.[key];
+          if (!Array.isArray(list))
+            list = await (key === "newest" && newest ? newest : shelf(key, partitions, signal));
           if (!Array.isArray(list)) throw Error("作品加载失败");
         } catch {
           failed.push(key);
@@ -318,21 +326,15 @@ const SquareAPI = (() => {
         });
         if (onShelf) onShelf(key, [...rows.values()]);
       };
-      // 先让首屏拿到连接。上一组任一栏完成就继续，慢请求最多挡下一组 250 毫秒。
-      const pending = [];
-      const order = ["newest", "releases", "daily", "featured", "weekly", "monthly"];
-      keys.sort((a, b) => order.indexOf(a) - order.indexOf(b));
-      for (let i = 0; i < keys.length; i += 2) {
-        const group = keys.slice(i, i + 2).map(load);
-        pending.push(...group);
-        if (i + 2 < keys.length && typeof setTimeout !== "undefined") {
-          let timer;
-          const delay = new Promise(resolve => { timer = setTimeout(resolve, 250); });
-          try { await Promise.race([...group, delay]); }
-          finally { clearTimeout(timer); }
-        }
+      // 先让首屏拿到连接。首屏任一栏完成就取下面的，慢请求最多挡 250 毫秒。
+      const first = keys.slice(0, 2).map(load);
+      if (lower.length && typeof setTimeout !== "undefined") {
+        let timer;
+        const delay = new Promise(resolve => { timer = setTimeout(resolve, 250); });
+        try { await Promise.race([...first, delay]); }
+        finally { clearTimeout(timer); }
       }
-      await Promise.all(pending);
+      await Promise.all([...first, ...lower.map(load)]);
       if (failed.length === keys.length) throw Error("作品加载失败");
     }
     let result = [...map.values()];
@@ -347,14 +349,20 @@ const SquareAPI = (() => {
   const publicCard = (c, signedIn) =>
     rules.allows(c, signedIn) &&
     (!c.review_status || c.review_status === "approved");
-  // 首页某一栏（最新上架、本周热门……）的前 42 部。
+  // 首页各栏共用的条件：前 42 部，加上屏蔽设置、分区和访客限制。
+  function shelfLimits(partitions) {
+    return "limit=42" + (token() ? "" : "&exclude_r18=1") +
+      (rules.params.size ? "&" + rules.params : "") + (partitions ? "&" + partitions : "");
+  }
+  // 首页某一栏（最新上架、本周热门……）。
   function shelf(key, partitions = "", signal) {
-    const limits = rules.params.size ? "&" + rules.params : "";
-    const r18 = token() ? "" : "&exclude_r18=1";
     const excerpt = key === "releases" ? "&excerpt=expanded" : "";
-    const path = "/api/cards?view=list&limit=42&shelf=1" + r18 + "&sort=" + key + excerpt + limits + (partitions ? "&" + partitions : "");
     const priority = key === "newest" || key === "releases" ? "high" : "low";
-    return api(path, undefined, "GET", signal, false, priority);
+    return api("/api/cards?view=list&shelf=1&sort=" + key + excerpt + "&" + shelfLimits(partitions), undefined, "GET", signal, false, priority);
+  }
+  // 几栏一起取，返回 { 栏目: 作品 }。
+  function shelves(keys, partitions, signal) {
+    return api("/api/card-shelves?sorts=" + keys.join(",") + "&" + shelfLimits(partitions), undefined, "GET", signal, false, "low");
   }
   // 单独重取一栏：按原顺序给出这一栏的作品。
   async function reloadShelf(key, partitions, signal) {

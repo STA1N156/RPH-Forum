@@ -24,7 +24,9 @@ function page(serve, { lab = false, signedIn = false } = {}) {
     fetch: async url => {
       const path = new URL(url, ctx.location);
       requests.push(path);
-      const rows = await serve(path.searchParams.get("sort"), path);
+      const sorts = path.searchParams.get("sorts")?.split(",");
+      const rows = sorts ? Object.fromEntries(await Promise.all(sorts.map(async key => [key, await serve(key, path)])))
+        : await serve(path.searchParams.get("sort"), path);
       return { ok: true, json: async () => rows };
     },
   });
@@ -59,7 +61,8 @@ test("最近更新单独请求长摘要，分批和整批合并都保留短简�
     });
     app.partitionScope = "audiences=female";
     await load(stream);
-    assert.equal(requests.length, 6);
+    // 首屏两栏各取各的，下面四栏合成一次。
+    assert.deepEqual(requests.map(r => r.pathname).sort(), ["/api/card-shelves", "/api/cards", "/api/cards"]);
     for (const { searchParams: p } of requests) {
       assert.equal(p.get("excerpt"), p.get("sort") === "releases" ? "expanded" : null);
       assert.equal(p.get("limit"), "42");

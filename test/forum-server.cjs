@@ -10,7 +10,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const bcrypt = require('bcryptjs');
 const Database = require('better-sqlite3');
 
-async function startForum(t) {
+async function startForum(t, settings = {}) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'forum-creator-stats-'));
     const probe = net.createServer().listen(0, '127.0.0.1');
     await once(probe, 'listening');
@@ -18,7 +18,7 @@ async function startForum(t) {
     await new Promise(resolve => probe.close(resolve));
     const base = 'http://127.0.0.1:' + port;
     const child = spawn(process.execPath, [require.resolve('../server')], {
-        env: { DATA_DIR: dir, HOST: '127.0.0.1', PORT: String(port), ADMIN_PASSWORD: 'fixture-password', NODE_PATH: process.env.NODE_PATH || '' },
+        env: { DATA_DIR: dir, HOST: '127.0.0.1', PORT: String(port), ADMIN_PASSWORD: 'fixture-password', NODE_PATH: process.env.NODE_PATH || '', ...settings },
         stdio: ['ignore', 'ignore', 'pipe']
     });
     let db, errors = '';
@@ -63,7 +63,7 @@ async function startForum(t) {
         const res = await fetch(base + endpoint, { method, headers: { ...headers, Cookie: cookie }, body: data && JSON.stringify(data) });
         return { status: res.status, body: await res.json() };
     };
-    return { db, user, read, call, asAdmin };
+    return { base, db, user, read, call, asAdmin };
 }
 
 module.exports = { startForum };

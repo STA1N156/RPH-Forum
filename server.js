@@ -424,6 +424,50 @@ function versionPublicAssetUrls(html) {
     });
 }
 
+// 首页引用四十来个脚本和样式，一个文件一个请求，第一次来的人光取这些就要发四十多次。
+// 发首页时把挨着的拼在一起，先后不变。源文件照旧分开写，单独访问每个文件也照常。
+// 没登记在 CACHED_PUBLIC_ASSETS 里的不拼，留在原来的位置。
+// 只在线上拼，本机仍是一个个文件，方便看报错在哪一行。HOME_BUNDLES 设成 0 或 1 可以强制关或开。
+const BUNDLE_HOME = process.env.HOME_BUNDLES ? process.env.HOME_BUNDLES !== '0' : IS_PRODUCTION;
+const homeBundles = new Map();
+function bundleHomeAssets(html) {
+    const end = html.indexOf('</head>');
+    const bundles = [];
+    const gather = (head, type, pattern) => {
+        let current = null, count = 0;
+        return head.replace(pattern, (tag, attributes, file) => {
+            const asset = getCachedPublicAsset(file);
+            if (!asset) { current = null; return tag; }
+            const opened = !current;
+            if (opened) bundles.push(current = { name: `plaza-${++count}.${type}`, type, parts: [], attributes: new Set() });
+            const bundle = current;
+            bundle.parts.push({ file, asset });
+            for (const [name] of attributes.matchAll(/[\w-]+(?:="[^"]*")?/g)) bundle.attributes.add(name);
+            // 带这个标记的脚本一执行就去取第一栏作品。到它为止先成一份，不用等后面的都下载完。
+            if (bundle.attributes.has('data-preload-newest')) current = null;
+            return opened ? `<!--${bundle.name}-->\n    ` : '';
+        });
+    };
+    let head = gather(html.slice(0, end), 'css', /<link rel="stylesheet"() href="\/([\w./-]+)(?:\?v=[^"]*)?"\s*\/?>\s*/g);
+    head = gather(head, 'js', /<script defer((?: [\w-]+(?:="[^"]*")?)*?) src="\/([\w./-]+)(?:\?v=[^"]*)?"><\/script>\s*/g);
+    homeBundles.clear();
+    for (const { name, type, parts, attributes } of bundles) {
+        const body = Buffer.concat(parts.flatMap(({ file, asset }) =>
+            [Buffer.from(`/* ${file} */\n`), asset.body, Buffer.from(type === 'js' ? '\n;\n' : '\n')]));
+        const hash = crypto.createHash('sha1').update(body).digest('hex').slice(0, 16);
+        homeBundles.set(name, {
+            body, ...compressAsset(body), hash,
+            etag: `"asset-${hash}"`,
+            lastModified: new Date(Math.max(...parts.map(({ asset }) => asset.mtimeMs))).toUTCString(),
+            contentType: parts[0].asset.contentType
+        });
+        const url = `/${name}?v=${hash}`;
+        head = head.replace(`<!--${name}-->`, type === 'css' ? `<link rel="stylesheet" href="${url}">`
+            : `<script defer${[...attributes].map(attribute => ' ' + attribute).join('')} src="${url}"></script>`);
+    }
+    return head + html.slice(end);
+}
+
 function getCachedHtmlAsset(fileName) {
     const cached = htmlAssetCache.get(fileName);
     if (cached && IS_PRODUCTION) return cached;
@@ -441,7 +485,9 @@ function getCachedHtmlAsset(fileName) {
         if (!article) throw new Error('Missing recommendation rules article');
         html = html.replace('<!-- recommendation-rules-article -->', () => article[0]);
     }
-    const body = Buffer.from(versionPublicAssetUrls(html));
+    html = versionPublicAssetUrls(html);
+    if (BUNDLE_HOME && fileName === 'index.html') html = bundleHomeAssets(html);
+    const body = Buffer.from(html);
     const etag = `"html-${crypto.createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
     const nextCache = {
         body,
@@ -507,9 +553,9 @@ function getCachedPublicAsset(fileName) {
     return nextCache;
 }
 
-function sendCachedPublicAsset(req, res, fileName) {
+function sendCachedPublicAsset(req, res, fileName, readAsset = getCachedPublicAsset) {
     try {
-        const asset = getCachedPublicAsset(fileName);
+        const asset = readAsset(fileName);
         if (!asset) return res.status(404).end();
         res.set('Content-Type', asset.contentType);
         res.set('Cache-Control', req.query.v === asset.hash
@@ -740,6 +786,10 @@ app.get(/^\/image-relay\//, guardAsync(async (req, res) => {
         'Content-Security-Policy': "default-src 'none'; sandbox"
     });
     res.end(image.body);
+}));
+app.get(/^\/plaza-\d+\.(?:js|css)$/, (req, res) => sendCachedPublicAsset(req, res, req.path.slice(1), name => {
+    getCachedHtmlAsset('index.html');
+    return homeBundles.get(name);
 }));
 app.get('/studio.html', (req, res) => sendCachedHtml(req, res, 'studio.html'));
 app.get('/admin', (req, res) => sendCachedHtml(req, res, 'admin.html'));
@@ -4572,7 +4622,9 @@ function sendReviewCount(res, row) {
     return res.json([]);
 }
 
-app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req, res) {
+const HOME_SHELVES = ['newest', 'releases', 'daily', 'weekly', 'monthly', 'featured'];
+async function listCards(req, res, next, send = sendCardListCache) {
+    const reread = () => retryVisibilityRead(req, res, () => listCards(req, res, next, send));
     const visibilityAtStart = visibilityRevision;
     try {
         const sortMode = req.query.sort || 'latest';
@@ -4626,7 +4678,7 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
         const ranking = publicCardRanking(req.query);
         const homeShelf = !ranking && req.query.shelf === '1' && listView && !idsOnly && !mineOnly && !authorId
             && zone === 'reviewed' && !searchQuery && !tagFilter && !offset && limit <= 42
-            && ['newest', 'releases', 'daily', 'weekly', 'monthly', 'featured'].includes(sortMode);
+            && HOME_SHELVES.includes(sortMode);
         const pageKey = idsOnly ? 'ids' : `${homeShelf ? 'shelf' : listView ? 'list' : 'full'}-${limit}-${offset}`;
         const representation = `${ranking ? 'ranking-' : ''}${pageKey}-${filterHash}${expandedExcerpt ? '-expanded' : ''}`;
         // Follows change without touching the cache revision, so the "following" list is never cached.
@@ -4635,7 +4687,7 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
         const cached = cacheKey && getFreshCardListCache(cacheKey);
         if (cached) {
             markPerf(req, 'cards-cache-hit', { bytes: cached.body.length, gzipBytes: cached.gzipBody?.length || 0 });
-            return sendCardListCache(req, res, cached);
+            return send(req, res, cached);
         }
 
         const commentCountSql = cardCommentCountExpr('cc');
@@ -4792,7 +4844,7 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
                 heat: cardPeriodHeatExpr('cc', '-7 days'), key,
                 offset: idsOnly ? 0 : offset, limit: idsOnly ? null : limit
             });
-            if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, listCards);
+            if (visibilityAtStart !== visibilityRevision) return reread();
             rankedPage = rankedDeck.rows;
             if (idsOnly) return res.set('Cache-Control', 'no-store').json(rankedPage.map(row => row.id));
         }
@@ -4814,7 +4866,7 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
             );
         if (countOnly) {
             const totalRow = await totalQuery;
-            if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, listCards);
+            if (visibilityAtStart !== visibilityRevision) return reread();
             return sendReviewCount(res, totalRow);
         }
         // 只在取卡面时关联作者，不给计数和抽卡 ID 池增加工作，也不在列表里读取头像文件。
@@ -4847,7 +4899,7 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
             [...joinParams, ...params, ...orderParams, ...(limit ? [limit, offset] : [])]
         );
         const [totalRow, rawCards] = await Promise.all([totalQuery, cardsQuery]);
-        if (visibilityAtStart !== visibilityRevision) return retryVisibilityRead(req, res, listCards);
+        if (visibilityAtStart !== visibilityRevision) return reread();
         const totalCount = homeShelf ? null : Number(totalRow.count || 0);
         // A favorite may have changed while the worker was reading the previous ranking.
         const resultCacheKey = readRevision === cardListCacheRevision ? cacheKey : null;
@@ -4856,7 +4908,7 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
             const ids = rawCards.map(card => card.id);
             const newCache = setCardListCache(resultCacheKey, ids);
             markPerf(req, 'cards-cache-store', { rows: ids.length, bytes: newCache.body.length, gzipBytes: newCache.gzipBody.length, idsOnly: true });
-            return sendCardListCache(req, res, newCache);
+            return send(req, res, newCache);
         }
         const receipt = rankedPage.length ? issueRecommendationReceipt(rankedPage) : null;
         const reasons = new Map(rankedPage.map(r => [r.id, r]));
@@ -4893,11 +4945,34 @@ app.get('/api/cards', optionalUserAuth, guardAsync(async function listCards(req,
         markPerf(req, 'cards-normalize-summary', { rows: cards.length });
         const newCache = setCardListCache(resultCacheKey, cards, totalCount);
         markPerf(req, 'cards-cache-store', { rows: cards.length, bytes: newCache.body.length, gzipBytes: newCache.gzipBody.length });
-        return sendCardListCache(req, res, newCache);
+        return send(req, res, newCache);
     } catch (err) {
         console.error('Fetch cards error:', err);
         res.status(500).json({ error: '获取卡片失败' });
     }
+}
+app.get('/api/cards', optionalUserAuth, guardAsync(listCards));
+
+// 首页下面几栏一次取齐，不用一栏发一个请求。每栏照旧走上面的查询、过滤和缓存，这里只把结果拼在一起。
+// 哪一栏出错就整个报错，页面会改回一栏一栏地取。
+app.get('/api/card-shelves', optionalUserAuth, guardAsync(async (req, res) => {
+    const sorts = [...new Set(String(req.query.sorts || '').split(','))];
+    if (sorts.some(sort => !HOME_SHELVES.includes(sort))) return res.status(400).json({ error: '栏目参数无效' });
+    const shelves = await Promise.all(sorts.map(sort => new Promise((resolve, reject) => {
+        const query = { ...req.query, sort, view: 'list', shelf: '1' };
+        const answer = {
+            locals: {}, statusCode: 200,
+            status(code) { this.statusCode = code; return this; },
+            set() { return this; },
+            json(error) { resolve({ status: this.statusCode, error }); }
+        };
+        listCards(Object.create(req, { query: { value: query } }), answer, null, (_req, _res, cached) => resolve({ body: cached.body })).catch(reject);
+    })));
+    const failed = shelves.find(shelf => shelf.body === undefined);
+    if (failed) return res.status(failed.status === 200 ? 500 : failed.status).json(failed.error);
+    res.set('Cache-Control', 'private, no-store');
+    res.type('application/json');
+    return res.end(`{${shelves.map((shelf, i) => `"${sorts[i]}":${shelf.body}`).join(',')}}`);
 }));
 
 // ============== UI Template Routes ==============
