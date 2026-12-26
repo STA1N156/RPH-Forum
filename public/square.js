@@ -1481,16 +1481,6 @@ const app = createApp({
       this.canBack = true;
       history.replaceState(this.pageState(), "");
     }
-    // 鼠标在一张卡上停住，多半是要点开，先把详情取回来。触屏一按就可能是在滑动，不提前取。
-    let hover = 0;
-    const hint = (e, wait) => {
-      clearTimeout(hover);
-      if (e.pointerType !== "mouse" || this.panel?.open || typeof hintDetail !== "function") return;
-      const id = e.target.closest?.("[data-id]")?.dataset.id;
-      if (id && !this.byId?.get(id)?._r18) hover = setTimeout(() => hintDetail(id), wait);
-    };
-    document.addEventListener?.("pointerover", (e) => hint(e, 120), { passive: true });
-    document.addEventListener?.("pointerdown", (e) => hint(e, 0), { passive: true });
     window.addEventListener("popstate", (e) => {
       const state = e.state;
       if (this.spaceForm) {

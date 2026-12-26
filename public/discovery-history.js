@@ -10,7 +10,9 @@ const discoveryHistory = (() => {
     const seen = new Set(state.seen.filter((i) => Number.isSafeInteger(i) && i >= 0));
     const observed = new Set(),
         pending = new Map();
-    let timer;
+    // 滑一屏就发一次的话，一分钟能有几十个请求。攒几秒一起发，离开页面前再补发一次。
+    const flushDelay = 6000;
+    let timer = 0;
     function save() {
         state.seen = [...seen];
         try {
@@ -18,6 +20,8 @@ const discoveryHistory = (() => {
         } catch {}
     }
     function flush() {
+        clearTimeout(timer);
+        timer = 0;
         if (!pending.size) return;
         for (const [receipt, indices] of pending) {
             fetch('/api/discovery/impressions', {
@@ -32,10 +36,10 @@ const discoveryHistory = (() => {
     function remember(card) {
         if (!card?.recommendation_version) return false;
         if (card.recommendation_version !== state.version) {
+            flush();
             state = { version: card.recommendation_version, seen: [], opened: [] };
             seen.clear();
             observed.clear();
-            pending.clear();
         }
         if (!seen.has(card.recommendation_index)) {
             seen.add(card.recommendation_index);
@@ -56,12 +60,15 @@ const discoveryHistory = (() => {
                           const receipt = item.target._recommendationReceipt;
                           if (!pending.has(receipt)) pending.set(receipt, []);
                           pending.get(receipt).push(index);
-                          clearTimeout(timer);
-                          timer = setTimeout(flush, 250);
+                          timer ||= setTimeout(flush, flushDelay);
                       }
                   },
                   { threshold: 0.25 }
               );
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) flush();
+    });
+    window.addEventListener('pagehide', flush);
     function bind(el, card) {
         observer?.unobserve(el);
         delete el._recommendationIndex;

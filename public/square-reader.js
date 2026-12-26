@@ -65,8 +65,9 @@ function fetchDetail(id) {
     },
   };
 }
-// 提前取一张：鼠标在卡上停住、连着翻卡时，点开或翻到就直接有内容。
-// 只留最近一张、最多十秒，点了别的卡就中止，不多占流量。
+// 详情开着、正一张张翻的时候，提前取下一张。只留最近一张、最多十秒，点了别的卡就中止。
+// 列表里不能提前取：审核插件看到页面请求了哪张卡的详情，就当作打开了那张卡，
+// 鼠标只是经过也会弹出来；滚动时卡片从鼠标下面过也算，一分钟能多出几十个请求。
 let hinted = null;
 function hintDetail(id) {
   if (!id || hinted?.id === id || inFlight.has(id) || window.navigator?.connection?.saveData) return;

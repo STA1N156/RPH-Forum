@@ -9,7 +9,7 @@ const source = ["square-catalog", "square-sections", "square-remote", "square-hu
   .map(name => readFileSync(join(__dirname, "../public", name + ".js"), "utf8")).join("\n;");
 function page(path, previous = null, request = async () => ({}), storage = new Map(), catalog = async () => []) {
   const location = new URL(path, "https://example.invalid");
-  const events = {}, entries = [{ href: location.href, state: previous }];
+  const events = {}, documentEvents = {}, entries = [{ href: location.href, state: previous }];
   let index = 0, root;
   const history = {
     get state() { return entries[index].state; }, length: 2,
@@ -44,7 +44,10 @@ function page(path, previous = null, request = async () => ({}), storage = new M
         cb(event);
       };
     },
-    matchMedia: () => ({ matches: true }), document: { querySelector() { return null; } },
+    matchMedia: () => ({ matches: true }), document: {
+      querySelector() { return null; },
+      addEventListener(name, cb) { (documentEvents[name] ||= []).push(cb); },
+    },
     Vue: {
       reactive: value => value, nextTick: cb => Promise.resolve().then(cb),
       createApp(options) { root = options; return { config: { globalProperties: {} }, mount() {}, directive() {}, component() {} }; },
@@ -77,7 +80,7 @@ function page(path, previous = null, request = async () => ({}), storage = new M
     catalogPage: sections.computed.catalogPage }))
     Object.defineProperty(app, key, { get });
   const mounted = root.mounted.call(app);
-  return { app, api, location, entries, history, mounted, ctx, computed: root.computed, sync: root.watch.browseAddress.bind(app) };
+  return { app, api, location, entries, history, mounted, ctx, documentEvents, computed: root.computed, sync: root.watch.browseAddress.bind(app) };
 }
 
 test("成绩册进入作品不多塞首页，直接打开分享链接仍然能回广场", async () => {
@@ -905,4 +908,21 @@ test("无收益区有自己的地址：刷新留在原处，搜索和点标签�
   app.go("探索");
   app.channel("现代");
   assert.deepEqual([app.tab, asked(app).zone, asked(app).genre], ["探索", undefined, "现代"]);
+});
+
+// 审核插件看到页面请求了哪张卡的详情，就当作打开了那张卡。列表里提前取，鼠标一经过插件就会弹出来。
+test("鼠标经过、按下，或滚动时卡片从鼠标下面过，都不取卡片详情，点开才取", async () => {
+  const { api, ctx, mounted, documentEvents } = page("/?v=5#home");
+  await mounted;
+  vm.runInContext(readFileSync(join(__dirname, "../public/square-reader.js"), "utf8"), ctx);
+  const asked = [];
+  api.getCard = async id => { asked.push(id); return { id }; };
+  ctx.setTimeout = run => { run(); return 1; };
+  const card = { dataset: { id: "story" }, closest: () => card };
+  for (const type of ["pointerover", "pointermove", "mouseover", "mousemove", "pointerdown", "mousedown"])
+    for (const listener of documentEvents[type] || [])
+      listener({ type, target: card, button: 0, pointerType: "mouse" });
+  assert.deepEqual(asked, []);
+  await vm.runInContext("openDetail", ctx)("story").promise;
+  assert.deepEqual(asked, ["story"]);
 });
