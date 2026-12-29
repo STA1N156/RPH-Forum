@@ -96,6 +96,39 @@ const remoteMixin = (() => {
       p.set(f.ratings[0] === "r18" ? "only_r18" : "exclude_r18", "1");
   }
 
+  // 按卡里的内容筛：世界书条数、有没有变量 UI。条数写成「最少-最多」，和服务端的 books 参数一样。
+  const content = {
+    steps: [["", "不限"], ["-49", "50 以下"], ["50-199", "50–199"], ["200-999", "200–999"], ["1000-", "1000 以上"]],
+    // 填反了换过来，等于没填的算不限。以前「只看带 UI 模板」是开关，存过的 true 当作「有」。
+    clean(f) {
+      const m = /^(\d{0,6})-(\d{0,6})$/.exec(String(f?.books ?? ""));
+      let min = Number(m?.[1] || 0), max = m?.[2] ? Number(m[2]) : null;
+      if (max !== null && min > max) [min, max] = [max, min];
+      const ui = f?.ui === true ? "1" : String(f?.ui ?? "");
+      return { books: min || max !== null ? (min || "") + "-" + (max ?? "") : "", ui: ui === "1" || ui === "0" ? ui : "" };
+    },
+    put(p, f) {
+      const { books, ui } = content.clean(f);
+      if (books) p.set("books", books);
+      if (ui) p.set("ui", ui);
+    },
+    // 收藏、关注、足迹在本机筛，用同一套条件。
+    fits(f) {
+      const { books, ui } = content.clean(f);
+      const [min, max] = books.split("-");
+      return (c) => {
+        const n = c.worldbook_entry_count || 0;
+        return n >= Number(min || 0) && (!max || n <= Number(max)) && (!ui || !!c.has_ui_templates === (ui === "1"));
+      };
+    },
+    labels(f) {
+      const { books, ui } = content.clean(f);
+      const [min, max] = books.split("-");
+      const size = !max ? min + " 条以上" : min ? min + "–" + max + " 条" : max === "49" ? "50 条以下" : max + " 条以内";
+      return [["books", books && "世界书 " + size], ["ui", ui && (ui === "1" ? "有变量 UI" : "没有变量 UI")]];
+    },
+  };
+
   // 把当前视图换成一次服务端查询，再加上服务端做不到、要在本机补筛的条件。
   function buildSpec(v, env) {
     const f = v.filters || {};
@@ -175,10 +208,7 @@ const remoteMixin = (() => {
       checks.push((c) => (c.favorite_count || 0) >= min);
       narrow = true;
     }
-    if (f.ui) {
-      checks.push((c) => !!c.has_ui_templates);
-      narrow = true;
-    }
+    content.put(p, f);
     let sort = SERVER_SORTS[v.sort];
     if (!sort)
       sort =
@@ -197,7 +227,7 @@ const remoteMixin = (() => {
         params +
         "|" +
         // 只在本机补筛的条件（「其他」频道、没有 id 的作者等）也要算进去，不然会和别的列表混成一个。
-        JSON.stringify([genre, v.writer?.user || "", tags, !!f.any, terms, names, hideTags, !!f.unseen, min, !!f.ui]),
+        JSON.stringify([genre, v.writer?.user || "", tags, !!f.any, terms, names, hideTags, !!f.unseen, min]),
       params,
       sort,
       exact: !narrow,
@@ -1000,6 +1030,7 @@ const remoteMixin = (() => {
   };
   mixin.hasTag = hasTag;
   mixin.addPartitions = addPartitions;
+  mixin.content = content;
   mixin.buildSpec = buildSpec;
   mixin.catalogTabs = CATALOG_TABS;
   mixin.sortFromLink = key => Object.keys(SERVER_SORTS).find(label => SERVER_SORTS[label] === key);

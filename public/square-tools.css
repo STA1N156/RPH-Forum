@@ -182,6 +182,31 @@ dialog.tools-panel {
 .tools-panel .wx-refine {
   margin-top: 8px;
 }
+/* 按卡里的内容筛：世界书条数、变量 UI */
+.tools-panel .wx-inside {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tools-panel .wx-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+}
+.tools-panel .wx-range i { font-style: normal; color: var(--muted); }
+.tools-panel .sheet .wx-range input[type="number"] {
+  width: 76px;
+  min-height: 38px;
+  padding: 0 8px;
+  text-align: center;
+  appearance: textfield;
+}
+.tools-panel .wx-range input::-webkit-inner-spin-button { display: none; }
+@media (max-width: 480px) {
+  /* 五个档位排成一行 */
+  .tools-panel .wx-inside .wx-tag-options { gap: 6px; }
+  .tools-panel .wx-inside .wx-tag-options button { padding-inline: 8px; }
+}
 .tools-panel .sheet input:not([type="checkbox"]),
 .tools-panel .sheet select {
   background: var(--input);

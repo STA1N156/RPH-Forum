@@ -95,7 +95,7 @@
         text: "老朋友会在这儿冒头，说不定多了个新开场呢。" },
       { ch: "explore", tab: "探索", mood: "search", title: "记不清卡名？", target: () => pick(".search"),
         text: "还记得作者，或者一个标签吗？搜搜看！" },
-      { ch: "filters", tab: "探索", dialog: "filters", mood: "think", title: "挑个口味吧", target: () => pick(".wx-refine .wx-tag-options", ".wx-refine .wx-tool-row"),
+      { ch: "filters", tab: "探索", dialog: "filters", mood: "think", title: "挑个口味吧", target: () => pick(".wx-refine .wx-tag-list", ".wx-refine .wx-tool-row"),
         text: "西幻，再加一条龙！你想搭哪几个标签？" },
       { ...reader, mood: "game", title: "开场白就在这儿！", target: () => pick(".rd-open-sec .wx-frame-block", ".rd-open-sec .wx-frame", ".rd-open-sec"),
         text: "点进作品就能直接玩开场，放心点！不会发消息。" },

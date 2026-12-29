@@ -77,17 +77,21 @@ const blank = () => ({
   ratings: Object.keys(ratingNames),
   tags: [],
   exclude: "",
-  ui: false,
+  // 世界书条数「最少-最多」和有没有变量 UI（"1" 有，"0" 没有），见 square-remote.js 的 content。
+  books: "",
+  ui: "",
   min: 0,
   any: false,
   hideAuthors: [],
   hideTags: [],
   unseen: false,
 });
+const contentOf = (f) => remoteMixin.content?.clean(f) || { books: "", ui: "" };
 const copyFilters = (f) => ({
   ...blank(),
   ...f,
   ...partitionsOf(f),
+  ...contentOf(f),
   tags: [...(f.tags || [])],
   hideAuthors: [...(f.hideAuthors || [])],
   hideTags: [...(f.hideTags || [])],
@@ -154,17 +158,18 @@ function linkedView(global, hash = location.hash.slice(1)) {
   const genre = [...(remoteMixin.genres || []), "其他"].includes(p.get("genre")) ? p.get("genre") : "";
   const audiences = selections(audienceNames, (p.get("audiences") || p.get("audience") || "").split(","));
   const ratings = p.get("only_r18") === "1" ? ["r18"] : p.get("exclude_r18") === "1" ? ["ordinary"] : Object.keys(ratingNames);
-  if (!tab && !sort && !feed && !genre && !query && !tags.length && audiences.length === 3 && ratings.length === 2) return { tab: "广场" };
+  const inside = contentOf({ books: p.get("books"), ui: p.get("ui") });
+  if (!tab && !sort && !feed && !genre && !query && !tags.length && !inside.books && !inside.ui && audiences.length === 3 && ratings.length === 2) return { tab: "广场" };
   return {
     tab: tab || "探索", query, genre, feed, sort: sort || "综合排序",
-    filters: { ...blank(), tags, any: p.get("any") === "1",
+    filters: { ...blank(), ...inside, tags, any: p.get("any") === "1",
       audiences: p.has("audiences") || p.has("audience") ? audiences : global.audiences,
       ratings: p.has("only_r18") || p.has("exclude_r18") ? ratings : global.ratings },
   };
 }
 function viewAddress(view, cardId) {
   const p = new URLSearchParams(location.search);
-  for (const key of ["q", "tag", "any", "genre", "audience", "audiences", "only_r18", "exclude_r18", "feed", "sort", "ranking", "from"]) p.delete(key);
+  for (const key of ["q", "tag", "any", "genre", "audience", "audiences", "only_r18", "exclude_r18", "feed", "sort", "ranking", "from", "books", "ui"]) p.delete(key);
   let hash = paths[view.tab];
   if (remoteMixin.catalogTabs.includes(view.tab)) {
     if (view.writer?.id) hash = "author/" + view.writer.id;
@@ -174,6 +179,7 @@ function viewAddress(view, cardId) {
     if (view.genre) p.set("genre", view.genre);
     if (!view.partitionScope || view.partitionScope !== partitionQuery(view.filters))
       remoteMixin.addPartitions?.(p, view.filters);
+    remoteMixin.content?.put(p, view.filters);
     if (feeds.includes(view.feed)) p.set("feed", view.feed);
     const sort = remoteMixin.sortLink?.(view.sort);
     if (sort) p.set("sort", sort);
@@ -275,6 +281,7 @@ const app = createApp({
     findTag: "",
     findAuthor: "",
     findHideTag: "",
+    bookSteps: remoteMixin.content?.steps || [],
     resumeOffer: false,
     guideInvite: false,
     guideList: [],
@@ -406,7 +413,7 @@ const app = createApp({
     },
     localDraft() {
       const f = this.draft;
-      return !!(f.tags.length || f.exclude.trim() || f.ui || Number(f.min) > 0 ||
+      return !!(f.tags.length || f.exclude.trim() || f.books || f.ui || Number(f.min) > 0 ||
         f.hideAuthors.length || f.hideTags.length || f.unseen);
     },
     browseAddress() {
@@ -520,7 +527,7 @@ const app = createApp({
         ...(f.hideTags || []).map((t) => ["hideTag", "隐藏 #" + t]),
         ["unseen", f.unseen && "不看已浏览"],
         ["min", f.min && "收藏 ≥ " + f.min],
-        ["ui", f.ui && "带 UI 模板"],
+        ...(remoteMixin.content?.labels(f) || []),
       ].filter(([, v]) => v);
     },
     activePreset() {
@@ -820,10 +827,11 @@ const app = createApp({
       const hiddenTags = f.hideTags || [];
       // In the history list itself, "unseen" would hide everything.
       const unseen = f.unseen && this.tab !== "足迹" ? new Set(this.p.history) : null;
+      const fits = remoteMixin.content?.fits(f);
       return this.scope.filter(
         (c) =>
           matchesPartitions(c, f) &&
-          (!f.ui || c.has_ui_templates) &&
+          (!fits || fits(c)) &&
           (c.favorite_count || 0) >= Number(f.min || 0) &&
           !terms.some((t) => c.hay.includes(t)) &&
           !authors.some((a) =>
@@ -858,6 +866,15 @@ const app = createApp({
     resetDraft() {
       this.findTag = this.findAuthor = this.findHideTag = "";
       this.draft = blank();
+    },
+    // 世界书条数两头各填各的，拼成「最少-最多」。点上面的档位等于把两头一起填好。
+    bookEdge(i) {
+      return (this.draft.books || "-").split("-")[i];
+    },
+    setBookEdge(i, raw) {
+      const edges = (this.draft.books || "-").split("-");
+      edges[i] = String(raw).replace(/\D/g, "").slice(0, 6);
+      this.draft.books = edges.some(Boolean) ? edges.join("-") : "";
     },
     hideAuthor(a) {
       this.draft.hideAuthors.push({ id: a.id, user: a.user });

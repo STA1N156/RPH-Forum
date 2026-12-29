@@ -2255,6 +2255,21 @@ function readDiscoveryFilter(query) {
     return { conditions, params, cacheSuffix: JSON.stringify([genre, tagList, authors, titles]) };
 }
 
+// 按卡里的内容筛：books 是世界书条数「最少-最多」，两头都可以空着；ui=1 带变量 UI，ui=0 不带。
+// 写得不对就当没选。返回值写进缓存键，等价的写法共用一份。
+function applyContentFilter(query, discovery) {
+    const { conditions, params } = discovery;
+    const range = /^(\d{0,6})-(\d{0,6})$/.exec(String(query.books ?? ''));
+    let min = Number(range?.[1] || 0), max = range?.[2] ? Number(range[2]) : null;
+    if (max !== null && min > max) [min, max] = [max, min];
+    if (min > 0) { conditions.push('COALESCE(cc.worldbook_entry_count, 0) >= ?'); params.push(min); }
+    if (max !== null) { conditions.push('COALESCE(cc.worldbook_entry_count, 0) <= ?'); params.push(max); }
+    const ui = query.ui === '1' || query.ui === '0' ? query.ui : '';
+    if (ui) conditions.push('COALESCE(cc.has_ui_templates, 0) = ' + ui);
+    discovery.byContent = min > 0 || max !== null || Boolean(ui);
+    return [min, max, ui];
+}
+
 // 频道数量和作品列表必须使用同一组可见条件。旧工作台只传单个 audience。
 function readCatalogFilter(req) {
     const discovery = readDiscoveryFilter(req.query);
@@ -2275,7 +2290,8 @@ function readCatalogFilter(req) {
     if (onlyR18 && excludeR18) conditions.push('0');
     else if (onlyR18) conditions.push(R18_CARD);
     else if (excludeR18) conditions.push(NON_R18_CARD);
-    discovery.cacheSuffix = JSON.stringify([discovery.cacheSuffix, audiences, excludeR18, onlyR18]);
+    const content = applyContentFilter(req.query, discovery);
+    discovery.cacheSuffix = JSON.stringify([discovery.cacheSuffix, audiences, excludeR18, onlyR18, ...content]);
     return discovery;
 }
 
@@ -4677,7 +4693,7 @@ async function listCards(req, res, next, send = sendCardListCache) {
         // skips COUNT. Keep separate cache entries for the paginated explorer and its totals.
         const ranking = publicCardRanking(req.query);
         const homeShelf = !ranking && req.query.shelf === '1' && listView && !idsOnly && !mineOnly && !authorId
-            && zone === 'reviewed' && !searchQuery && !tagFilter && !offset && limit <= 42
+            && zone === 'reviewed' && !searchQuery && !tagFilter && !discovery.byContent && !offset && limit <= 42
             && HOME_SHELVES.includes(sortMode);
         const pageKey = idsOnly ? 'ids' : `${homeShelf ? 'shelf' : listView ? 'list' : 'full'}-${limit}-${offset}`;
         const representation = `${ranking ? 'ranking-' : ''}${pageKey}-${filterHash}${expandedExcerpt ? '-expanded' : ''}`;
@@ -4850,7 +4866,7 @@ async function listCards(req, res, next, send = sendCardListCache) {
         }
 
         // 看收益区这一队时，顺带告诉审核台无收益区还有几件，不用多发一次请求。
-        if (queue === 'revenue' && !searchQuery && !tagFilter) {
+        if (queue === 'revenue' && !searchQuery && !tagFilter && !discovery.byContent) {
             const other = await readGet(`SELECT COUNT(*) AS count FROM ${catalog} cc ${joinClause} ${whereClause.replace(`NOT (${FREE_ZONE_CARD})`, FREE_ZONE_CARD)}`,
                 [...joinParams, ...params]);
             res.set('X-Free-Queue-Count', String(other.count));

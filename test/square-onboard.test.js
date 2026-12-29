@@ -95,7 +95,7 @@ test("the 12 steps point to the intended controls on desktop and mobile", () => 
       control("#newest .rail-title"),
       control("#releases .rail-title"),
       control(".search"),
-      control(".wx-refine .wx-tag-options"),
+      control(".wx-refine .wx-tag-list"),
       control(".rd-open-sec .wx-frame-block"),
       control(".rd-bottom .rd-save"),
       control(".rd-bottom .rd-get"),

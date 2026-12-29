@@ -1039,6 +1039,32 @@
                     <label v-for="(name,key) in audienceNames" :key="key"><input type="checkbox" v-model="draft.audiences" :value="key">{{name}}</label>
                   </div>
                 </div>
+                <div class="wx-inside">
+                  <div class="wx-tool-row">
+                    <span>
+                      <ico n="BookOpen"></ico>
+                      世界书条目
+                    </span>
+                    <div class="wx-range" role="group" aria-label="自己填世界书条数">
+                      <input type="number" min="0" inputmode="numeric" placeholder="最少" aria-label="世界书最少多少条" :value="bookEdge(0)" @input="setBookEdge(0,$event.target.value)" @focus="$event.target.select()" />
+                      <i aria-hidden="true">–</i>
+                      <input type="number" min="0" inputmode="numeric" placeholder="最多" aria-label="世界书最多多少条" :value="bookEdge(1)" @input="setBookEdge(1,$event.target.value)" @focus="$event.target.select()" />
+                      <span>条</span>
+                    </div>
+                  </div>
+                  <div class="wx-tag-options" role="group" aria-label="世界书条目">
+                    <button type="button" v-for="[value,name] in bookSteps" :key="value" :aria-pressed="draft.books===value" @click="draft.books=value">{{name}}</button>
+                  </div>
+                  <div class="wx-tool-row">
+                    <span>
+                      <ico n="PanelsTopLeft"></ico>
+                      变量 UI
+                    </span>
+                    <div class="wx-toggle" role="group" aria-label="变量 UI">
+                      <button type="button" v-for="[value,name] in [['','不限'],['1','有'],['0','没有']]" :key="value" :aria-pressed="draft.ui===value" @click="draft.ui=value">{{name}}</button>
+                    </div>
+                  </div>
+                </div>
                 <div class="wx-tool-row">
                   <span>
                     <ico n="Tags"></ico>
@@ -1053,7 +1079,7 @@
                   <ico n="Search"></ico>
                   <input type="search" v-model="findTag" placeholder="搜索标签" aria-label="搜索标签" />
                 </label>
-                <div class="wx-tag-options" role="group" aria-label="作品标签">
+                <div class="wx-tag-options wx-tag-list" role="group" aria-label="作品标签">
                   <button
                     type="button"
                     v-for="tag in [...new Set([...draft.tags,...tagSuggestions])]"
@@ -1113,13 +1139,6 @@
                     最低收藏数
                   </span>
                   <input type="number" min="0" inputmode="numeric" v-model.number="draft.min" @focus="$event.target.select()" />
-                </label>
-                <label class="wx-tool-row">
-                  <span>
-                    <ico n="PanelsTopLeft"></ico>
-                    只看带 UI 模板的作品
-                  </span>
-                  <input class="wx-switch" type="checkbox" role="switch" v-model="draft.ui" />
                 </label>
                 <div class="wx-tools-footer">
                   <button type="button" @click="resetDraft">
