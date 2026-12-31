@@ -4370,8 +4370,26 @@ app.post('/api/authors/:id/follow', authenticateUser, (req, res) => {
     }
 });
 
+// 下架后作者已经改好、等复核的卡。不并进待审，只在「下架管理」标签上写数，再每天提醒一次。
+const REVISED_HOLDS = `FROM card_visibility v JOIN character_card_catalog cc ON cc.id = v.card_id WHERE v.moderation_state = 'revised'`;
+const revisedHoldCount = () => db.prepare(`SELECT COUNT(*) ${REVISED_HOLDS}`).pluck().get();
+const beijingDay = time => Math.floor((time + 8 * 3600000) / 86400000);
+// 审核员当天（北京时间）第一次读消息时写下这条，看过就不再亮；没复核完，第二天换一条新的再提醒。
+// 全部处理完就收起，之后又有人改好会重新提醒。自己的卡只能由别人复核，不提醒自己。
+function remindRevisedHolds(userId) {
+    const names = db.prepare(`SELECT cc.name ${REVISED_HOLDS} AND cc.uploader_user_id IS NOT ? ORDER BY v.revised_at`).pluck().all(userId);
+    const last = db.prepare("SELECT created_at FROM user_notifications WHERE user_id = ? AND type = 'hold_revised' ORDER BY id DESC LIMIT 1").get(userId);
+    const due = names.length > 0 && (!last || beijingDay(Date.parse(last.created_at)) < beijingDay(Date.now()));
+    if (due || (last && !names.length)) db.transaction(() => {
+        db.prepare("DELETE FROM user_notifications WHERE user_id = ? AND type = 'hold_revised'").run(userId);
+        if (due) insertNotification({ userId, type: 'hold_revised' });
+    }).immediate();
+    return names;
+}
+
 app.get('/api/notifications', authenticateUser, (req, res) => {
     try {
+        const revised = isModeratorUser(req.user) ? remindRevisedHolds(req.user.id) : [];
         const readId = Number(db.prepare('SELECT notifications_read_id FROM users WHERE id = ?').get(req.user.id)?.notifications_read_id || 0);
         const rows = db.prepare(
             `SELECT n.id, n.type, n.card_id, n.template_id, n.list_id, n.created_at, tip.cookies AS tip_cookies, tip.message AS tip_message,
@@ -4398,6 +4416,7 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
             .filter(row => {
                 if (row.type === 'card_approval_note') return row.approval_note;
                 if (row.type === 'card_hold') return row.card_owner_id === req.user.id && row.moderation_reason;
+                if (row.type === 'hold_revised') return revised.length > 0;
                 return row.actor_id && !row.restricted_id
                     && (!row.card_id || (row.card_name && isPublicCardStatus(row.card_status)))
                     && (!row.template_id || (row.template_title && row.template_status === 'approved'))
@@ -4413,7 +4432,10 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
                 card_id: row.type === 'card_approval_note' && row.card_owner_id !== req.user.id ? null : row.card_id,
                 template_id: row.template_id,
                 list_id: row.list_id,
-                target_name: row.approval_card_name || row.card_name || row.template_title || row.list_title || '',
+                // 没刷新的旧页面不认识这种提醒，会把 target_name 当作品名显示，所以写成一句能看懂的话。
+                target_name: row.type === 'hold_revised' ? `${revised.length} 张下架的卡改好了，等复核`
+                    : row.approval_card_name || row.card_name || row.template_title || row.list_title || '',
+                ...(row.type === 'hold_revised' && { count: revised.length, names: revised.slice(0, 3) }),
                 ...(row.type === 'card_approval_note' && { approval_note: row.approval_note }),
                 ...(row.type === 'card_hold' && { moderation_reason: row.moderation_reason }),
                 tip_cookies: row.tip_cookies,
@@ -4865,6 +4887,7 @@ async function listCards(req, res, next, send = sendCardListCache) {
             if (idsOnly) return res.set('Cache-Control', 'no-store').json(rankedPage.map(row => row.id));
         }
 
+        if (reviewQueue) res.set('X-Revised-Hold-Count', String(revisedHoldCount()));
         // 看收益区这一队时，顺带告诉审核台无收益区还有几件，不用多发一次请求。
         if (queue === 'revenue' && !searchQuery && !tagFilter && !discovery.byContent) {
             const other = await readGet(`SELECT COUNT(*) AS count FROM ${catalog} cc ${joinClause} ${whereClause.replace(`NOT (${FREE_ZONE_CARD})`, FREE_ZONE_CARD)}`,

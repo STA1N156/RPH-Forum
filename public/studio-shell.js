@@ -291,8 +291,9 @@ const StudioShell = (() => {
       return this.modTab === "queue" && this.reviewZone === "free" ? "free" : this.modTab;
     },
     // 待审角色卡、UI 模板各几件：侧栏、分页签和类型切换上都显示，模板队列也不会被漏看。
-    // free 是无收益区那一队，随收益区的响应一起带回来，不单独请求。
-    reviewCounts: { cards: null, templates: null, free: null },
+    // free 是无收益区那一队，revised 是下架后作者改好、等复核的，都随待审的响应一起带回来，不单独请求。
+    // revised 不算进待审总数，只写在「下架管理」标签上。
+    reviewCounts: { cards: null, templates: null, free: null, revised: null },
     // 创作中心资料卡上的数字。没取到时显示横杠，位置先占好。
     stats: null,
     get statList() {
@@ -685,8 +686,12 @@ const StudioShell = (() => {
     el.animate([{ opacity: 0, transform: dir === "back" ? "translateX(-18px)" : "translateX(18px)" }, { opacity: 1, transform: "none" }],
       { duration: 280, easing: "cubic-bezier(.2,.8,.2,1)" });
   }
-  function recordFreeCount(header) {
-    if (vm?.canModerate && /^\d+$/.test(header)) studio.reviewCounts.free = Number(header);
+  function recordSideCounts(headers) {
+    if (!vm?.canModerate) return;
+    for (const [key, name] of [["free", "X-Free-Queue-Count"], ["revised", "X-Revised-Hold-Count"]]) {
+      const count = headers.get(name);
+      if (/^\d+$/.test(count)) studio.reviewCounts[key] = Number(count);
+    }
   }
   async function requestReviewCount(kind) {
     if (embedded || !vm?.canModerate) return;
@@ -707,7 +712,7 @@ const StudioShell = (() => {
       });
       if (response.ok) {
         total = response.headers.get("X-Total-Count");
-        if (kind === "cards" && reviewRequests.get(kind) === controller) recordFreeCount(response.headers.get("X-Free-Queue-Count"));
+        if (kind === "cards" && reviewRequests.get(kind) === controller) recordSideCounts(response.headers);
       }
     } catch {
       // 未收到总数时保留未知状态，允许单独重试。
@@ -825,7 +830,7 @@ const StudioShell = (() => {
         if (previous && next.every((value, i) => value === previous[i])) return;
         vm.setReviewVisibility?.(false, false);
         for (const kind of ["cards", "templates"]) cancelReviewCount(kind);
-        studio.reviewCounts = { cards: null, templates: null, free: null };
+        studio.reviewCounts = { cards: null, templates: null, free: null, revised: null };
         studio.reviewCountFailed = { cards: false, templates: false };
       },
       { flush: "sync" },
@@ -1144,6 +1149,6 @@ const StudioShell = (() => {
   function closeFavorites() {
     if (entryAction === "favorites") finishEntry();
   }
-  return { studio, icon, bind, start, path, url, beginReviewList, requestReviewCount, recordFreeCount, glide, clearTagPosition,
+  return { studio, icon, bind, start, path, url, beginReviewList, requestReviewCount, recordSideCounts, glide, clearTagPosition,
     followMessage, closeFavorites, finishEmbedded };
 })();

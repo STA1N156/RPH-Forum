@@ -507,6 +507,31 @@ test("下架复核和预览超时只在当前栏目挂载，各加载一次，�
   }
 });
 
+test("点进下架管理先停在改好等复核的那几张，没有才看全部；标签上的数跟着变，不算进待审", async () => {
+  const counts = revised => ({ total: 347, needs_changes: 21, revised, rejected: 219, zone: 106 });
+  const open = async (known, revised) => {
+    const q = queue();
+    let mount;
+    Object.assign(q.browser, { onMounted(fn) { mount = fn; }, onUnmounted() {}, holdLabel() {} });
+    q.studio.reviewCounts = { cards: 5, templates: 0, free: 0, revised: known };
+    const panel = vm.runInContext(extract("const CardHolds =", "const RejectionHistory =") + "\nCardHolds", q.browser).setup({ authHeaders: q.viewer.userAuthHeaders });
+    mount();
+    const asked = [];
+    for (let i = 0; i < q.calls.length; i++) {
+      const state = q.calls[i].url.searchParams.get("state") || "";
+      asked.push(state);
+      q.calls[i].finish(null, { total: 1, limit: 20, rows: [{ id: "x" }], counts: counts(revised) });
+      await tick();
+    }
+    return { asked, shown: panel.state.value, badge: q.studio.reviewCounts.revised, total: q.studio.reviewTotal };
+  };
+  assert.deepEqual(await open(3, 3), { asked: ["revised"], shown: "revised", badge: 3, total: 5 });
+  assert.deepEqual(await open(0, 0), { asked: [""], shown: "", badge: 0, total: 5 });
+  assert.deepEqual(await open(null, 0), { asked: ["revised", ""], shown: "", badge: 0, total: 5 }, "从提醒直接点进来，还不知道有没有");
+  const html = read("studio.html");
+  assert.match(html, /key === 'card-holds' && studio\.reviewCounts\.revised" class="st-count"/);
+});
+
 test("切回工作台只自动刷新一轮，隐藏时不请求，通知在加载时不重发", () => {
   let time = 0, settings = 0, notices = 0;
   const ctx = { Date: { now: () => time }, document: { hidden: false }, notificationsLoading: { value: false },

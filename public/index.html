@@ -942,11 +942,13 @@
                 <li v-for="item in inbox.items" :key="item.id" :class="{unread:item.unread,still:!messageGo(item)}">
                   <button type="button" @click="openMessage(item)" :disabled="!messageGo(item)">
                     <i v-if="item.type==='card_hold'" class="sys"><ico n="CircleAlert"></ico></i>
+                    <i v-else-if="item.type==='hold_revised'" class="sys"><ico n="ShieldCheck"></ico></i>
                     <i v-else-if="item.type==='card_approval_note'" class="sys"><ico n="MessageSquareText"></ico></i>
                     <square-avatar v-else :uid="item.actor?.id" :at="item.actor?.avatar_updated_at"
                       :name="item.actor?.username||'?'"></square-avatar>
                     <span class="wx-inbox-body">
                       <template v-if="item.type==='card_hold'"><b>「{{item.target_name}}」已下架</b><small class="note">{{item.moderation_reason}}</small></template>
+                      <template v-else-if="item.type==='hold_revised'"><b>{{item.count}} 张下架的卡改好了，等你复核</b><small class="note">{{item.names.map(n=>'《'+n+'》').join('')}}{{item.count>item.names.length?' 等':''}}</small></template>
                       <template v-else-if="item.type==='card_approval_note'"><b>「{{item.target_name}}」已通过审核</b><small class="note">{{item.approval_note}}</small></template>
                       <span v-else class="line"><b>{{item.actor?.username}}</b> {{messageAction(item)}}<template v-if="item.target_name">「{{item.target_name}}」</template>{{item.type==='reply'?'的评论':''}}<template v-if="item.type==='tip'">{{item.tip_cookies}} 🍪<template v-if="item.tip_message">，留言「{{item.tip_message}}」</template></template></span>
                       <small>{{messageTime(item.created_at)}}<template v-if="messageGo(item)"> · {{messageGo(item)}}</template></small>

@@ -1830,6 +1830,9 @@ body.forum-shell {
     .card-holds .rejection-toolbar button, .hold-open, .visibility-actions button, .visibility-dialog button,
     .card-visibility-row button { min-height: 44px; }
     .card-holds .rejection-toolbar > button { padding-inline: 8px; }
+    /* 五个分类排成一行，放不下就左右滑，字不拆成两行 */
+    .card-holds .rejection-days { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+    .card-holds .rejection-days button { flex: none; padding-inline: 10px; white-space: nowrap; }
     .reader-visibility.is-private { padding: 12px; }
 }
 

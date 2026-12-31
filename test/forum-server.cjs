@@ -49,7 +49,7 @@ async function startForum(t, settings = {}) {
         }
         if (username) headers.Authorization = 'Bearer ' + tokens.get(username);
         const res = await fetch(base + endpoint, { method, headers, body: data && JSON.stringify(data) });
-        return { status: res.status, cache: res.headers.get('cache-control'), total: res.headers.get('x-total-count'), free: res.headers.get('x-free-queue-count'), body: await res.json() };
+        return { status: res.status, cache: res.headers.get('cache-control'), total: res.headers.get('x-total-count'), free: res.headers.get('x-free-queue-count'), revised: res.headers.get('x-revised-hold-count'), body: await res.json() };
     };
     const read = (endpoint, username) => call('GET', endpoint, username);
     // 管理员的登录放在 cookie 里，和用户的令牌是两套。

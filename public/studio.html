@@ -353,6 +353,9 @@
                                         <span v-if="item.type === 'card_hold'" class="notice-item__review-icon" aria-hidden="true">
                                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7v6m0 4v-.2"/></svg>
                                         </span>
+                                        <span v-else-if="item.type === 'hold_revised'" class="notice-item__review-icon" aria-hidden="true">
+                                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.6-7 9.5-4.1-1.9-7-5.2-7-9.5V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></svg>
+                                        </span>
                                         <span v-else-if="item.type === 'card_approval_note'" class="notice-item__review-icon" aria-hidden="true">
                                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><path stroke-linejoin="round" d="M4 4h16v12H9l-5 4z"/><path stroke-linecap="round" stroke-linejoin="round" d="m8 10 2.5 2.5 5-5"/></svg>
                                         </span>
@@ -363,6 +366,10 @@
                                             <template v-if="item.type === 'card_hold'">
                                                 <p class="notice-item__text"><b>「{{ item.target_name }}」已下架</b></p>
                                                 <p class="notice-item__review-note">{{ item.moderation_reason }}</p>
+                                            </template>
+                                            <template v-else-if="item.type === 'hold_revised'">
+                                                <p class="notice-item__text"><b>{{ item.count }} 张下架的卡改好了，等你复核</b></p>
+                                                <p class="notice-item__review-note">{{ item.names.map(name => '《' + name + '》').join('') }}{{ item.count > item.names.length ? ' 等' : '' }}</p>
                                             </template>
                                             <template v-else-if="item.type === 'card_approval_note'">
                                                 <p class="notice-item__text"><b>「{{ item.target_name }}」已通过审核</b></p>
@@ -532,7 +539,7 @@
               <button v-if="!canModerate && !viewingOwnCards" @click="studio.go('mytemplates')" class="st-sign"><st-icon name="FolderOpen"></st-icon>我的模板</button>
             </header>
             <nav v-if="isReviewQueue" class="mod-tabs" role="tablist" aria-label="审核分类" :data-tab="studio.modKey">
-              <button v-for="[key, label, icon] in studio.modTabs" :key="key" type="button" role="tab" :aria-selected="studio.modKey === key" @click="studio.modShow(key)"><st-icon :name="icon"></st-icon>{{ label }}<b v-if="key === 'queue' && studio.reviewTotal" class="st-count">{{ studio.reviewTotal }}</b><b v-else-if="key === 'free' && studio.reviewCounts.free" class="st-count">{{ studio.reviewCounts.free }}</b></button>
+              <button v-for="[key, label, icon] in studio.modTabs" :key="key" type="button" role="tab" :aria-selected="studio.modKey === key" @click="studio.modShow(key)"><st-icon :name="icon"></st-icon>{{ label }}<b v-if="key === 'queue' && studio.reviewTotal" class="st-count">{{ studio.reviewTotal }}</b><b v-else-if="key === 'free' && studio.reviewCounts.free" class="st-count">{{ studio.reviewCounts.free }}</b><b v-else-if="key === 'card-holds' && studio.reviewCounts.revised" class="st-count" title="作者改好了，等复核">{{ studio.reviewCounts.revised }}</b></button>
               <button type="button" class="xr-help" @click="guide('review')" title="小R 讲解审核台"><st-icon name="BookOpen"></st-icon>小R 讲解</button>
             </nav>
             <details ref="archiveInbox" id="archive-inbox" v-if="isReviewQueue && studio.modTab === 'archives'" open class="quota-inbox mod-panel">

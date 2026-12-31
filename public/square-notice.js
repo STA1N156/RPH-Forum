@@ -315,6 +315,7 @@ const noticeMixin = (() => {
       },
       messageGo(item) {
         if (item.type === "card_hold") return item.card_id ? "查看下架原因" : "";
+        if (item.type === "hold_revised") return "去复核";
         if (item.type === "card_approval_note") return item.card_id ? "查看审核建议" : "";
         if (item.list_id || (item.type === "reply" && (item.card_id || item.template_id))) return "查看评论";
         if (item.card_id) return "查看作品";
@@ -324,6 +325,7 @@ const noticeMixin = (() => {
         if (!this.messageGo(item)) return;
         if (item.type === "card_hold" || item.type === "card_approval_note")
           return this.studio("card", item.card_id);
+        if (item.type === "hold_revised") return this.studio("card-holds");
         if (item.list_id) return this.openList(item.list_id + "/talk");
         if (item.template_id && !item.card_id)
           return this.studio("template", item.template_id, item.type === "reply" ? "comments" : "");

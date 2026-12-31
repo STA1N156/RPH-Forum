@@ -625,13 +625,18 @@ const CardHolds = {
                 if (controller.signal.aborted) return;
                 if (next > 1 && !data.rows.length) return load(1);
                 report.value = data;
+                StudioShell.studio.reviewCounts.revised = data.counts.revised;
             } catch (err) {
                 if (!controller.signal.aborted) error.value = err.name === 'Error' ? err.message : '读取下架记录失败。';
             } finally {
                 if (request === controller) busy.value = false;
             }
         }
-        onMounted(() => load());
+        // 有改好等复核的就先看它们，不用在几百张里找；没有就看全部。还不知道有没有时先当作有，取回来是空的再换。
+        onMounted(async () => {
+            await load(1, StudioShell.studio.reviewCounts.revised === 0 ? '' : 'revised');
+            if (state.value === 'revised' && report.value?.counts.revised === 0) load(1, '');
+        });
         onUnmounted(() => request?.abort());
         const refresh = () => {
             if (panel.value?.open) return load(page.value);
@@ -2885,7 +2890,7 @@ const app = createApp({
                     const data = await response.json();
                     if (!active()) return null;
                     if (attempt.signal.aborted) throw timeoutError();
-                    return { data, totalHeader: response.headers.get('X-Total-Count'), freeHeader: response.headers.get('X-Free-Queue-Count') };
+                    return { data, totalHeader: response.headers.get('X-Total-Count'), headers: response.headers };
                 } catch (error) {
                     if (!active()) return null;
                     const expired = attempt.signal.aborted;
@@ -2998,7 +3003,7 @@ const app = createApp({
                     requestedQuery || requestedTag || ['updated', 'featured', 'following'].includes(requestedSort), force);
                 const result = await pending;
                 if (!result || controller.signal.aborted) return;
-                const { data, totalHeader, freeHeader } = result;
+                const { data, totalHeader, headers } = result;
                 const items = Array.isArray(data) ? data : (data.items || []);
                 const activeZone = contentSection.value === 'unreviewed' ? 'unreviewed' : 'reviewed';
                 if (queue && queue !== StudioShell.studio.reviewZone) return;
@@ -3017,7 +3022,7 @@ const app = createApp({
                 const edition = [];
                 if (!review) cacheCatalogPage(cardPageCache, queryKey, requestedPage, { items: pageItems, total, edition });
                 if (recordCount) recordCount(totalHeader);
-                if (review) StudioShell.recordFreeCount(freeHeader);
+                if (review) StudioShell.recordSideCounts(headers);
                 editionRanked.value = edition;
                 cards.value = pageItems;
                 cardCatalogTotal.value = total;
@@ -5846,6 +5851,7 @@ const app = createApp({
         const opensComments = item => item.type === 'reply' && Boolean(item.card_id || item.template_id);
         const notificationDestination = item => {
             if (item.type === 'card_hold') return item.card_id ? '查看下架原因和作品详情' : '';
+            if (item.type === 'hold_revised') return '去下架管理复核';
             if (item.type === 'card_approval_note') return item.card_id ? '查看卡内审核建议' : '';
             if (item.list_id || opensComments(item)) return '查看评论';
             return item.actor?.id ? '进入 ' + item.actor.username + ' 的主页' : '';
@@ -5873,6 +5879,7 @@ const app = createApp({
             StudioShell.followMessage();
             showNotifications.value = false;
             if (item.type === 'card_approval_note' || item.type === 'card_hold') return openCardFromLink(item.card_id);
+            if (item.type === 'hold_revised') return openReviewInbox('card-holds');
             // 书单在广场那一页，打开后会自己翻到评论。
             if (item.list_id) return location.assign('/?v=5#lists/' + item.list_id + '/talk');
             if (!opensComments(item)) {
