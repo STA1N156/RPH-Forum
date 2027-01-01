@@ -6,7 +6,7 @@ function askForRejection(scope, subject) {
     dialog.setAttribute('aria-labelledby', 'rejection-title');
     dialog.innerHTML = `<form method="dialog">
         <h2 id="rejection-title"></h2>
-        <label>退回原因<textarea name="reason" rows="3" maxlength="500" required autofocus></textarea></label>
+        <label>退回原因<textarea name="reason" rows="3" maxlength="2000" required autofocus></textarea></label>
         <label class="rejection-toggle"><input type="checkbox" name="pause"><span></span></label>
         <label class="rejection-duration" hidden>暂停时长（小时）<input name="hours" type="number" min="1" step="1" value="12" required disabled></label>
         <footer><button type="button">取消</button><button type="submit">确认退回</button></footer>
@@ -15,7 +15,9 @@ function askForRejection(scope, subject) {
     const { reason, pause, hours } = form.elements;
     dialog.querySelector('h2').textContent = isCard ? '退回「' + subject + '」' : '退回 ' + subject + ' 的补档申请';
     dialog.querySelector('.rejection-toggle span').textContent = isCard ? '设置角色卡投稿冷静期（新卡发布、原卡修改和重提均暂停）' : '同时暂停作者再次申请补档';
-    reason.placeholder = isCard ? '至少 10 个字，作者可见' : '请说明原因，作者可见';
+    // 补档申请的回复仍是 500 字，和服务器一致。
+    reason.maxLength = isCard ? 2000 : 500;
+    reason.placeholder = isCard ? '至少 10 个字，最多 2000 字，作者可见' : '请说明原因，作者可见';
     reason.oninput = () => reason.setCustomValidity('');
     pause.onchange = () => {
         hours.disabled = !pause.checked;
@@ -85,7 +87,7 @@ function askTemplateRejection(subject) {
     dialog.setAttribute('aria-labelledby', 'template-rejection-title');
     dialog.innerHTML = `<form method="dialog">
         <h2 id="template-rejection-title"></h2>
-        <label>退回原因<textarea name="reason" rows="3" maxlength="500" autofocus placeholder="可以不写；写了作者能看到"></textarea></label>
+        <label>退回原因<textarea name="reason" rows="3" maxlength="2000" autofocus placeholder="可以不写；写了作者能看到"></textarea></label>
         <footer><button type="button">取消</button><button type="submit">确认退回</button></footer>
     </form>`;
     dialog.querySelector('h2').textContent = '退回模板「' + subject + '」';

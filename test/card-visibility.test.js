@@ -156,7 +156,7 @@ test('a hold survives author edits and unhiding, and only the latest revision ca
     await request('GET', queue, player, undefined, 403);
     await request('PUT', hold, null, action, 401);
     await request('PUT', hold, author, action, 403);
-    for (const invalid of ['   ', '字'.repeat(501)]) {
+    for (const invalid of ['   ', '字'.repeat(2001)]) {
         await request('PUT', hold, reviewer, { action: 'hold', reason: invalid }, 400);
     }
     await request('PUT', hold, reviewer, action);

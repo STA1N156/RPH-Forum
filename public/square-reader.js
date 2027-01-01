@@ -407,8 +407,8 @@ const SquareReader = {
       const action = this.action;
       if (!this.moderationActions[action] || this.modBusy || !this.data || this.disposed) return;
       const reason = this.reason.trim();
-      if (action === "hold" && (!reason || Array.from(reason).length > 500)) {
-        this.modError = "请填写下架原因，最多 500 字";
+      if (action === "hold" && (!reason || Array.from(reason).length > 2000)) {
+        this.modError = "请填写下架原因，最多 2000 字";
         return;
       }
       if (action === "heat" && Object.values(this.heatForm).some(n => !Number.isSafeInteger(n) || n < 0)) {
@@ -933,7 +933,7 @@ const SquareReader = {
       <p>「{{card.name}}」</p>
       <template v-if="action==='hold'">
         <label>下架原因，作者会收到通知
-          <textarea v-model="reason" autofocus required rows="4" placeholder="请写明需要修改的地方，最多 500 字"></textarea>
+          <textarea v-model="reason" autofocus required rows="4" placeholder="请写明需要修改的地方，最多 2000 字"></textarea>
         </label>
       </template>
       <template v-else-if="action==='heat'">

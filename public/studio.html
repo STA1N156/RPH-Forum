@@ -889,7 +889,7 @@
                                     <button type="button" class="mod-approve" @click="reviewTemplate(template, 'approved')"><st-icon name="Check"></st-icon>通过</button>
                                 </div>
                                 <div v-if="template.review_status === 'rejected' && template.rejection_reason" class="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
-                                    退回原因：{{ template.rejection_reason }}
+                                    <review-reason label="退回原因：" :text="template.rejection_reason"></review-reason>
                                 </div>
                             </div>
 
@@ -1020,11 +1020,11 @@
                             </div>
                             <div v-if="currentTab === 'mine' && isSelf(card.uploader_user_id) && card.pending_revision" class="revision-status" :class="card.pending_revision.status">
                                 <template v-if="card.pending_revision.status === 'pending'">新版审核中，广场上暂时显示现在的版本，过审后自动替换。</template>
-                                <template v-else>新版被退回：{{ card.pending_revision.rejection_reason }}（广场上仍是现在的版本）</template>
+                                <template v-else>新版被退回，广场上仍是现在的版本。<review-reason label="退回原因：" :text="card.pending_revision.rejection_reason || ''"></review-reason></template>
                                 <button v-if="card.pending_revision.status === 'rejected'" @click.stop="startEditCard(card)" class="resubmit-link">修改后重新送审</button>
                             </div>
                             <div v-if="card.review_status === 'rejected' && card.rejection_reason" class="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-600">
-                                {{ isSystemRejection(card.rejection_reason) ? '系统下架：' : '退回原因：' }}{{ card.rejection_reason }}
+                                <review-reason :label="isSystemRejection(card.rejection_reason) ? '系统下架：' : '退回原因：'" :text="card.rejection_reason"></review-reason>
                                 <button v-if="isSelf(card.uploader_user_id)" @click.stop="startEditCard(card)" class="resubmit-link">修改后重新送审</button>
                             </div>
                         </div>
@@ -1112,10 +1112,10 @@
                 <p class="visibility-name">「{{ visibilityTarget.name }}」</p>
                 <template v-if="visibilityTarget.action === 'hold'">
                     <p>作者会收到下架原因。作品修改后，需经复核才能恢复。</p>
-                    <label for="hold-reason">下架原因 <small>{{ visibilityReasonLength }} / 500</small></label>
-                    <textarea id="hold-reason" v-model="visibilityReason" rows="4" :aria-invalid="visibilityReasonLength > 500" autofocus required
+                    <label for="hold-reason">下架原因 <small>{{ visibilityReasonLength }} / 2000</small></label>
+                    <textarea id="hold-reason" v-model="visibilityReason" rows="4" :aria-invalid="visibilityReasonLength > 2000" autofocus required
                         :disabled="visibilityBusy" placeholder="写清楚哪里有问题，作者需要怎样修改"></textarea>
-                    <p v-if="visibilityReasonLength > 500" role="alert">下架原因不能超过 500 字。</p>
+                    <p v-if="visibilityReasonLength > 2000" role="alert">下架原因不能超过 2000 字。</p>
                 </template>
                 <p v-else-if="visibilityTarget.action === 'restore'">
                     {{ visibilityTarget.moderation_state === 'revised' ? '请确认已查看最新版本，问题已解决。' : '作者还没有修改作品。仅在误下架时撤销。' }}
@@ -1128,7 +1128,7 @@
                 <div class="delete-confirm-actions">
                     <button type="button" :disabled="visibilityBusy" @click="visibilityDialog.close()">取消</button>
                     <button type="submit" :class="visibilityTarget.action === 'hold' ? 'delete-confirm-danger' : 'visibility-primary'"
-                            :disabled="visibilityBusy || (visibilityTarget.action === 'hold' && (!visibilityReasonLength || visibilityReasonLength > 500))">
+                            :disabled="visibilityBusy || (visibilityTarget.action === 'hold' && (!visibilityReasonLength || visibilityReasonLength > 2000))">
                         {{ visibilityBusy ? '正在保存…' : visibilityTarget.title }}
                     </button>
                 </div>

@@ -772,7 +772,20 @@ const PreviewTimeouts = {
         </details>`
 };
 
+// 退回原因：分行照审核员写的显示。长的先收起来，免得把作品卡片撑得很高。
+const ReviewReason = {
+    props: { label: { type: String, default: '' }, text: { type: String, default: '' } },
+    setup(props) {
+        const open = ref(false);
+        const long = computed(() => props.text.length > 150 || props.text.split('\n').length > 6);
+        return { open, long };
+    },
+    template: `<div><p class="review-reason" :class="{ 'is-folded': long && !open }">{{ label }}{{ text }}</p>
+        <button v-if="long" type="button" class="review-reason-more" :aria-expanded="String(open)" @click.stop="open = !open">{{ open ? '收起' : '看全部' }}</button></div>`
+};
+
 const RejectionHistory = {
+    components: { ReviewReason },
     props: { authHeaders: { type: Function, required: true } },
     emits: ['open-card'],
     setup(props) {
@@ -848,7 +861,7 @@ const RejectionHistory = {
                         <strong v-else>{{ row.name || '未命名角色卡' }}</strong>
                         <span class="rejection-status" :class="{ 'is-pending': row.current_status === 'pending' }">{{ statusLabel[row.current_status] || '作品已移除' }}</span>
                     </div>
-                    <p class="rejection-reason">{{ row.reason || '未记录退回原因' }}</p>
+                    <review-reason class="rejection-reason" :text="row.reason || '未记录退回原因'"></review-reason>
                     <div class="rejection-attribution"><span>{{ row.reviewer || '审核员' }} 退回</span><span v-if="row.pause_hours">当时设置投稿冷静期 {{ row.pause_hours }} 小时</span></div>
                 </div>
             </article>
@@ -939,7 +952,7 @@ const app = createApp({
     components: {
         AuthorUploadRules: authorRules.component,
         AuthorUploadGate: uploadComponent('/author-upload-gate.js').component,
-        WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, RejectionHistory, PreviewTimeouts, CardHolds, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
+        WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, ReviewReason, RejectionHistory, PreviewTimeouts, CardHolds, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
     setup() {
         const defaultAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==';
 
@@ -4643,7 +4656,7 @@ const app = createApp({
             const { id, action, visibility_version, moderation_state } = target;
             const authorAction = action === 'hide' || action === 'show';
             const reason = visibilityReason.value.trim();
-            if (action === 'hold' && (!reason || visibilityReasonLength.value > 500)) return;
+            if (action === 'hold' && (!reason || visibilityReasonLength.value > 2000)) return;
             const path = (authorAction ? '/api/cards/' : '/api/moderation/cards/') + encodeURIComponent(id)
                 + (authorAction ? '/visibility' : '/hold');
             const body = authorAction ? { hidden: action === 'hide' } : { action };

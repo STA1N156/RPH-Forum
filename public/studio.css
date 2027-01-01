@@ -2617,6 +2617,26 @@ html[data-nav="back"] { --nav-in: -26px; --nav-out: 12px; }
   margin-left: auto;
 }
 
+/* 退回原因：分行显示，长的先收到六行 */
+.review-reason {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.review-reason.is-folded {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+.review-reason-more {
+  padding: 4px 0;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* 已公开作品的新版：审核队列里标出「已公开作品的更新」，作者自己的列表里写清新版的状态。 */
 .studio .mod-wait.mod-update {
   color: color-mix(in srgb, #d9a23a 80%, var(--c-text));

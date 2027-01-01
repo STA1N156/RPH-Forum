@@ -1810,6 +1810,10 @@ function sendVerificationCodeEmail({ email, code, purpose }) {
     });
 }
 
+// 退回、下架的原因和通过时的审核建议，作者都会看到，一样最多 2000 字。超了就提示，不悄悄截掉。
+const REVIEW_TEXT_MAX = 2000;
+const reviewTextTooLong = text => text.length > REVIEW_TEXT_MAX * 2 || [...text].length > REVIEW_TEXT_MAX;
+
 function sendReviewResultEmail({ to, username, itemType, title, status, reason, approvalNote = '' }) {
     const approved = status === 'approved';
     const resultText = approved ? '已通过' : '未通过';
@@ -1818,7 +1822,7 @@ function sendReviewResultEmail({ to, username, itemType, title, status, reason, 
     sendResendEmailQuietly({
         to,
         subject: `你的${itemType}审核${resultText}`,
-        html: `<p>${escapeHtml(username || '你好')}，你的${escapeHtml(itemType)}「${escapeHtml(title)}」审核${escapeHtml(resultText)}。</p>${reason ? `<p>原因：${escapeHtml(reason)}</p>` : ''}`
+        html: `<p>${escapeHtml(username || '你好')}，你的${escapeHtml(itemType)}「${escapeHtml(title)}」审核${escapeHtml(resultText)}。</p>${reason ? `<p>原因：${escapeHtml(reason).replace(/\r?\n/g, '<br>')}</p>` : ''}`
             + (note ? `<p>审核建议：</p><blockquote>${escapeHtml(note).replace(/\r?\n/g, '<br>')}</blockquote>` : ''),
         text: `${username || '你好'}，你的${itemType}「${title}」审核${resultText}。${reasonText}`
             + (note ? `\n审核建议：\n${note}` : '')
@@ -5221,10 +5225,11 @@ app.post('/api/ui-templates', requireUserOrAdmin, (req, res) => {
 app.put('/api/admin/ui-templates/:id/review', requireModeration, (req, res) => {
     try {
         const status = String(req.body.status || '').trim();
-        const reason = String(req.body.reason || '').trim().slice(0, 500);
+        const reason = String(req.body.reason || '').trim();
         if (!['approved', 'rejected'].includes(status)) {
             return res.status(400).json({ error: '无效的审核状态' });
         }
+        if (reviewTextTooLong(reason)) return res.status(400).json({ error: `退回原因最多 ${REVIEW_TEXT_MAX} 字` });
         const template = db.prepare(
             `SELECT ut.id, ut.title, ut.review_status, ut.uploader_user_id,
                     u.username, u.email, u.email_verified
@@ -6744,8 +6749,8 @@ app.put('/api/moderation/cards/:id/hold', requireModeration, (req, res) => {
     const { action, reason, visibility_version: version } = req.body || {};
     if (!['hold', 'restore'].includes(action)) return res.status(400).json({ error: '下架操作无效' });
     const hold = action === 'hold';
-    if (hold && (typeof reason !== 'string' || !reason.trim() || [...reason.trim()].length > 500)) {
-        return res.status(400).json({ error: '请填写下架原因，最多 500 字，作者会看到这段话' });
+    if (hold && (typeof reason !== 'string' || !reason.trim() || reviewTextTooLong(reason.trim()))) {
+        return res.status(400).json({ error: `请填写下架原因，最多 ${REVIEW_TEXT_MAX} 字，作者会看到这段话` });
     }
     const { id } = req.params;
     const result = db.transaction(() => {
@@ -9052,10 +9057,11 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
         const status = String(req.body.status || '').trim();
         const pauseHours = reviewPauseHours(req.body, status);
         if (pauseHours === null) return res.status(400).json({ error: '暂停时长无效' });
-        const reason = String(req.body.reason || '').trim().slice(0, 500);
+        const reason = String(req.body.reason || '').trim();
         if (!['approved', 'rejected'].includes(status)) {
             return res.status(400).json({ error: '审核状态无效' });
         }
+        if (reviewTextTooLong(reason)) return res.status(400).json({ error: `退回原因最多 ${REVIEW_TEXT_MAX} 字` });
         if (status === 'rejected' && [...reason].length < 10) {
             return res.status(400).json({ error: '退回原因至少写 10 个字，作者会看到它' });
         }
@@ -9066,9 +9072,8 @@ app.put('/api/admin/cards/:id/review', requireModeration, (req, res) => {
         }
         const approvalNote = (rawNote || '').trim();
         if (approvalNote && status !== 'approved') return res.status(400).json({ error: '通过时才能附上审核建议' });
-        const maxNoteLength = 2000;
-        if (approvalNote.length > maxNoteLength * 2 || [...approvalNote].length > maxNoteLength) {
-            return res.status(400).json({ error: `审核建议最多 ${maxNoteLength} 字` });
+        if (reviewTextTooLong(approvalNote)) {
+            return res.status(400).json({ error: `审核建议最多 ${REVIEW_TEXT_MAX} 字` });
         }
 
         const card = db.prepare(
