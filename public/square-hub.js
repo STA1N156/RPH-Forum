@@ -164,6 +164,8 @@ const SquareAPI = (() => {
         return null;
       });
       checkAccount();
+      // 账号被封禁：换到说明页。服务器已经记住这个浏览器，之后打开哪一页都一样。
+      if (res.status === 403 && data?.code === "USER_BANNED") location.replace("/banned");
       return { res, data };
     } catch (error) {
       if (expired && !caller?.aborted) throw Error("加载超时，请重试");
@@ -944,7 +946,7 @@ const hubMixin = {
       const version = this.navigationVersion;
       const review = new URLSearchParams(location.search).get("review");
       if (
-        ["archives", "card-holds", "rejections", "preview-timeouts"].includes(
+        ["archives", "card-holds", "rejections", "pauses", "preview-timeouts"].includes(
           review,
         )
       ) {

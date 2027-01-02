@@ -422,6 +422,7 @@ const StudioShell = (() => {
       ["archives", "补档申请", "FilePlus2"],
       ["card-holds", "下架管理", "CirclePause"],
       ["rejections", "今日退回", "History"],
+      ["pauses", "冷静期", "Hourglass"],
       ["preview-timeouts", "开场白超时", "Timer"],
     ],
     modShow(name) {
@@ -575,6 +576,7 @@ const StudioShell = (() => {
           "reviews",
           "archives",
           "rejections",
+          "pauses",
           "card-holds",
           "preview-timeouts",
         ].includes(name) &&
@@ -584,7 +586,7 @@ const StudioShell = (() => {
         return;
       }
       if (
-        ["archives", "rejections", "card-holds", "preview-timeouts"].includes(
+        ["archives", "rejections", "pauses", "card-holds", "preview-timeouts"].includes(
           name,
         )
       ) {

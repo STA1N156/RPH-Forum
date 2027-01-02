@@ -353,7 +353,7 @@
                                         <span v-if="item.type === 'card_hold'" class="notice-item__review-icon" aria-hidden="true">
                                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 7v6m0 4v-.2"/></svg>
                                         </span>
-                                        <span v-else-if="item.type === 'hold_revised'" class="notice-item__review-icon" aria-hidden="true">
+                                        <span v-else-if="item.type === 'hold_revised' || item.type.endsWith('_resumed')" class="notice-item__review-icon" aria-hidden="true">
                                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.6-7 9.5-4.1-1.9-7-5.2-7-9.5V6z"/><path d="m9 12 2.2 2.2L15.2 10"/></svg>
                                         </span>
                                         <span v-else-if="item.type === 'card_approval_note'" class="notice-item__review-icon" aria-hidden="true">
@@ -371,6 +371,7 @@
                                                 <p class="notice-item__text"><b>{{ item.count }} 张下架的卡改好了，等你复核</b></p>
                                                 <p class="notice-item__review-note">{{ item.names.map(name => '《' + name + '》').join('') }}{{ item.count > item.names.length ? ' 等' : '' }}</p>
                                             </template>
+                                            <p v-else-if="item.type.endsWith('_resumed')" class="notice-item__text"><b>{{ item.target_name }}</b></p>
                                             <template v-else-if="item.type === 'card_approval_note'">
                                                 <p class="notice-item__text"><b>「{{ item.target_name }}」已通过审核</b></p>
                                                 <p class="notice-item__review-note">{{ item.approval_note }}</p>
@@ -406,6 +407,7 @@
                           <template v-if="canModerate">
                             <button @click="studio.go('reviews')">审核队列</button>
                             <button @click="openReviewInbox('rejections')">驳回记录</button>
+                            <button @click="openReviewInbox('pauses')">冷静期</button>
                             <button @click="openReviewInbox('card-holds')">下架管理</button>
                             <button @click="openReviewInbox('preview-timeouts')">开场白超时</button>
                             <button @click="openQuotaInbox">补档申请审核</button>
@@ -571,7 +573,10 @@
                 :auth-headers="moderationAuthHeaders" :format-date="formatDate" :cover-binding="coverBinding" @open-card="openCardFromLink" @delete-card="deleteCard"></card-holds>
             <rejection-history v-if="isReviewQueue && studio.modTab === 'rejections'" class="mod-panel"
                 id="rejection-inbox" ref="rejectionHistory" :key="isAdmin ? 'admin' : currentUser.id" :auth-headers="moderationAuthHeaders"
-                @open-card="openCardFromLink"></rejection-history>
+                @open-card="openCardFromLink" @open-pauses="openReviewInbox('pauses')"></rejection-history>
+            <submission-pauses v-if="isReviewQueue && studio.modTab === 'pauses'" class="mod-panel"
+                id="submission-pauses" ref="submissionPauses" :key="isAdmin ? 'admin-pauses' : 'pauses-' + currentUser.id" :auth-headers="moderationAuthHeaders" :own-id="isAdmin ? 0 : currentUser.id"
+                @open-card="openCardFromLink" @open-author="openAuthor" @notify="showToast"></submission-pauses>
             <preview-timeouts v-if="isReviewQueue && studio.modTab === 'preview-timeouts'" class="mod-panel"
                 id="preview-timeouts" ref="previewTimeouts" :key="isAdmin ? 'admin-previews' : 'previews-' + currentUser.id"
                 :auth-headers="moderationAuthHeaders" @open-card="openCardFromLink"></preview-timeouts>
@@ -618,6 +623,9 @@
                             打赏
                         </button>
                         <follow-button class="author-follow" :following="viewingAuthor.following" :busy="followBusy" @toggle="toggleFollow(viewingAuthor.id, viewingAuthor.following)"></follow-button>
+                    </div>
+                    <div v-if="isAdmin && viewingAuthor.username && !isSelf(viewingAuthor.id)" class="author-actions">
+                        <a class="author-tip" :href="'/admin?user=' + encodeURIComponent(viewingAuthor.username) + '#users'"><st-icon name="UserX"></st-icon>{{ viewingAuthor.is_banned ? '已封禁，去解封' : '封禁账号' }}</a>
                     </div>
                 </div>
                 <div v-if="viewingAuthor.created_at && (viewingAuthor.bio || isSelf(viewingAuthor.id))" class="author-bio">

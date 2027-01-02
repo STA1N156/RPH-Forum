@@ -629,6 +629,96 @@ test('a moderation pause applies to new cards and all resubmissions by the same 
     assert.equal((await quota()).used, restored.limit);
 });
 
+test('审核员能看到正在生效的冷静期，也能提前解除，解除后马上能投稿', async t => {
+    const { base, db, request, account, author, moderator, reject, quota, seedPendingCard } = await startForum(t);
+    const other = await account('other', '100000002@qq.com');
+    const second = await account('reviewer2', '100000004@qq.com', true);
+    const list = async token => (await request('GET', '/api/moderation/submission-pauses', token)).rows;
+    const path = (id, scope = 'upload') => '/api/moderation/submission-pauses/' + id + '/' + scope;
+    assert.deepEqual(await list(moderator.token), []);
+
+    seedPendingCard('revision');
+    await reject('revision', 48);
+    const [row, ...rest] = await list(moderator.token);
+    assert.deepEqual(rest, []);
+    assert.deepEqual([row.user_id, row.username, row.scope, row.reviewer, row.hours, row.card_id, row.card_name, row.reason],
+        [author.id, 'author', 'upload', 'reviewer', 48, 'revision', 'revision', '请补充角色设定后再重新提交。']);
+    assert.equal(row.until_ms, (await quota()).upload_paused_until);
+    assert.equal((await request('GET', '/api/moderation/card-rejections?day=today', moderator.token)).rows[0].paused, 1);
+
+    // 只有审核员和管理员能看、能解除。
+    await request('GET', '/api/moderation/submission-pauses', author.token, undefined, 403);
+    await request('DELETE', path(author.id), author.token, undefined, 403);
+    await request('DELETE', path(author.id), other.token, undefined, 403);
+    await request('DELETE', path(author.id), null, undefined, 401);
+    await request('DELETE', path(author.id, 'comment'), moderator.token, undefined, 400);
+    await request('POST', '/api/cards', author.token, newCard('新作'), 429);
+
+    await request('DELETE', path(author.id), moderator.token);
+    assert.deepEqual(await list(moderator.token), []);
+    assert.equal((await quota()).upload_paused_until, null);
+    assert.equal((await request('GET', '/api/moderation/card-rejections?day=today', moderator.token)).rows[0].paused, 0);
+    assert.equal((await request('POST', '/api/cards', author.token, newCard('新作')))[0].review_status, 'pending');
+    // 再点一次不会报成功，也不会再发一条消息。
+    await request('DELETE', path(author.id), second.token, undefined, 404);
+    const notices = (await request('GET', '/api/notifications', author.token)).items.filter(item => item.type === 'upload_resumed');
+    assert.equal(notices.length, 1);
+    assert.match(notices[0].target_name, /冷静期提前解除/);
+    assert.equal(notices[0].unread, true);
+    const log = db.prepare("SELECT user_id, username, target_type, target_id, details FROM operation_logs WHERE action = 'lift_submission_pause'").all();
+    assert.equal(log.length, 1);
+    assert.deepEqual([log[0].user_id, log[0].username, log[0].target_type, log[0].target_id], [moderator.id, 'reviewer', 'user', String(author.id)]);
+    assert.deepEqual([JSON.parse(log[0].details).username, JSON.parse(log[0].details).scope], ['author', '投稿']);
+
+    // 先设长的、解除，再设短的：名单上写的是现在这次，不是上一次。
+    await request('PUT', '/api/cards/revision', author.token, { description: '改好了' });
+    await reject('revision', 5);
+    assert.equal((await list(moderator.token))[0].hours, 5);
+
+    // 管理员也能解除。
+    const cookie = await adminCookie(base);
+    const byAdmin = await fetch(base + path(author.id), { method: 'DELETE', headers: { Cookie: cookie, Origin: base } });
+    assert.equal(byAdmin.status, 200);
+    assert.deepEqual(await list(moderator.token), []);
+});
+
+test('补档暂停也在名单里能解除；审核员不能解自己的，作者删了卡也查得到原因', async t => {
+    const { db, request, account, author, moderator, reject, quota } = await startForum(t);
+    const second = await account('reviewer2', '100000004@qq.com', true);
+    const list = async () => (await request('GET', '/api/moderation/submission-pauses', moderator.token)).rows;
+    const path = (id, scope) => '/api/moderation/submission-pauses/' + id + '/' + scope;
+
+    const weekStart = (Date.parse((await quota()).resets_at) - 7 * 86400000) / 1000;
+    const { lastInsertRowid: requestId } = db.prepare("INSERT INTO card_submission_requests (user_id, week_start, requested, reason) VALUES (?, ?, 3, '想多传几张')").run(author.id, weekStart);
+    await request('PUT', '/api/moderation/submission-requests/' + requestId, moderator.token, { status: 'rejected', reply: '先把退回的改好', pause_hours: 24 });
+    const [card] = await request('POST', '/api/cards', author.token, newCard('要删的卡'));
+    await reject(card.id, 72);
+    await request('DELETE', '/api/cards/' + card.id, author.token);
+
+    const rows = await list();
+    assert.deepEqual(rows.map(row => [row.scope, row.hours, row.reason, row.card_id, row.card_name]), [
+        ['upload', 72, '请补充角色设定后再重新提交。', null, '要删的卡'],
+        ['request', 24, '先把退回的改好', null, null]
+    ]);
+    // 解除一种，另一种照旧。
+    await request('DELETE', path(author.id, 'request'), moderator.token);
+    assert.deepEqual((await list()).map(row => row.scope), ['upload']);
+    assert.ok((await quota()).upload_paused_until > Date.now());
+    assert.equal((await quota()).request_paused_until, null);
+
+    // 兼投稿的审核员被退回时也会进冷静期，要由别人来解。
+    db.prepare("INSERT INTO submission_pauses (user_id, scope, until_ms) VALUES (?, 'upload', ?)").run(second.id, Date.now() + 3600000);
+    await request('DELETE', path(second.id, 'upload'), second.token, undefined, 403);
+    const own = (await list()).find(row => row.user_id === second.id);
+    assert.equal(own.reviewer, undefined);
+    await request('DELETE', path(second.id, 'upload'), moderator.token);
+
+    // 到期的不列出来，也没有东西可解。
+    db.prepare("UPDATE submission_pauses SET until_ms = ? WHERE user_id = ?").run(Date.now() - 1, author.id);
+    assert.deepEqual(await list(), []);
+    await request('DELETE', path(author.id, 'upload'), moderator.token, undefined, 404);
+});
+
 test('each approved replacement can return the same work to the top of recent updates within a day', async t => {
     const { request, author, approve, reject, checkSlots } = await startForum(t);
     const [card] = await request('POST', '/api/cards', author.token, newCard('长椅'));

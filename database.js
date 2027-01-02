@@ -425,6 +425,10 @@ function initDatabase() {
     try { db.exec('ALTER TABLE users ADD COLUMN banned_at DATETIME'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE users ADD COLUMN banned_by_admin_id INTEGER'); } catch (e) { /* column exists */ }
     try { db.exec('CREATE INDEX IF NOT EXISTS idx_users_is_banned ON users(is_banned)'); } catch (e) { /* index exists */ }
+    // 被封账号登录过的浏览器存的就是这串随机记号，一个账号一直用同一个，封着的时候才算数。
+    try { db.exec('ALTER TABLE users ADD COLUMN ban_mark TEXT'); } catch (e) { /* column exists */ }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_ban_mark ON users(ban_mark) WHERE ban_mark IS NOT NULL');
+    db.exec('UPDATE users SET ban_mark = lower(hex(randomblob(16))) WHERE is_banned = 1 AND ban_mark IS NULL');
     try { db.exec('ALTER TABLE character_comments ADD COLUMN user_id INTEGER'); } catch (e) { /* column exists */ }
     try { db.exec('ALTER TABLE character_comments ADD COLUMN likes_count INTEGER DEFAULT 0'); } catch (e) { /* column exists */ }
     try { db.exec('CREATE INDEX IF NOT EXISTS idx_comments_card_user ON character_comments(card_id, user_id)'); } catch (e) { /* index exists */ }

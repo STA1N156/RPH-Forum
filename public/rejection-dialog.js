@@ -62,6 +62,21 @@ function cardReviewDecision(status, subject, withNote) {
     });
 }
 
+// 解除冷静期。冷静期只能在退回时设，点错了没法原样设回去，所以先问一句。
+function askToLiftPause(username, scope) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'rejection-dialog approval-note-dialog';
+    dialog.setAttribute('aria-labelledby', 'lift-pause-title');
+    dialog.innerHTML = `<form method="dialog">
+        <h2 id="lift-pause-title"></h2>
+        <p></p>
+        <footer><button type="button">取消</button><button type="submit" autofocus>确认解除</button></footer>
+    </form>`;
+    dialog.querySelector('h2').textContent = '解除「' + username + '」的' + (scope === 'upload' ? '投稿冷静期' : '补档申请暂停');
+    dialog.querySelector('p').textContent = '解除后就能' + (scope === 'upload' ? '投稿' : '申请补档') + '，对方会收到消息。';
+    return openReviewDialog(dialog, () => ({}));
+}
+
 function openReviewDialog(dialog, readDecision) {
     const form = dialog.querySelector('form');
     let decision = null;

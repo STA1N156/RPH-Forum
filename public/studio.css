@@ -2048,6 +2048,10 @@ html[data-space-form] .studio .modal-panel {
   font-size: 16px;
   font-weight: 650;
 }
+/* 打开分页时焦点落在标题上，方便读屏；标题本身不能点，不用画框。 */
+.studio .mod-panel > summary:focus-visible {
+  outline: none;
+}
 .studio .mod-panel > summary::-webkit-details-marker,
 .studio .mod-panel .rejection-chevron {
   display: none;
@@ -2092,6 +2096,29 @@ html[data-space-form] .studio .modal-panel {
   line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* 冷静期名单 */
+.studio .pause-author {
+  color: var(--c-text);
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.studio .pause-author:hover,
+.studio .pause-origin a:hover {
+  color: var(--c-accent-text);
+}
+.studio .pause-left {
+  color: var(--c-text-2);
+  font-size: 13.5px;
+}
+.studio .mod-row-main .pause-origin a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.studio .mod-row-main .pause-reason {
+  width: 100%;
 }
 .studio .mod-chip {
   padding: 2px 8px;
@@ -2306,7 +2333,7 @@ html[data-space-form] .studio .modal-panel {
 .studio .mod-list .catalog-cell {
   animation: mod-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
-/* 两队待审各占半行，中间三个，最后两个，正好铺满三行。 */
+/* 两队待审各占半行，后面三个一行，正好铺满三行。 */
 @media (max-width: 1024px) {
   .studio .mod-tabs {
     display: grid;
@@ -2321,7 +2348,7 @@ html[data-space-form] .studio .modal-panel {
     white-space: normal;
     text-wrap: balance;
   }
-  .studio .mod-tabs button:nth-child(n + 3):nth-child(-n + 5) {
+  .studio .mod-tabs button:nth-child(n + 3) {
     grid-column: span 2;
   }
   .studio .mod-tabs button .st-count {

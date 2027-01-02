@@ -31,6 +31,7 @@ const { read: readListCopy } = require('./public/card-list-copy');
 const CardListRules = require('./public/card-list-rules');
 const CardScan = require('./public/card-scan');
 const CardWords = require('./card-words');
+const bannedPage = require('./banned-page');
 const { readCardPng } = require('./public/card-file');
 const { SqliteReadPool } = require('./sqlite-read-pool');
 const { isBlockedRelayAddress } = require('./image-relay-addresses');
@@ -374,6 +375,58 @@ app.use((req, res, next) => {
     }
     next();
 });
+
+// 封禁账号：不只是登不上。被封的账号登录过的浏览器会存下一个记号，之后继续用、退出登录当游客、
+// 或者在这里另外注册，打开的都只有一页说明。解除封禁后自动恢复。
+// 记号存在账号上，没有用登录密钥签：「全员重新登录」会换掉密钥，记号不能跟着失效。
+const BANNED_COOKIE = 'rph_banned';
+const bannedCookieOptions = {
+    path: '/', httpOnly: true, secure: IS_PRODUCTION,
+    // The plaza also runs in an RP-Hub iframe.
+    sameSite: IS_PRODUCTION ? 'none' : 'lax', partitioned: IS_PRODUCTION
+};
+const BANNED_USER = 'SELECT id, username, ban_reason, banned_at, ban_mark FROM users WHERE is_banned = 1 AND ';
+
+function bannedVisitor(req) {
+    const mark = req.cookies?.[BANNED_COOKIE];
+    const marked = typeof mark === 'string' && db.prepare(BANNED_USER + 'ban_mark = ?').get(mark);
+    if (marked) return marked;
+    const token = getBearerToken(req);
+    if (!token) return null;
+    try {
+        // 封禁时已经把所有设备踢下线，旧令牌的版本对不上。这里只认出是谁，不看版本。
+        const { id, role } = jwt.verify(token, JWT_SECRET);
+        return role === 'user' ? db.prepare(BANNED_USER + 'id = ?').get(id) : null;
+    } catch {
+        return null;
+    }
+}
+
+function markBannedBrowser(res, user) {
+    // 浏览器最多存 400 天，每次打开都续上。
+    if (user.ban_mark) res.cookie(BANNED_COOKIE, user.ban_mark, { ...bannedCookieOptions, maxAge: 400 * 86400000 });
+    return res.status(403).set('Cache-Control', 'no-store');
+}
+
+function refuseBanned(res, user) {
+    return markBannedBrowser(res, user).json({
+        error: user.ban_reason ? `账号已被封禁：${user.ban_reason}` : '账号已被封禁', code: 'USER_BANNED'
+    });
+}
+
+app.use((req, res, next) => {
+    const isApi = /^\/api\//i.test(req.path);
+    // 脚本、样式和图标里没有广场的内容，不用拦。管理后台也不拦：管理员可能在自己的浏览器里登过这个账号，拦了就没法解封。
+    if (!isApi && !['', '.html'].includes(path.extname(req.path))) return next();
+    if (/^\/(?:health|admin(?:\.html)?\/?|api\/(?:admin|auth)\/.*)$/.test(req.path)) return next();
+    const user = bannedVisitor(req);
+    if (!user && req.cookies?.[BANNED_COOKIE]) res.clearCookie(BANNED_COOKIE, bannedCookieOptions);
+    if (!user || adminFromCookie(req)) return next();
+    return isApi ? refuseBanned(res, user) : markBannedBrowser(res, user).type('html').send(bannedPage(user));
+});
+// 页面收到「账号已被封禁」会转到这里。有记号的上面已经拦下；浏览器不让存记号的，也看到同一页。
+app.get('/banned', (req, res) => req.cookies?.[BANNED_COOKIE] ? res.redirect('/')
+    : res.status(403).set('Cache-Control', 'no-store').type('html').send(bannedPage()));
 
 // Authorize new submissions before accepting either a JSON card or a PNG form.
 const readJsonBody = express.json({ limit: '50mb' });
@@ -911,6 +964,16 @@ function validateAdminTokenPayload(decoded) {
         return null;
     }
     return { id: admin.id, username: admin.username, role: 'admin', token_version: admin.token_version || 0 };
+}
+
+function adminFromCookie(req) {
+    const token = getAdminAuthToken(req);
+    if (!token) return null;
+    try {
+        return validateAdminTokenPayload(jwt.verify(token, JWT_SECRET));
+    } catch {
+        return null;
+    }
 }
 
 function validateUserTokenPayload(decoded, { allowPasswordChange = false } = {}) {
@@ -2793,14 +2856,12 @@ app.post('/api/user/login', guardAsync(async (req, res) => {
     if (!user) {
         return res.status(401).json({ error: '账号或密码错误' });
     }
-    if (user.is_banned) {
-        return res.status(403).json({ error: user.ban_reason ? `账号已被封禁：${user.ban_reason}` : '账号已被封禁' });
-    }
-
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
         return res.status(401).json({ error: '账号或密码错误' });
     }
+    // 密码对了才告诉原因，也才在这个浏览器留记号；只知道用户名的人看不到。
+    if (user.is_banned) return refuseBanned(res, user);
 
     db.prepare('UPDATE users SET last_login = ? WHERE id = ?').run(new Date().toISOString(), user.id);
     logOperation({ userType: 'user', userId: user.id, username: user.username, action: 'login', targetType: 'user', targetId: String(user.id), ip });
@@ -3182,12 +3243,10 @@ app.post('/api/user/password-renewal', guardAsync(async (req, res) => {
     }
     const user = findUserForLogin(username);
     if (!user) return res.status(401).json({ error: '账号或当前密码不正确' });
-    if (user.is_banned) {
-        return res.status(403).json({ error: user.ban_reason ? `账号已被封禁：${user.ban_reason}` : '账号已被封禁' });
-    }
     if (!user.password_hash || !(await bcrypt.compare(currentPassword, user.password_hash))) {
         return res.status(401).json({ error: '账号或当前密码不正确' });
     }
+    if (user.is_banned) return refuseBanned(res, user);
     if (!user.must_change_password) {
         return res.status(400).json({ error: '这个账号不用更换密码，直接登录就行' });
     }
@@ -4302,8 +4361,10 @@ app.get('/api/authors/:id', optionalUserAuth, guardAsync(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try {
         const authorId = parseAuthorId(req.params.id);
-        const author = authorId && db.prepare('SELECT id, username, bio, created_at, avatar_updated_at FROM users WHERE id = ?').get(authorId);
-        if (!author) return res.status(404).json({ error: '作者不存在' });
+        const found = authorId && db.prepare('SELECT id, username, bio, created_at, avatar_updated_at, is_banned FROM users WHERE id = ?').get(authorId);
+        if (!found) return res.status(404).json({ error: '作者不存在' });
+        const { is_banned, ...author } = found;
+        if (adminFromCookie(req)) author.is_banned = is_banned === 1;
         const cards = db.prepare(
             `SELECT COUNT(CASE WHEN review_status = 'approved' THEN 1 END) AS card_count,
                     COUNT(CASE WHEN review_status = 'unreviewed' THEN 1 END) AS unreviewed_count,
@@ -4391,6 +4452,8 @@ function remindRevisedHolds(userId) {
     return names;
 }
 
+const RESUMED_NOTICES = { upload_resumed: '投稿冷静期提前解除，现在可以投稿了', request_resumed: '补档申请提前恢复，现在可以申请了' };
+
 app.get('/api/notifications', authenticateUser, (req, res) => {
     try {
         const revised = isModeratorUser(req.user) ? remindRevisedHolds(req.user.id) : [];
@@ -4421,6 +4484,7 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
                 if (row.type === 'card_approval_note') return row.approval_note;
                 if (row.type === 'card_hold') return row.card_owner_id === req.user.id && row.moderation_reason;
                 if (row.type === 'hold_revised') return revised.length > 0;
+                if (RESUMED_NOTICES[row.type]) return true;
                 return row.actor_id && !row.restricted_id
                     && (!row.card_id || (row.card_name && isPublicCardStatus(row.card_status)))
                     && (!row.template_id || (row.template_title && row.template_status === 'approved'))
@@ -4438,7 +4502,7 @@ app.get('/api/notifications', authenticateUser, (req, res) => {
                 list_id: row.list_id,
                 // 没刷新的旧页面不认识这种提醒，会把 target_name 当作品名显示，所以写成一句能看懂的话。
                 target_name: row.type === 'hold_revised' ? `${revised.length} 张下架的卡改好了，等复核`
-                    : row.approval_card_name || row.card_name || row.template_title || row.list_title || '',
+                    : RESUMED_NOTICES[row.type] || row.approval_card_name || row.card_name || row.template_title || row.list_title || '',
                 ...(row.type === 'hold_revised' && { count: revised.length, names: revised.slice(0, 3) }),
                 ...(row.type === 'card_approval_note' && { approval_note: row.approval_note }),
                 ...(row.type === 'card_hold' && { moderation_reason: row.moderation_reason }),
@@ -6648,9 +6712,10 @@ app.get('/api/moderation/card-rejections', requireModeration, guardAsync(async (
             SELECT l.id, l.target_id AS card_id, strftime('%Y-%m-%dT%H:%M:%fZ', l.created_at) AS created_at, l.username AS reviewer,
                    COALESCE(json_extract(l.details,'$.name'), c.name) AS name,
                    json_extract(l.details,'$.reason') AS reason,
-                   json_extract(l.details,'$.pause_hours') AS pause_hours, c.review_status AS current_status
+                   json_extract(l.details,'$.pause_hours') AS pause_hours, c.review_status AS current_status,
+                   EXISTS (SELECT 1 FROM submission_pauses p WHERE p.user_id = c.uploader_user_id AND p.scope = 'upload' AND p.until_ms > ?) AS paused
             FROM operation_logs l LEFT JOIN character_card_catalog c ON c.id = l.target_id
-            WHERE ${where} ORDER BY julianday(l.created_at) DESC, l.id DESC`, bounds(start));
+            WHERE ${where} ORDER BY julianday(l.created_at) DESC, l.id DESC`, [now, ...bounds(start)]);
         const todayCount = day === 'today' ? rows.length : (await sqliteReadPool.get(
             `SELECT COUNT(*) AS n FROM operation_logs l WHERE ${where}`, bounds(todayStart))).n;
         res.json({ rows, todayCount, todayStart, start, resetInMs: Math.max(0, todayStart + dayMs - Date.now()) });
@@ -6827,6 +6892,58 @@ app.put('/api/moderation/submission-requests/:id', requireModeration, (req, res)
         return [200, { status, granted: amount }];
     }).immediate();
     res.status(result[0]).json(result[1]);
+});
+
+// 冷静期：退回角色卡时可以暂停作者投稿，退回补档申请时可以暂停再次申请。到期自动恢复，审核员也能提前解除。
+// 谁设的、因为什么，从当时的操作日志里找（只找还没到期的），用结束时间对上是哪一次。作者删了那张卡，就靠投稿时的日志认人。
+const PAUSE_SCOPES = { upload: '投稿', request: '补档申请' };
+const PAUSE_ORIGINS = `
+    SELECT 'upload' AS scope, l.username AS reviewer, l.target_id AS card_id, c.id IS NULL AS card_gone,
+           COALESCE(json_extract(l.details,'$.name'), c.name) AS card_name, json_extract(l.details,'$.reason') AS reason,
+           json_extract(l.details,'$.pause_hours') AS hours, strftime('%Y-%m-%dT%H:%M:%fZ', l.created_at) AS created_at,
+           COALESCE(c.uploader_user_id, (SELECT u.user_id FROM operation_logs u WHERE u.target_id = l.target_id
+               AND u.target_type = 'card' AND u.action = 'upload_pending' AND u.user_type = 'user' LIMIT 1)) AS user_id
+    FROM operation_logs l LEFT JOIN character_card_catalog c ON c.id = l.target_id
+    WHERE l.action IN ('admin_reject_card','moderator_reject_card','reject_card_revision')
+      AND julianday(l.created_at) + json_extract(l.details,'$.pause_hours') / 24.0 > julianday('now')
+    UNION ALL
+    SELECT 'request', l.username, NULL, 0, NULL, json_extract(l.details,'$.reason'), json_extract(l.details,'$.hours'),
+           strftime('%Y-%m-%dT%H:%M:%fZ', l.created_at), CAST(l.target_id AS INTEGER)
+    FROM operation_logs l WHERE l.action = 'pause_archive_requests'
+      AND julianday(l.created_at) + json_extract(l.details,'$.hours') / 24.0 > julianday('now')`;
+
+app.get('/api/moderation/submission-pauses', requireModeration, guardAsync(async (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+        const pauses = db.prepare(`SELECT p.user_id, p.scope, p.until_ms, u.username
+            FROM submission_pauses p JOIN users u ON u.id = p.user_id WHERE p.until_ms > ?`).all(Date.now());
+        const origins = pauses.length ? await sqliteReadPool.all(PAUSE_ORIGINS) : [];
+        const rows = pauses.map(pause => {
+            const origin = origins.find(log => log.user_id === pause.user_id && log.scope === pause.scope
+                && Math.abs(Date.parse(log.created_at) + log.hours * 3600000 - pause.until_ms) < 60000);
+            const { reviewer, hours, reason, created_at, card_id, card_name, card_gone } = origin || {};
+            return { ...pause, reviewer, hours, reason, created_at, card_id: card_gone ? null : card_id, card_name };
+        });
+        rows.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '') || b.until_ms - a.until_ms);
+        res.json({ rows, now: Date.now() });
+    } catch (err) { next(err); }
+}));
+
+app.delete('/api/moderation/submission-pauses/:userId/:scope', requireModeration, (req, res) => {
+    const userId = Number(req.params.userId), { scope } = req.params;
+    if (!Number.isSafeInteger(userId) || !Object.hasOwn(PAUSE_SCOPES, scope)) return res.status(400).json({ error: '冷静期无效' });
+    if (req.user?.id === userId) return res.status(403).json({ error: '自己的冷静期请交由其他审核员解除' });
+    const lifted = db.transaction(() => {
+        const pause = db.prepare('DELETE FROM submission_pauses WHERE user_id = ? AND scope = ? AND until_ms > ? RETURNING until_ms')
+            .get(userId, scope, Date.now());
+        if (!pause) return false;
+        logOperation({ ...getModerationActor(req), action: 'lift_submission_pause', targetType: 'user', targetId: String(userId), ip: getRequestIp(req),
+            details: { username: db.prepare('SELECT username FROM users WHERE id = ?').pluck().get(userId), scope: PAUSE_SCOPES[scope], until: new Date(pause.until_ms).toISOString() } });
+        return true;
+    }).immediate();
+    if (!lifted) return res.status(404).json({ error: '这个冷静期已经结束，或刚刚被解除了' });
+    addNotification({ userId, type: scope + '_resumed' });
+    res.set('Cache-Control', 'no-store').json({ success: true });
 });
 
 // A PNG is a single binary form part. Existing JSON clients keep their original request contract.
@@ -8820,7 +8937,8 @@ app.get('/api/admin/stats', authenticateAdmin, (req, res) => {
         markPerf(req, 'admin-stats-start');
         const totalCards = db.prepare('SELECT COUNT(*) as count FROM character_cards').get().count;
         const totalComments = db.prepare('SELECT COUNT(*) as count FROM character_comments').get().count;
-        const totalDownloads = db.prepare('SELECT COALESCE(SUM(downloads_count), 0) as count FROM character_cards').get().count;
+        // 下载数从摘要表里取。原表一行带着整张卡，逐行读一遍会让全站停住。
+        const totalDownloads = db.prepare('SELECT COALESCE(SUM(downloads_count), 0) as count FROM character_card_catalog').get().count;
         const totalUsers = db.prepare('SELECT COUNT(*) as count FROM users').get().count;
         const totalLikes = db.prepare('SELECT COALESCE(SUM(likes_count), 0) as count FROM character_comments').get().count;
         const totalVisits = db.prepare('SELECT COUNT(*) as count FROM page_views').get().count;
@@ -8844,7 +8962,7 @@ app.get('/api/admin/stats', authenticateAdmin, (req, res) => {
             "SELECT COUNT(*) as count FROM login_attempts WHERE success = 0 AND attempt_time > datetime('now', '-24 hours')"
         ).get().count;
         const topCards = db.prepare(
-            'SELECT id, name, downloads_count FROM character_cards ORDER BY downloads_count DESC LIMIT 10'
+            'SELECT id, name, downloads_count FROM character_card_catalog ORDER BY downloads_count DESC LIMIT 10'
         ).all();
         markPerf(req, 'admin-stats-recent-counts', { bannedIpCount, recentCards, recentComments, todayNewUsers, topCards: topCards.length });
 
@@ -10004,7 +10122,7 @@ const LOG_ACTION_CATEGORY = {
     review: ['admin_approve_card', 'admin_reject_card', 'moderator_approve_card', 'moderator_reject_card',
         'approve_card_revision', 'reject_card_revision', 'card_hold', 'card_restore', 'admin_delete_card', 'moderator_delete_card',
         'admin_approve_ui_template', 'admin_reject_ui_template', 'moderator_approve_ui_template', 'moderator_reject_ui_template',
-        'admin_delete_ui_template', 'moderator_delete_ui_template', 'ai_review_allow', 'ai_review_reject', 'pause_archive_requests',
+        'admin_delete_ui_template', 'moderator_delete_ui_template', 'ai_review_allow', 'ai_review_reject', 'pause_archive_requests', 'lift_submission_pause',
         'feature', 'unfeature', 'feature_ui_template', 'unfeature_ui_template', 'admin_set_card_audience',
         'admin_adjust_heat', 'admin_adjust_ui_template_heat'],
     comment: ['create_card_list', 'update_card_list', 'delete_own_card_list', 'moderator_remove_card_list', 'admin_remove_card_list',
@@ -10259,12 +10377,14 @@ app.get('/api/admin/users', authenticateAdmin, (req, res) => {
         const search = req.query.search || '';
         markPerf(req, 'admin-users-start', { page, limit, hasSearch: Boolean(search) });
 
-        let where = '';
+        const conditions = [];
         const params = [];
         if (search) {
-            where = ' WHERE username LIKE ? OR email LIKE ? OR newapi_user_id LIKE ?';
+            conditions.push('(username LIKE ? OR email LIKE ? OR newapi_user_id LIKE ?)');
             params.push(`%${search}%`, `%${search}%`, `%${search}%`);
         }
+        if (req.query.banned === '1') conditions.push('is_banned = 1');
+        const where = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
         markPerf(req, 'admin-users-query-built', { hasWhere: Boolean(where), params: params.length });
         const total = db.prepare(`SELECT COUNT(*) as count FROM users${where}`).get(...params).count;
         markPerf(req, 'admin-users-count', { total });
@@ -10369,9 +10489,9 @@ app.put('/api/admin/users/:id/ban', authenticateAdmin, (req, res) => {
         if (banned) {
             db.prepare(
                 `UPDATE users
-                 SET is_banned = 1, ban_reason = ?, banned_at = ?, banned_by_admin_id = ?, token_version = token_version + 1
+                 SET is_banned = 1, ban_reason = ?, banned_at = ?, banned_by_admin_id = ?, ban_mark = COALESCE(ban_mark, ?), token_version = token_version + 1
                  WHERE id = ?`
-            ).run(reason || null, new Date().toISOString(), req.admin.id, userId);
+            ).run(reason || null, new Date().toISOString(), req.admin.id, crypto.randomUUID(), userId);
         } else {
             db.prepare(
                 `UPDATE users

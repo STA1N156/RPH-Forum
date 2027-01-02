@@ -362,9 +362,15 @@
                     <div v-if="currentPage === 'users'">
                         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between mb-4">
                             <div>
-                                <span class="text-sm text-gray-500">共 {{ userData.total || 0 }} 位注册用户</span>
+                                <span class="text-sm text-gray-500">{{ userBanned ? '已封禁' : '共' }} {{ userData.total || 0 }} {{ userBanned ? '个账号' : '位注册用户' }}</span>
                             </div>
-                            <input v-model="userSearch" type="search" aria-label="搜索用户名" @input="userPage = 1; loadAdminUsers()" placeholder="搜索用户名" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-full md:w-64" />
+                            <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+                                <input v-model="userSearch" type="search" aria-label="搜索用户名" @input="userPage = 1; loadAdminUsers()" placeholder="搜索用户名" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-full md:w-64" />
+                                <select aria-label="账号状态" v-model="userBanned" @change="userPage = 1; loadAdminUsers()" class="px-4 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                    <option value="">全部用户</option>
+                                    <option value="1">已封禁的</option>
+                                </select>
+                            </div>
                         </div>
                         <div class="compact-list">
                             <div v-for="user in userData.users" :key="'mobile-' + user.id" class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 space-y-4">
@@ -381,9 +387,7 @@
                                         <span v-if="user.is_moderator" class="text-xs px-2 py-1 rounded-full bg-blue-100 text-blue-700">前台审核员</span>
                                     </div>
                                 </div>
-                                <div v-if="user.is_banned && user.ban_reason" class="rounded-xl bg-red-50 border border-red-100 px-3 py-2 text-sm text-red-700">
-                                    封禁原因：{{ user.ban_reason }}
-                                </div>
+                                <div v-if="user.is_banned" class="rounded-xl bg-red-50 border border-red-100 px-3 py-2 text-sm text-red-700 whitespace-pre-wrap break-words">{{ formatDate(user.banned_at) }} 封禁{{ user.ban_reason ? '，原因：' + user.ban_reason : '' }}</div>
                                 <div class="grid grid-cols-2 gap-3 text-sm">
                                     <div class="rounded-xl bg-gray-50 p-3">
                                         <p class="text-gray-400 text-xs">注册时间</p>
@@ -444,7 +448,7 @@
                                                     <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium" :class="user.is_banned ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'">{{ user.is_banned ? '已封禁' : '正常' }}</span>
                                                     <span v-if="user.is_moderator" class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700">前台审核员</span>
                                                 </div>
-                                                <p v-if="user.is_banned && user.ban_reason" class="max-w-[14rem] whitespace-normal text-xs text-red-600 break-words">{{ user.ban_reason }}</p>
+                                                <p v-if="user.is_banned" class="max-w-[14rem] whitespace-normal text-xs text-red-600 break-words">{{ formatDate(user.banned_at) }} 封禁{{ user.ban_reason ? '，原因：' + user.ban_reason : '' }}</p>
                                                 <div class="flex items-center gap-1.5">
                                                     <button @click="toggleUserBan(user)" :disabled="userDraft(user).banning" class="px-2.5 py-1 rounded-lg text-xs font-medium disabled:opacity-50 whitespace-nowrap" :class="user.is_banned ? 'bg-green-50 text-green-700 hover:bg-green-100' : 'bg-red-50 text-red-600 hover:bg-red-100'">
                                                         {{ userDraft(user).banning ? '处理中...' : (user.is_banned ? '解封' : '封禁') }}
@@ -1238,7 +1242,7 @@
                     dialog.setAttribute('aria-labelledby','decision-title');
                     dialog.setAttribute('aria-describedby','decision-desc');
                     dialog.innerHTML='<form method="dialog"><h2 id="decision-title"></h2><p id="decision-desc"></p>'
-                        +(reason?'<label>封禁原因（选填）<textarea rows="3" name="reason"></textarea></label>':'')
+                        +(reason?'<label>封禁原因（选填，对方打开广场时会看到）<textarea rows="3" maxlength="500" name="reason"></textarea></label>':'')
                         +'<footer><button type="button" autofocus>取消</button><button type="submit"></button></footer></form>';
                     dialog.querySelector('h2').textContent=title;
                     dialog.querySelector('p').textContent=message;
@@ -1268,7 +1272,9 @@
                 // Users
                 const userData = ref({ users: [], total: 0, totalPages: 0 });
                 const userPage = ref(1);
-                const userSearch = ref('');
+                // 从作者主页点「封禁账号」过来时，直接列出那个账号。
+                const userSearch = ref(new URLSearchParams(location.search).get('user') || '');
+                const userBanned = ref('');
                 const userDrafts = reactive({});
 
                 // New API redemptions
@@ -1649,7 +1655,7 @@
                 async function loadAdminUsers() {
                     const ticket=++userRequest;
                     try {
-                        const resp = await fetch(API_BASE + `/api/admin/users?page=${userPage.value}&search=${encodeURIComponent(userSearch.value)}`, { headers: authHeaders() });
+                        const resp = await fetch(API_BASE + `/api/admin/users?page=${userPage.value}&search=${encodeURIComponent(userSearch.value)}&banned=${userBanned.value}`, { headers: authHeaders() });
                         if (resp.ok) {
                             const data=await resp.json();
                             if(ticket!==userRequest) return;
@@ -1712,7 +1718,8 @@
                     const nextBanned = !user.is_banned;
                     const action=nextBanned?'封禁用户':'解除封禁';
                     const decision=await askAction(action,
-                        nextBanned?`确定封禁「${user.username}」吗？`:`确定解除「${user.username}」的封禁吗？`,
+                        nextBanned?`「${user.username}」会在所有设备上立即下线，再也打不开万相广场：不能登录，也不能在用过的浏览器里当游客逛，或者另外注册账号。已经公开的作品和评论不会自动下架。\n\n以后可以在这里解封。如果对方换了设备又换邮箱重新注册，再到「IP 封禁」里封网络地址。`
+                            :`「${user.username}」用过的浏览器会自动恢复，重新登录后就能照常使用广场。`,
                         action, {destructive:nextBanned, reason:nextBanned});
                     if (!decision) return;
                     const reason=decision.reason;
@@ -1727,7 +1734,6 @@
                         if (!resp.ok) throw new Error(data.error || '更新封禁状态失败');
                         Object.assign(user, data.user);
                         showToast(nextBanned ? '用户已封禁' : '用户已解封', 'success');
-                        loadDashboard();
                     } catch (err) {
                         showToast(err.message || '更新封禁状态失败', 'error');
                     } finally {
@@ -1845,7 +1851,7 @@
                 // 详情写成人话；点开还能看原始记录。
                 const LOG_DETAIL_NAMES = {
                     name: '卡名', title: '模板', reason: '原因', author: '作者', message: '留言', username: '用户名',
-                    hours: '暂停小时', pause_hours: '暂停投稿小时', download_credits: '下载次数', role: '身份',
+                    hours: '暂停小时', pause_hours: '暂停投稿小时', scope: '恢复的是', until: '原定到期', download_credits: '下载次数', role: '身份',
                     file_changed: '换了文件', audience: '分区', views_count: '浏览', downloads_count: '下载',
                     comment_heat_count: '评论热度', content: '内容', email: '邮箱', users: '下线用户', admins: '下线管理员',
                     require_password_change: '要求改密码', operation: '方式', newapi_user_id: 'STA1N API 用户',
@@ -2000,6 +2006,7 @@
                         approve_card_revision: '新版通过',
                         reject_card_revision: '新版退回',
                         pause_archive_requests: '暂停补档申请',
+                        lift_submission_pause: '解除冷静期',
                         update_author_upload_rules: '修改投稿规则',
                         admin_export_database: '导出数据库',
                         admin_import_database: '导入数据库'
@@ -2464,7 +2471,7 @@
                     cardData, cardPage, cardSearch, cardStatusFilter, loadAdminCards, deleteAdminCard,
                     getReviewStatusLabel, awaitsReview, reviewAdminCard, downloadAdminCard, cardAudiences, setAdminCardAudience,
                     commentData, commentPage, loadAdminComments, deleteAdminComment,
-                    userData, userPage, userSearch, userDraft, loadAdminUsers, saveUserCredits, toggleUserBan, toggleUserModerator,
+                    userData, userPage, userSearch, userBanned, userDraft, loadAdminUsers, saveUserCredits, toggleUserBan, toggleUserModerator,
                     redemptionData, redemptionPage, redemptionSearch, redemptionStatusFilter, loadRedemptions, getRedemptionStatusLabel, getRedemptionStatusClass,
                     tipData, tipPage, tipStatusFilter, loadTips,
                     logData, logPage, logActionFilter, logSearch, loadLogs, getActionLabel, formatLogActor, formatLogTarget,

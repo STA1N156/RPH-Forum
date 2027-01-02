@@ -853,6 +853,10 @@ const remoteMixin = (() => {
         if (validCount(result.follower_count)) this.writerInfo.follower_count = result.follower_count;
         this.syncWriterFollow();
       },
+      // 封禁和解封只在管理后台做，从作者主页过去就直接列出这个账号。
+      manageWriter() {
+        location.assign("/admin?user=" + encodeURIComponent(this.writerInfo.username) + "#users");
+      },
       openTip() {
         if (!this.user) return this.studio("login");
         Object.assign(this.tip, { cookies: "66", message: "", busy: false, error: "" });

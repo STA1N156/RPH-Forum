@@ -784,10 +784,97 @@ const ReviewReason = {
         <button v-if="long" type="button" class="review-reason-more" :aria-expanded="String(open)" @click.stop="open = !open">{{ open ? '收起' : '看全部' }}</button></div>`
 };
 
+// 正在冷静期的作者：谁、因为哪次退回、还剩多久。到期自动恢复，也可以提前解除。
+const SubmissionPauses = {
+    components: { ReviewReason },
+    props: { authHeaders: { type: Function, required: true }, ownId: { type: Number, default: 0 } },
+    emits: ['open-card', 'open-author', 'notify'],
+    setup(props, { emit }) {
+        const rows = ref(null), now = ref(Date.now()), busy = ref(false), error = ref(''), lifting = ref('');
+        const date = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+        const formatDate = value => date.format(new Date(value));
+        const keyOf = row => row.scope + row.user_id;
+        const left = row => {
+            const minutes = Math.max(1, Math.ceil((row.until_ms - now.value) / 60000));
+            const days = Math.floor(minutes / 1440), hours = Math.floor(minutes % 1440 / 60);
+            return days ? `${days} 天` + (hours ? ` ${hours} 小时` : '') : hours ? `${hours} 小时` : `${minutes} 分钟`;
+        };
+        let request;
+        async function load() {
+            request?.abort();
+            const controller = request = new AbortController();
+            busy.value = true;
+            error.value = '';
+            try {
+                const res = await fetch(API_BASE + '/api/moderation/submission-pauses', {
+                    headers: props.authHeaders(), signal: controller.signal, cache: 'no-store'
+                });
+                if (!res.ok) throw Error([401, 403].includes(res.status) ? '请使用审核员账号登录。' : '冷静期名单没有读取成功。');
+                const data = await res.json();
+                if (controller.signal.aborted) return;
+                rows.value = data.rows;
+                now.value = data.now;
+            } catch (err) {
+                if (!controller.signal.aborted) error.value = err.name === 'Error' ? err.message : '冷静期名单没有读取成功。';
+            } finally {
+                if (request === controller) busy.value = false;
+            }
+        }
+        async function lift(row) {
+            if (lifting.value || !await askToLiftPause(row.username, row.scope)) return;
+            lifting.value = keyOf(row);
+            try {
+                const res = await fetch(API_BASE + '/api/moderation/submission-pauses/' + row.user_id + '/' + row.scope, {
+                    method: 'DELETE', headers: props.authHeaders()
+                });
+                const data = await res.json().catch(() => ({}));
+                // 别的审核员先解除了，也当作已经不在名单里。
+                if (!res.ok && res.status !== 404) throw Error(data.error || '没有解除成功，请重试');
+                rows.value = rows.value.filter(item => item !== row);
+                emit('notify', res.ok ? '已解除，' + row.username + (row.scope === 'upload' ? ' 现在可以投稿了' : ' 现在可以申请补档了') : data.error, res.ok ? 'success' : 'info');
+            } catch (err) {
+                emit('notify', err.message || '没有解除成功，请重试', 'error');
+            } finally {
+                lifting.value = '';
+            }
+        }
+        onMounted(load);
+        onUnmounted(() => request?.abort());
+        return { rows, busy, error, lifting, load, lift, left, keyOf, formatDate };
+    },
+    template: `
+        <details class="rejection-history pause-list" open>
+            <summary @click.prevent>
+                <svg class="rejection-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14M5 2h14m-2 20v-4.2a2 2 0 0 0-.6-1.4L12 12l-4.4 4.4a2 2 0 0 0-.6 1.4V22M7 2v4.2a2 2 0 0 0 .6 1.4L12 12l4.4-4.4a2 2 0 0 0 .6-1.4V2"/></svg>
+                <strong>冷静期</strong><span v-if="rows" class="rejection-count">{{ rows.length }} 条</span>
+            </summary>
+            <div class="mod-panel-head">
+                <p>退回时被暂停投稿或补档的作者都在这里。到期自动恢复，也可以提前解除。</p>
+                <button type="button" class="mod-ghost" @click="load" :disabled="busy"><st-icon name="RefreshCw"></st-icon>刷新</button>
+            </div>
+            <p v-if="error" class="mod-message" role="alert">{{ error }}</p>
+            <p v-else-if="!rows" class="mod-message" role="status">正在读取…</p>
+            <div v-else-if="!rows.length" class="mod-empty"><st-icon name="Hourglass"></st-icon><b>现在没有作者在冷静期</b></div>
+            <article v-for="row in error ? [] : rows" :key="keyOf(row)" class="mod-row">
+                <div class="mod-row-main">
+                    <a class="pause-author" :href="'/author/' + row.user_id" @click.exact.prevent="$emit('open-author', row.user_id)">{{ row.username }}</a>
+                    <span class="mod-chip">{{ row.scope === 'upload' ? '暂停投稿' : '暂停补档申请' }}</span>
+                    <span class="pause-left">还剩 {{ left(row) }}，{{ formatDate(row.until_ms) }} 恢复</span>
+                    <p v-if="row.created_at" class="pause-origin">{{ row.reviewer || '审核员' }} {{ formatDate(row.created_at) }} 退回<template v-if="row.scope === 'request'">补档申请</template><template
+                        v-else>「<a v-if="row.card_id" :href="'/card/' + encodeURIComponent(row.card_id)" @click.exact.prevent="$emit('open-card', row.card_id)">{{ row.card_name || '未命名角色卡' }}</a><template v-else>{{ row.card_name || '未命名角色卡' }}</template>」</template>时设了 {{ row.hours }} 小时<template v-if="row.scope === 'upload' && !row.card_id">，这张卡已经删除</template></p>
+                    <p v-else class="pause-origin">没有找到当时的退回记录</p>
+                    <review-reason v-if="row.reason" class="pause-reason" label="退回原因：" :text="row.reason"></review-reason>
+                </div>
+                <span v-if="row.user_id === ownId" class="mod-chip">自己的由其他审核员解除</span>
+                <div v-else class="mod-row-actions"><button type="button" class="mod-ghost" @click="lift(row)" :disabled="lifting === keyOf(row)">{{ lifting === keyOf(row) ? '正在解除…' : '解除' }}</button></div>
+            </article>
+        </details>`
+};
+
 const RejectionHistory = {
     components: { ReviewReason },
     props: { authHeaders: { type: Function, required: true } },
-    emits: ['open-card'],
+    emits: ['open-card', 'open-pauses'],
     setup(props) {
         const open = ref(false), day = ref('today'), report = ref(null), error = ref('');
         const onlyPending = ref(false);
@@ -862,7 +949,7 @@ const RejectionHistory = {
                         <span class="rejection-status" :class="{ 'is-pending': row.current_status === 'pending' }">{{ statusLabel[row.current_status] || '作品已移除' }}</span>
                     </div>
                     <review-reason class="rejection-reason" :text="row.reason || '未记录退回原因'"></review-reason>
-                    <div class="rejection-attribution"><span>{{ row.reviewer || '审核员' }} 退回</span><span v-if="row.pause_hours">当时设置投稿冷静期 {{ row.pause_hours }} 小时</span></div>
+                    <div class="rejection-attribution"><span>{{ row.reviewer || '审核员' }} 退回</span><span v-if="row.pause_hours">当时设置投稿冷静期 {{ row.pause_hours }} 小时</span><button v-if="row.pause_hours && row.paused" type="button" class="review-reason-more" @click="$emit('open-pauses')">还没到期，去解除</button></div>
                 </div>
             </article>
         </details>`
@@ -952,7 +1039,7 @@ const app = createApp({
     components: {
         AuthorUploadRules: authorRules.component,
         AuthorUploadGate: uploadComponent('/author-upload-gate.js').component,
-        WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, ReviewReason, RejectionHistory, PreviewTimeouts, CardHolds, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
+        WorkByline, WorkMetrics, WorkTags, WorkCoverCounts, ReviewReason, RejectionHistory, SubmissionPauses, PreviewTimeouts, CardHolds, CommentComposer, CardTransferProgress, CommentSection, CardDetailBody, FavoriteAction, UserAvatar, FollowButton, FeaturedBadge },
     setup() {
         const defaultAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==';
 
@@ -1739,12 +1826,14 @@ const app = createApp({
                     currentUser.value = data.user;
                     // Migrate the previous device-wide flag only when restoring its existing login.
                     if (confirmedViewer.value === 'true') rememberR18Confirmation(data.user.id);
-                    if (data.user?.requires_email_binding) {
-                        showEmailBindModal.value = true;
-                        return;
-                    }
-                } else if (resp.status === 403 && (await resp.json().catch(() => ({})))?.code === 'PASSWORD_CHANGE_REQUIRED') {
-                    if (token !== userToken.value) return;
+                    if (data.user?.requires_email_binding) showEmailBindModal.value = true;
+                    return;
+                }
+                const { code } = await resp.json().catch(() => ({}));
+                // 账号被封禁：换到说明页。登录信息先留着，浏览器不让存记号时还认得出来。
+                if (code === 'USER_BANNED') return location.replace('/banned');
+                if (token !== userToken.value) return;
+                if (code === 'PASSWORD_CHANGE_REQUIRED') {
                     userToken.value = '';
                     currentUser.value = null;
                     storeLoginChange('');
@@ -1950,6 +2039,7 @@ const app = createApp({
                     body: JSON.stringify(body)
                 });
                 const data = await resp.json();
+                if (data.code === 'USER_BANNED') return location.replace('/banned');
                 if (!resp.ok) {
                     // 验证码过期或用过了：回到第一步重新发（先切回去，再显示原因）。
                     if (isForgot && /验证码/.test(data.error || '')) backToForgotVerify();
@@ -4107,6 +4197,7 @@ const app = createApp({
         const rejectionHistory = ref(null);
         const cardHolds = ref(null);
         const previewTimeouts = ref(null);
+        const submissionPauses = ref(null);
         const archiveInbox = ref(null);
         const openReviewInbox = async (type) => {
             if (!canModerate.value) return;
@@ -4118,6 +4209,7 @@ const app = createApp({
             if (!isReviewQueue.value || StudioShell.studio.modTab !== type) return;
             const inbox = type === 'card-holds' ? cardHolds.value?.$el
                 : type === 'preview-timeouts' ? previewTimeouts.value?.$el
+                : type === 'pauses' ? submissionPauses.value?.$el
                 : type === 'rejections' ? rejectionHistory.value?.$el : archiveInbox.value;
             if (inbox) {
                 inbox.open = true;
@@ -4127,7 +4219,7 @@ const app = createApp({
         };
         const openQuotaInbox = () => openReviewInbox('archives');
         const requestedInbox = !StudioShell.studio.embedded && new URLSearchParams(location.search).get('review');
-        if (['archives', 'rejections', 'preview-timeouts', 'card-holds'].includes(requestedInbox)) {
+        if (['archives', 'rejections', 'pauses', 'preview-timeouts', 'card-holds'].includes(requestedInbox)) {
             const stop = watch(canModerate, allowed => { if (allowed) { stop(); openReviewInbox(requestedInbox); } });
         }
         const quotaInbox = ref([]), inboxError = ref(''), inboxLoading = ref(false);
@@ -6526,7 +6618,7 @@ const app = createApp({
             customBlockedTags, toggleBlockedTag, addCustomBlock, blockEntry, blockSection, selectBlockSection, mailDraft, mailMessage, mailState, updateMailKeywords,
             cards, uiTemplates, cardSectionCounts, cardPageLoading, pendingCardPage, cardSort, showSortDropdown, toggleSortMenu, closeSortMenu, selectDiscoveryGenre, onSortMenuKey, homeSorts, selectHomeSort, popularSorts, isPopularSort, isRankedList, lastPopularSort, openCatalogSort, showPicksLayout, feedToolbar, editionRanked, front, randomTitle, randomFooter, randomBatchDisabled, randomBatchLabel, changeRandomBatch, arrivalRail, arrivalNav, arrivalImage, frontCover, isFrontLocked, openFrontCard, firstPublishedAt: DiscoveryFront.firstPublishedAt, arrivalDate, updateTime, shelfDateTime, releaseDates,
             openFavorites, openFavoriteCard, favoritesDialog, favoriteShelf, loadFavorites, removeUnavailableFavorite,
-            plazaActivity, openCardFromLink, latestLabel, submissionQuota, quotaFull, cardPauseNotice, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, openReviewInbox, archiveInbox, rejectionHistory, previewTimeouts, cardHolds, moderationAuthHeaders,
+            plazaActivity, openCardFromLink, latestLabel, submissionQuota, quotaFull, cardPauseNotice, quotaError, refreshQuota, formatPauseEnd, openQuotaInbox, openReviewInbox, archiveInbox, rejectionHistory, submissionPauses, previewTimeouts, cardHolds, moderationAuthHeaders,
             requestCount, requestReason, requestBusy, submitQuotaRequest, quotaInbox, inboxError, inboxLoading, loadQuotaInbox, reviewQuotaRequest,
             viewingAuthor, openAuthor, leaveAuthor, submitSearch, sizedThumbnailUrl, buildCardAssetUrl,
             notifications, unreadNotifications, showNotifications, notificationsLoading, toggleNotifications, notificationAction, formatNoticeTime,
